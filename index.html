@@ -1,95 +1,78 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
+    <head>
+        <title>OmniSecurity</title>
+        <meta name="description" content="OmniSecurity - Utilities which take the boilerplate out of Jakarta Security">
+        <meta name="viewport" content="width=device-width,initial-scale=1.0">
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.2.0/github-markdown.min.css">
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" media="(prefers-color-scheme: light)">
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
+        <style>
+            body {
+                max-width: 800px;
+                margin: 0 auto;
+                padding: 0;
+            }
+            #readme {
+                padding: 1em;
+            }
+            pre code.hljs {
+                padding: 0;
+            }
+        </style>
+        <link rel="icon" type="image/png" href="favicon-96x96.png" sizes="96x96" />
+        <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+        <link rel="shortcut icon" href="favicon.ico" />
+        <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+        <link rel="manifest" href="site.webmanifest" />
+        <link rel="canonical" href="https://omnisecurity.omnifaces.org/" />
+        <meta property="og:locale" content="en_US" />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content="OmniSecurity" />
+        <meta property="og:description" content="OmniSecurity - Utilities which take the boilerplate out of Jakarta Security" />
+        <meta property="og:url" content="https://omnisecurity.omnifaces.org/" />
+        <script type="application/ld+json">
+            {
+                "@context": "https://schema.org",
+                "@type": "WebSite",
+                "name": "OmniSecurity",
+                "description": "OmniSecurity - Utilities which take the boilerplate out of Jakarta Security",
+                "url":"https://omnisecurity.omnifaces.org/",
+                "publisher": {
+                    "@type": "Organization",
+                    "name": "OmniFaces"
+                }
+            }
+        </script>
+        <script async src="https://www.googletagmanager.com/gtag/js?id=G-1TMQ4DT6BW"></script>
+        <script>
+            window.dataLayer = window.dataLayer || [];
+            function gtag(){dataLayer.push(arguments);}
+            gtag('js', new Date());
+            gtag('config', 'G-1TMQ4DT6BW');
+        </script>
+    </head>
+    <body>
+        <div id="readme" class="markdown-body">
+            <h1>OmniSecurity</h1>
+            <p id="status">Loading README...</p>
+        </div>
+        <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script>
+            const readmeUrl = 'https://raw.githubusercontent.com/omnifaces/omnisecurity/main/README.md';
 
-  <head>
-    <meta charset='utf-8'>
-    <meta http-equiv="X-UA-Compatible" content="chrome=1">
-    <meta name="description" content="OmniSecurity : Easy of use abstractions on top of Java EE security APIs">
-
-    <link rel="stylesheet" type="text/css" media="screen" href="stylesheets/stylesheet.css">
-
-    <title>OmniSecurity</title>
-  </head>
-
-  <body>
-
-    <!-- HEADER -->
-    <div id="header_wrap" class="outer">
-        <header class="inner">
-          <a id="forkme_banner" href="https://github.com/omnifaces/omnisecurity">View on GitHub</a>
-
-          <h1 id="project_title">OmniSecurity</h1>
-          <h2 id="project_tagline">Easy of use abstractions on top of Java EE security APIs</h2>
-
-            <section id="downloads">
-              <a class="zip_download_link" href="https://github.com/omnifaces/omnisecurity/zipball/master">Download this project as a .zip file</a>
-              <a class="tar_download_link" href="https://github.com/omnifaces/omnisecurity/tarball/master">Download this project as a tar.gz file</a>
-            </section>
-        </header>
-    </div>
-
-    <!-- MAIN CONTENT -->
-    <div id="main_content_wrap" class="outer">
-      <section id="main_content" class="inner">
-        <h2>
-<a id="what-is-omnisecurity" class="anchor" href="#what-is-omnisecurity" aria-hidden="true"><span class="octicon octicon-link"></span></a>What is OmniSecurity?</h2>
-
-<p>OmniSecurity provides a basic security (login) facility for simple, self-contained web applications with easy of use abstractions on top of Java EE security APIs like JASPIC and JACC.</p>
-
-<p>The focus is on integrating with the Java EE security model and making the low-level security APIs that Java EE offers easier and more approachable. As such OmniSecurity is <em>not</em> a security framework itself, but merely a set of utilities for the existing Java EE security APIs.</p>
-
-<p>This project takes advantage of the JASPIC/JASPI/JSR 196 SPI and aims among others at building a portable SAM 
-  (Server Authentication Module/Server Auth Module) that delegates the actual authentication 
-  (user name and role retrieval) to user code. It's an implementation of the ideas proposed in 
-  <a href="https://github.com/javaee/security-spec/issues/10">JAVAEE_SPEC-9</a> and 
-  <a href="https://github.com/javaee/security-spec/issues/24">JASPIC_SPEC-17</a></p>
-
-<p>OmniSecurity is a sub-project of <a href="http://omnifaces.org">OmniFaces</a>.<br>
-It targets Java EE 7 exclusively and is build with JDK 7.<br>
-  <br>
-  <b>Note: OmniSecurity has been superseded by The Java EE Security API (JSR 375) and its RI Soteria.
-  We plan to start work on an OmniSecurity 2 or possibly a differently named project like OmniSecurityAPI than rebased
-  on the Java EE Security API.</b><br>
-        
-        </p>
-
-<h2>
-<a id="installation" class="anchor" href="#installation" aria-hidden="true"><span class="octicon octicon-link"></span></a>Installation</h2>
-
-<p>Maven coordinates:</p>
-
-<div class="highlight highlight-XML"><pre>&lt;<span class="pl-ent">dependency</span>&gt;
-    &lt;<span class="pl-ent">groupId</span>&gt;org.omnifaces&lt;/<span class="pl-ent">groupId</span>&gt;
-    &lt;<span class="pl-ent">artifactId</span>&gt;omnifaces-security&lt;/<span class="pl-ent">artifactId</span>&gt;
-    &lt;<span class="pl-ent">version</span>&gt;0.6-ALPHA&lt;/<span class="pl-ent">version</span>&gt;
-&lt;/<span class="pl-ent">dependency</span>&gt;</pre></div>
-
-<h3>
-<a id="demo" class="anchor" href="#demo" aria-hidden="true"><span class="octicon octicon-link"></span></a>Demo</h3>
-
-<p>The auth module is demonstrated in a <a href="https://github.com/javaeekickoff/java-ee-kickoff-app">Java EE 6 kickoff app</a>, which also has a <a href="https://javaee6-kickoffapp.rhcloud.com">live demo</a>.</p>
-      </section>
-    </div>
-
-    <!-- FOOTER  -->
-    <div id="footer_wrap" class="outer">
-      <footer class="inner">
-        <p class="copyright">OmniSecurity maintained by <a href="https://github.com/omnifaces">omnifaces</a></p>
-        <p>Published with <a href="http://pages.github.com">GitHub Pages</a></p>
-      </footer>
-    </div>
-
-              <script type="text/javascript">
-            var gaJsHost = (("https:" == document.location.protocol) ? "https://ssl." : "http://www.");
-            document.write(unescape("%3Cscript src='" + gaJsHost + "google-analytics.com/ga.js' type='text/javascript'%3E%3C/script%3E"));
-          </script>
-          <script type="text/javascript">
-            try {
-              var pageTracker = _gat._getTracker("UA-29559297-8");
-            pageTracker._trackPageview();
-            } catch(err) {}
-          </script>
-
-
-  </body>
+            fetch(readmeUrl).then(response => {
+                if (!response.ok) {
+                    throw new Error('response status was not ok');
+                }
+                return response.text();
+            }).then(text => {
+                document.getElementById('readme').innerHTML = marked.parse(text);
+                document.querySelectorAll('#readme pre code').forEach(block => hljs.highlightElement(block));
+            }).catch(error => {
+                document.getElementById('status').innerHTML = `<span style="color:#c00;">Error loading README: ${error.message}</span>`;
+            });
+        </script>
+    </body>
 </html>
