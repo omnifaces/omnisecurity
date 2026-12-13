@@ -1,7 +1,8 @@
-[OmniSecurity homepage is available at **omnisecurity.omnifaces.org**](http://omnisecurity.omnifaces.org).
+# OmniSecurity 0.x (archived)
 
-**NOTE**
+This branch holds OmniSecurity 0.x for Java EE 7.
+It is archived and no longer maintained.
 
-Core concepts of OmniSecurity have been standardised as [JSR 375](https://www.jcp.org/en/jsr/detail?id=375) and reimplemented as [Soteria](https://github.com/javaee-security-spec/soteria).
+Core concepts of OmniSecurity were standardized as [JSR 375](https://www.jcp.org/en/jsr/detail?id=375), now [Jakarta Security](https://jakarta.ee/specifications/security/), and reimplemented as [Soteria](https://github.com/eclipse-ee4j/soteria), the reference implementation of Jakarta Security.
 
-This means OmniSecurity is now deprecated in favor of JSR 375/Soteria.
+The current OmniSecurity, a utility library which takes the boilerplate out of Jakarta Security, is on the [`main`](https://github.com/omnifaces/omnisecurity/tree/main) branch.
