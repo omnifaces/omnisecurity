@@ -45,6 +45,12 @@ public class SecurityAuthenticator {
     private UserStores userStores;
 
     /**
+     * Creates the bean. CDI creates it: inject it rather than create it.
+     */
+    public SecurityAuthenticator() {
+    }
+
+    /**
      * Logs in by email and password. A caller who is logged in already is logged out first. On success, the session ID changes, so that an ID which leaked
      * before login is of no use. The page which needed login stays available to {@link #consumeContinueURL(HttpServletRequest)}.
      *

@@ -30,6 +30,12 @@ public class SecurityPasswords {
     private PasswordHashing passwordHashing;
 
     /**
+     * Creates the bean. CDI creates it: inject it rather than create it.
+     */
+    public SecurityPasswords() {
+    }
+
+    /**
      * Returns a new hash of the given password. Use it to store a password, e.g. on sign-up or on a change of password: store the hash, so that
      * {@link SecurityUser#getPasswordHash()} returns it. Never pass the hash to
      * {@link SecurityAuthenticator#login(HttpServletRequest, HttpServletResponse, String, String)}: that takes the password as the user typed it.

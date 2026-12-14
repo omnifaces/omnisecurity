@@ -5,6 +5,7 @@ mvn clean install
 ```
 
 This by default skips Failsafe plugin (for integration tests).
+It builds the Javadoc with all doclint checks, and fails on a warning: build with the Java of the deploy job, Java 21, because a newer Java checks more.
 It runs the unit tests: `-DskipTests` does not skip them, `-DskipUTs` does.
 
 # Run integration tests

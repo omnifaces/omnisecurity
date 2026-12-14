@@ -45,6 +45,12 @@ public class SecurityFacade {
 
     private SecurityUser user;
 
+    /**
+     * Creates the bean. CDI creates it: inject it rather than create it.
+     */
+    public SecurityFacade() {
+    }
+
     @PostConstruct
     void init() {
         user = authenticator.getUser(getRequest()).orElse(null);
