@@ -35,7 +35,7 @@ public class HasherServlet extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        response.getWriter().print(authenticator.login(request, response, request.getParameter("email"), request.getParameter("password")));
+        response.getWriter().print(authenticator.login(request.getParameter("email"), request.getParameter("password")));
     }
 
 }

@@ -12,12 +12,14 @@
  */
 package org.omnifaces.security.internal;
 
+import java.util.EnumSet;
 import java.util.Set;
 
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.enterprise.inject.spi.CDI;
 import jakarta.security.enterprise.identitystore.RememberMeIdentityStore;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.ServletContainerInitializer;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletContextEvent;
@@ -27,7 +29,8 @@ import jakarta.servlet.annotation.HandlesTypes;
 import org.omnifaces.security.SecurityConfig;
 
 /**
- * Finds the {@link SecurityConfig} when the web application starts, and keeps it as {@link SecuritySettings}.
+ * Finds the {@link SecurityConfig} when the web application starts, and keeps it as {@link SecuritySettings}. Maps {@link CurrentExchange} on all dispatches,
+ * before and after the declared filters.
  */
 @HandlesTypes(SecurityConfig.class)
 public class SecurityInitializer implements ServletContainerInitializer {
@@ -36,6 +39,9 @@ public class SecurityInitializer implements ServletContainerInitializer {
         + " On TomEE, leave metadata-complete out of web.xml.";
     private static final String OWN_REMEMBER_ME_STORE = "OmniSecurity provides the RememberMeIdentityStore for remember me."
         + " Remove the one of the application: %s";
+    private static final String ALL_URLS = "/*";
+    private static final boolean BEFORE_DECLARED_FILTERS = false;
+    private static final boolean AFTER_DECLARED_FILTERS = true;
 
     /**
      * Fails the start of the application when CDI is not active for it, e.g. on TomEE with a {@code metadata-complete} {@code web.xml}, when a {@code ${...}}
@@ -100,6 +106,20 @@ public class SecurityInitializer implements ServletContainerInitializer {
         }
 
         servletContext.addListener(new Lifecycle(SecuritySettings.register(servletContext, config)));
+        addCurrentExchange(servletContext, BEFORE_DECLARED_FILTERS);
+        addCurrentExchange(servletContext, AFTER_DECLARED_FILTERS);
+    }
+
+    // Helpers -----------------------------------------------------------------------------------------------------------
+
+    /**
+     * Maps {@link CurrentExchange} on all dispatches, before or after the declared filters.
+     */
+    private static void addCurrentExchange(ServletContext servletContext, boolean afterDeclaredFilters) {
+        var name = CurrentExchange.class.getName() + (afterDeclaredFilters ? ".after" : ".before");
+        var filter = servletContext.addFilter(name, new CurrentExchange(afterDeclaredFilters));
+        filter.setAsyncSupported(true);
+        filter.addMappingForUrlPatterns(EnumSet.allOf(DispatcherType.class), afterDeclaredFilters, ALL_URLS);
     }
 
 }

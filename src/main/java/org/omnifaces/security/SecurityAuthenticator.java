@@ -23,9 +23,8 @@ import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.security.enterprise.SecurityContext;
 import jakarta.security.enterprise.credential.UsernamePasswordCredential;
 import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 
+import org.omnifaces.security.internal.CurrentExchange;
 import org.omnifaces.security.internal.Redirects;
 import org.omnifaces.security.internal.SavedRequest;
 import org.omnifaces.security.internal.SecuritySettings;
@@ -33,8 +32,12 @@ import org.omnifaces.security.internal.TokenStores;
 import org.omnifaces.security.internal.UserStores;
 
 /**
- * Logs callers in and out, on servlet level. Usable from a servlet, a Jakarta REST resource, or any other code which has the current request and response.
- * Faces pages use the {@code security} bean instead, see {@link SecurityFacade}.
+ * Logs callers in and out, on servlet level. Usable from a filter, a servlet, a Jakarta REST resource, a Faces action, and code which they call on their
+ * thread: it finds the current request and response itself. A servlet and what it calls get them as the declared filters of the request wrapped them, those of
+ * {@code web.xml}, {@code web-fragment.xml} and {@code @WebFilter}; a forward or include by a servlet keeps those. A filter gets them as they entered the
+ * filter chain, not as filters before it wrapped them. Not usable from a request listener, an authentication mechanism which the container calls before the
+ * filter chain, or another thread: there it throws {@link IllegalStateException}. Faces pages use the {@code security} bean instead, see
+ * {@link SecurityFacade}.
  */
 @ApplicationScoped
 public class SecurityAuthenticator {
@@ -56,10 +59,8 @@ public class SecurityAuthenticator {
 
     /**
      * Logs in by email and password. A caller who is logged in already is logged out first. On success, the session ID changes, so that an ID which leaked
-     * before login is of no use. The page which needed login stays available to {@link #consumeContinueURL(HttpServletRequest)}.
+     * before login is of no use. The page which needed login stays available to {@link #consumeContinueURL()}.
      *
-     * @param request The current request.
-     * @param response The current response.
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed: it is verified against {@link SecurityUser#getPasswordHash()}.
      * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
@@ -67,9 +68,10 @@ public class SecurityAuthenticator {
      * logged the caller in, without telling whether the email or the password was wrong; {@link AuthenticationStatus#SEND_CONTINUE} when a mechanism of the
      * application wrote the response already, also on a server whose {@code SecurityContext} reports that as a failure, which the caller must then leave alone.
      * Never {@link AuthenticationStatus#NOT_DONE}.
-     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}.
+     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, or when the current thread handles no
+     * request.
      */
-    public AuthenticationStatus login(HttpServletRequest request, HttpServletResponse response, String email, String password, boolean rememberMe) {
+    public AuthenticationStatus login(String email, String password, boolean rememberMe) {
         if (rememberMe) {
             tokenStores.require();
         }
@@ -78,9 +80,12 @@ public class SecurityAuthenticator {
             return AuthenticationStatus.SEND_FAILURE;
         }
 
+        var request = CurrentExchange.request();
+        var response = CurrentExchange.response();
+
         if (request.getRemoteUser() != null) {
             var savedRequest = SavedRequest.find(request);
-            logout(request, response);
+            logout();
             savedRequest.ifPresent(url -> SavedRequest.save(request, url));
         }
 
@@ -115,16 +120,15 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Logs in by email and password, without remember me: {@link #login(HttpServletRequest, HttpServletResponse, String, String, boolean)} with {@code false}.
+     * Logs in by email and password, without remember me: {@link #login(String, String, boolean)} with {@code false}.
      *
-     * @param request The current request.
-     * @param response The current response.
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed.
-     * @return The status, as {@link #login(HttpServletRequest, HttpServletResponse, String, String, boolean)} returns it.
+     * @return The status, as {@link #login(String, String, boolean)} returns it.
+     * @throws IllegalStateException When the current thread handles no request.
      */
-    public AuthenticationStatus login(HttpServletRequest request, HttpServletResponse response, String email, String password) {
-        return login(request, response, email, password, false);
+    public AuthenticationStatus login(String email, String password) {
+        return login(email, password, false);
     }
 
     /**
@@ -141,10 +145,11 @@ public class SecurityAuthenticator {
     /**
      * Logs out, and invalidates the session.
      *
-     * @param request The current request.
-     * @param response The current response.
+     * @throws IllegalStateException When the current thread handles no request.
      */
-    public void logout(HttpServletRequest request, HttpServletResponse response) {
+    public void logout() {
+        var request = CurrentExchange.request();
+
         try {
             request.logout();
         }
@@ -162,34 +167,32 @@ public class SecurityAuthenticator {
     /**
      * Returns the URL to continue to after login, and forgets it: the page which needed login, else the configured {@link SecurityConfig#landingPage()}.
      *
-     * @param request The current request.
      * @return The URL to continue to after login.
+     * @throws IllegalStateException When the current thread handles no request.
      */
-    public String consumeContinueURL(HttpServletRequest request) {
+    public String consumeContinueURL() {
+        var request = CurrentExchange.request();
         return SavedRequest.consume(request).orElseGet(() -> request.getContextPath() + SecuritySettings.of(request.getServletContext()).getLandingPage());
     }
 
     /**
-     * Logs in by email and password as {@link #login(HttpServletRequest, HttpServletResponse, String, String, boolean)} does, and on success redirects to
-     * {@link #consumeContinueURL(HttpServletRequest)}. A Faces ajax request gets a partial redirect. Within a Faces request, Faces redirects, and the Faces
-     * response is completed whenever the response is handled, so a Faces action can call it.
+     * Logs in by email and password as {@link #login(String, String, boolean)} does, and on success redirects to {@link #consumeContinueURL()}. A Faces ajax
+     * request gets a partial redirect. Within a Faces request, Faces redirects, and the Faces response is completed whenever the response is handled, so a
+     * Faces action can call it.
      *
-     * @param request The current request.
-     * @param response The current response.
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed.
      * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
      * @return {@code true} when the response is handled: redirected after login, or written by a mechanism of the application; {@code false} when the login
      * failed, with the response left alone, so the caller can show the login form again.
      * @throws IOException When the redirect fails.
-     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}.
+     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, or when the current thread handles no
+     * request.
      */
-    public boolean loginAndContinue(HttpServletRequest request, HttpServletResponse response, String email, String password, boolean rememberMe)
-        throws IOException
-    {
-        return switch (login(request, response, email, password, rememberMe)) {
+    public boolean loginAndRedirect(String email, String password, boolean rememberMe) throws IOException {
+        return switch (login(email, password, rememberMe)) {
             case SUCCESS -> {
-                Redirects.redirect(request, response, consumeContinueURL(request));
+                redirect(consumeContinueURL());
                 yield true;
             }
             case SEND_CONTINUE -> {
@@ -201,48 +204,50 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Logs in by email and password, without remember me, and redirects:
-     * {@link #loginAndContinue(HttpServletRequest, HttpServletResponse, String, String, boolean)} with {@code false}.
+     * Logs in by email and password, without remember me, and redirects: {@link #loginAndRedirect(String, String, boolean)} with {@code false}.
      *
-     * @param request The current request.
-     * @param response The current response.
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed.
-     * @return Whether the response is handled, as {@link #loginAndContinue(HttpServletRequest, HttpServletResponse, String, String, boolean)} returns it.
+     * @return Whether the response is handled, as {@link #loginAndRedirect(String, String, boolean)} returns it.
      * @throws IOException When the redirect fails.
+     * @throws IllegalStateException When the current thread handles no request.
      */
-    public boolean loginAndContinue(HttpServletRequest request, HttpServletResponse response, String email, String password) throws IOException {
-        return loginAndContinue(request, response, email, password, false);
+    public boolean loginAndRedirect(String email, String password) throws IOException {
+        return loginAndRedirect(email, password, false);
     }
 
     /**
-     * Logs out as {@link #logout(HttpServletRequest, HttpServletResponse)} does, and redirects to the configured {@link SecurityConfig#logoutPage()}. A Faces
-     * ajax request gets a partial redirect. Within a Faces request, Faces redirects, so a Faces action can call it.
+     * Logs out as {@link #logout()} does, and redirects to the configured {@link SecurityConfig#logoutPage()}. A Faces ajax request gets a partial redirect.
+     * Within a Faces request, Faces redirects, so a Faces action can call it.
      *
-     * @param request The current request.
-     * @param response The current response.
      * @throws IOException When the redirect fails.
+     * @throws IllegalStateException When the current thread handles no request.
      */
-    public void logoutAndContinue(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        logout(request, response);
-        Redirects.redirect(request, response, getLogoutURL(request));
+    public void logoutAndRedirect() throws IOException {
+        logout();
+        redirect(getLogoutURL());
     }
 
     /**
      * Returns the logged-in user, by {@link SecurityUserStore#findByCallerName(String)}.
      *
-     * @param request The current request.
      * @return The logged-in user, if any.
+     * @throws IllegalStateException When the current thread handles no request.
      */
-    public Optional<SecurityUser> getUser(HttpServletRequest request) {
-        var callerName = request.getRemoteUser();
+    public Optional<SecurityUser> getUser() {
+        var callerName = CurrentExchange.request().getRemoteUser();
         return callerName == null ? Optional.empty() : userStores.get().findByCallerName(callerName);
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
 
-    private static String getLogoutURL(HttpServletRequest request) {
+    private static String getLogoutURL() {
+        var request = CurrentExchange.request();
         return request.getContextPath() + SecuritySettings.of(request.getServletContext()).getLogoutPage();
+    }
+
+    private static void redirect(String url) throws IOException {
+        Redirects.redirect(CurrentExchange.request(), CurrentExchange.response(), url);
     }
 
 }

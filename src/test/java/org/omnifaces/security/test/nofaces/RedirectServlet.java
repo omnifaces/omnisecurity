@@ -23,11 +23,11 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.SecurityAuthenticator;
 
 /**
- * Logs in by {@link SecurityAuthenticator#loginAndContinue} on {@code /continue/login}, and out by {@link SecurityAuthenticator#logoutAndContinue} on
- * {@code /continue/logout}.
+ * Logs in by {@link SecurityAuthenticator#loginAndRedirect} on {@code /redirect/login}, and out by {@link SecurityAuthenticator#logoutAndRedirect} on
+ * {@code /redirect/logout}.
  */
-@WebServlet("/continue/*")
-public class ContinueServlet extends HttpServlet {
+@WebServlet("/redirect/*")
+public class RedirectServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
 
@@ -37,9 +37,9 @@ public class ContinueServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
         if ("/logout".equals(request.getPathInfo())) {
-            authenticator.logoutAndContinue(request, response);
+            authenticator.logoutAndRedirect();
         }
-        else if (!authenticator.loginAndContinue(request, response, request.getParameter("email"), request.getParameter("password"))) {
+        else if (!authenticator.loginAndRedirect(request.getParameter("email"), request.getParameter("password"))) {
             response.getWriter().print("failed");
         }
     }

@@ -37,7 +37,7 @@ public class LoginServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        var status = authenticator.login(request, response, request.getParameter("email"), "password");
+        var status = authenticator.login(request.getParameter("email"), "password");
 
         if (status != AuthenticationStatus.SEND_CONTINUE) {
             response.getWriter().print(status.name() + " " + request.getRemoteUser());

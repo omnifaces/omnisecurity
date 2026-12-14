@@ -45,6 +45,12 @@ public class CallerNameIT extends OmniSecurityIT {
     }
 
     @Test
+    void asyncDispatchFindsUser() {
+        assertEquals(AuthenticationStatus.SUCCESS.name(), post("login", Map.of("email", EMAIL, "password", PASSWORD)).body());
+        assertEquals(ID + " " + EMAIL, get("async").body());
+    }
+
+    @Test
     void loginWithRememberMeWithoutTokenStoreFails() {
         var response = post("login", Map.of("email", EMAIL, "password", PASSWORD, "rememberMe", "true"));
         assertTrue(response.body().contains("SecurityTokenStore"), response.body());

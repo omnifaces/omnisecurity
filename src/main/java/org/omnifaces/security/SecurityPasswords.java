@@ -14,8 +14,6 @@ package org.omnifaces.security;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 
 import org.omnifaces.security.internal.PasswordHashing;
 
@@ -37,8 +35,8 @@ public class SecurityPasswords {
 
     /**
      * Returns a new hash of the given password. Use it to store a password, e.g. on sign-up or on a change of password: store the hash, so that
-     * {@link SecurityUser#getPasswordHash()} returns it. Never pass the hash to
-     * {@link SecurityAuthenticator#login(HttpServletRequest, HttpServletResponse, String, String)}: that takes the password as the user typed it.
+     * {@link SecurityUser#getPasswordHash()} returns it. Never pass the hash to {@link SecurityAuthenticator#login(String, String)}: that takes the password as
+     * the user typed it.
      *
      * @param password The password as the user typed it.
      * @return A new hash of the given password.

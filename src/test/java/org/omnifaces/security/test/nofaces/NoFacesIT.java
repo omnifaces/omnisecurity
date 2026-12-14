@@ -36,8 +36,8 @@ public class NoFacesIT extends OmniSecurityIT {
 
     private static final String PAGE = "user/page";
     private static final String LOGIN_PAGE = "/signin";
-    private static final String LOGIN_AND_CONTINUE = "continue/login";
-    private static final String LOGOUT_AND_CONTINUE = "continue/logout";
+    private static final String LOGIN_AND_REDIRECT = "redirect/login";
+    private static final String LOGOUT_AND_REDIRECT = "redirect/logout";
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
@@ -57,16 +57,16 @@ public class NoFacesIT extends OmniSecurityIT {
     }
 
     @Test
-    void loginAndContinueRedirectsToLandingPage() {
-        assertEquals(TestConfig.LANDING_PAGE, redirectPath(post(LOGIN_AND_CONTINUE, Map.of("email", EMAIL, "password", PASSWORD))));
+    void loginAndRedirectRedirectsToLandingPage() {
+        assertEquals(TestConfig.LANDING_PAGE, redirectPath(post(LOGIN_AND_REDIRECT, Map.of("email", EMAIL, "password", PASSWORD))));
         assertEquals(ID, get(PAGE).body());
     }
 
     @Test
-    void logoutAndContinueRedirectsToLogoutPage() {
-        post(LOGIN_AND_CONTINUE, Map.of("email", EMAIL, "password", PASSWORD));
+    void logoutAndRedirectRedirectsToLogoutPage() {
+        post(LOGIN_AND_REDIRECT, Map.of("email", EMAIL, "password", PASSWORD));
         assertEquals(ID, get(PAGE).body());
-        assertEquals(TestConfig.LOGOUT_PAGE, redirectPath(post(LOGOUT_AND_CONTINUE, Map.of())));
+        assertEquals(TestConfig.LOGOUT_PAGE, redirectPath(post(LOGOUT_AND_REDIRECT, Map.of())));
         assertEquals(LOGIN_PAGE, redirectPath(get(PAGE)));
     }
 

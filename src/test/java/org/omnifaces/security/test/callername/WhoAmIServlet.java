@@ -36,7 +36,7 @@ public class WhoAmIServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        response.getWriter().print(request.getRemoteUser() + " " + authenticator.getUser(request).map(SecurityUser::getEmail).orElse(null));
+        response.getWriter().print(request.getRemoteUser() + " " + authenticator.getUser().map(SecurityUser::getEmail).orElse(null));
     }
 
 }

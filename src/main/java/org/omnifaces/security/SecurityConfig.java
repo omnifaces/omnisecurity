@@ -22,7 +22,6 @@ import java.time.Duration;
 
 import jakarta.enterprise.inject.Stereotype;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Configures OmniSecurity. Put it on one class of the application, e.g.:
@@ -39,7 +38,7 @@ import jakarta.servlet.http.HttpServletResponse;
  * <li>{@code ${env:SOME_VARIABLE}}: an environment variable.</li>
  * <li>{@code ${sys:some.property}}: a system property.</li>
  * <li>{@code ${bean.property}}: EL by the CDI beans of the application, e.g. of an {@code @ApplicationScoped} bean. The bean may not use OmniSecurity, e.g.
- * {@link SecurityAuthenticator#consumeContinueURL(HttpServletRequest)}, while it is created or while its property is read.</li>
+ * {@link SecurityAuthenticator#consumeContinueURL()}, while it is created or while its property is read.</li>
  * <li>{@code #{bean.property}}: EL. Within a Faces request, Faces evaluates it, so it can name a resource bundle of {@code faces-config.xml} and follow the
  * locale of the view, e.g. {@code #{i18n.loginFailed}}. Elsewhere, it can name the CDI beans of the application, and {@code request}. The expression ends at
  * its first <code>}</code>.</li>
@@ -68,10 +67,10 @@ public @interface SecurityConfig {
      * Returns the path of the login page, relative to the context root. OmniSecurity redirects to it when a browser navigates without login to a resource which
      * needs login: by {@code Sec-Fetch-Mode: navigate}, else by {@code Accept: text/html}. Any other such request, such as a script, a subresource, a Jakarta
      * REST client or {@code curl}, gets status 401 instead. When the navigation was a GET request for a page, so not for a frame, the {@code security} bean and
-     * {@link SecurityAuthenticator#loginAndContinue} redirect back to it after login; elsewhere,
-     * {@link SecurityAuthenticator#consumeContinueURL(HttpServletRequest)} returns it. A Faces ajax request gets a partial response which redirects to the
-     * login page, and returns to its page, by {@code Referer}, after login. {@link HttpServletRequest#authenticate} without login asks for login the same way;
-     * when it returns {@code false}, the response is written already, so a Faces action must then call {@code FacesContext#responseComplete()}.
+     * {@link SecurityAuthenticator#loginAndRedirect} redirect back to it after login; elsewhere, {@link SecurityAuthenticator#consumeContinueURL()} returns it.
+     * A Faces ajax request gets a partial response which redirects to the login page, and returns to its page, by {@code Referer}, after login.
+     * {@link HttpServletRequest#authenticate} without login asks for login the same way; when it returns {@code false}, the response is written already, so a
+     * Faces action must then call {@code FacesContext#responseComplete()}.
      *
      * @return The path of the login page.
      */
@@ -92,7 +91,7 @@ public @interface SecurityConfig {
     String landingPage() default "/";
 
     /**
-     * Returns the path to redirect to after logout by the {@code security} bean or by {@link SecurityAuthenticator#logoutAndContinue}, relative to the context
+     * Returns the path to redirect to after logout by the {@code security} bean or by {@link SecurityAuthenticator#logoutAndRedirect}, relative to the context
      * root.
      *
      * @return The path to redirect to after logout.
@@ -111,8 +110,8 @@ public @interface SecurityConfig {
      * Returns how long a login with remember me lasts, as {@link Duration#parse(CharSequence)} takes it: in days, hours, minutes and seconds, without months or
      * years, e.g. {@code P30D} for 30 days. It must be at least one second, and at most {@link Integer#MAX_VALUE} seconds, as a cookie takes it. A value
      * without {@code #{...}} is checked when the application starts. A login with remember me, e.g. by
-     * {@link SecurityAuthenticator#login(HttpServletRequest, HttpServletResponse, String, String, boolean)}, stores a token by the {@link SecurityTokenStore}
-     * of the application, and sets it as cookie. When the session expired, the cookie logs in again. Logout deletes the token and the cookie.
+     * {@link SecurityAuthenticator#login(String, String, boolean)}, stores a token by the {@link SecurityTokenStore} of the application, and sets it as cookie.
+     * When the session expired, the cookie logs in again. Logout deletes the token and the cookie.
      * <p>
      * OmniSecurity does this by {@code jakarta.security.enterprise.authentication.mechanism.http.RememberMe} of Jakarta Security. Its cookie is
      * {@code JREMEMBERMEID}, {@code HttpOnly}, and {@code Secure} on a secure request, as {@code HttpServletRequest#isSecure()} tells. Behind a proxy which

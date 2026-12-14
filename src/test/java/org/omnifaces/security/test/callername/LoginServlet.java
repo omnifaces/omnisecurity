@@ -40,7 +40,7 @@ public class LoginServlet extends HttpServlet {
 
         try {
             response.getWriter()
-                .print(authenticator.login(request, response, request.getParameter("email"), request.getParameter("password"), rememberMe).name());
+                .print(authenticator.login(request.getParameter("email"), request.getParameter("password"), rememberMe).name());
         }
         catch (IllegalStateException e) {
             response.getWriter().print(e.getMessage());

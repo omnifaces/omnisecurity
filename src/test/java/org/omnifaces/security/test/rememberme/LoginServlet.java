@@ -36,12 +36,12 @@ public class LoginServlet extends HttpServlet {
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
         if ("/logout".equals(request.getServletPath())) {
-            authenticator.logout(request, response);
+            authenticator.logout();
             return;
         }
 
         var rememberMe = Boolean.parseBoolean(request.getParameter("rememberMe"));
-        response.getWriter().print(authenticator.login(request, response, request.getParameter("email"), request.getParameter("password"), rememberMe).name());
+        response.getWriter().print(authenticator.login(request.getParameter("email"), request.getParameter("password"), rememberMe).name());
     }
 
 }

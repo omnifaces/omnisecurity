@@ -119,8 +119,20 @@ The `loginForm` is a `@Named @RequestScoped` bean of the application with `email
 <p>#{security.user.email}</p>
 ```
 
+To give the bean another name, e.g. because the application has a `security` bean of its own, set `beanName`.
+
+```java
+@SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/", beanName = "sec")
+public class ApplicationConfig {
+}
+```
+
+Then use `#{sec.…}` instead of `#{security.…}`, e.g. `#{sec.user.email}`.
+
 Without Faces, e.g. in a servlet, inject `SecurityAuthenticator`.
-Its `loginAndContinue` redirects after login, as the `security` bean does, and returns `false` when the login failed.
+It finds the current request and response itself, so call it from a filter, a servlet, a Jakarta REST resource, or code which they call on their thread.
+It does not work from a request listener, an authentication mechanism which the container calls before the filter chain, or another thread.
+Its `loginAndRedirect` redirects after login, as the `#{security}` bean does, and returns `false` when the login failed.
 This servlet is the login page, by `@SecurityConfig(loginPage = "/login")`.
 
 ```java
@@ -137,7 +149,7 @@ public class LoginServlet extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-        if (!authenticator.loginAndContinue(request, response, request.getParameter("email"), request.getParameter("password"))) {
+        if (!authenticator.loginAndRedirect(request.getParameter("email"), request.getParameter("password"))) {
             request.setAttribute("error", "Login failed.");
             request.getRequestDispatcher("/WEB-INF/login.jsp").forward(request, response);
         }
@@ -145,7 +157,7 @@ public class LoginServlet extends HttpServlet {
 }
 ```
 
-Its `logoutAndContinue` logs out and redirects to the configured `logoutPage`.
+Its `logoutAndRedirect` logs out and redirects to the configured `logoutPage`.
 
 ```java
 @WebServlet("/logout")
@@ -156,7 +168,7 @@ public class LogoutServlet extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        authenticator.logoutAndContinue(request, response);
+        authenticator.logoutAndRedirect();
     }
 }
 ```
@@ -172,17 +184,11 @@ public class LoginResource {
     @Inject
     private SecurityAuthenticator authenticator;
 
-    @Context
-    private HttpServletRequest request;
-
-    @Context
-    private HttpServletResponse response;
-
     @POST
     @Path("login")
     @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
     public Response login(@FormParam("email") String email, @FormParam("password") String password) {
-        return authenticator.login(request, response, email, password) == AuthenticationStatus.SUCCESS
+        return authenticator.login(email, password) == AuthenticationStatus.SUCCESS
             ? Response.noContent().build()
             : Response.status(Status.UNAUTHORIZED).build();
     }
@@ -190,7 +196,7 @@ public class LoginResource {
     @POST
     @Path("logout")
     public Response logout() {
-        authenticator.logout(request, response);
+        authenticator.logout();
         return Response.noContent().build();
     }
 }
@@ -208,7 +214,7 @@ Pass the value of a checkbox as `rememberMe`.
 <h:commandButton value="Login" action="#{security.login(loginForm.email, loginForm.password, loginForm.rememberMe)}" />
 ```
 
-Without Faces, it is `loginAndContinue(request, response, email, password, rememberMe)` or `login(request, response, email, password, rememberMe)`.
+Without Faces, it is `loginAndRedirect(email, password, rememberMe)` or `login(email, password, rememberMe)`.
 
 OmniSecurity then sets a cookie with a random token, and stores the hash of the token by the `SecurityTokenStore` of the application.
 When the session expired, the cookie logs in again.

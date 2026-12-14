@@ -16,7 +16,6 @@ import jakarta.enterprise.context.RequestScoped;
 import jakarta.inject.Inject;
 import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.FormParam;
 import jakarta.ws.rs.GET;
@@ -42,14 +41,11 @@ public class LoginResource {
     @Context
     private HttpServletRequest request;
 
-    @Context
-    private HttpServletResponse response;
-
     @POST
     @Path("login")
     @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
     public Response login(@FormParam("email") String email, @FormParam("password") String password) {
-        return authenticator.login(request, response, email, password) == AuthenticationStatus.SUCCESS
+        return authenticator.login(email, password) == AuthenticationStatus.SUCCESS
             ? Response.noContent().build()
             : Response.status(Status.UNAUTHORIZED).build();
     }
@@ -57,7 +53,7 @@ public class LoginResource {
     @POST
     @Path("logout")
     public Response logout() {
-        authenticator.logout(request, response);
+        authenticator.logout();
         return Response.noContent().build();
     }
 

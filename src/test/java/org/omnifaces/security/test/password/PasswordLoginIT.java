@@ -31,7 +31,7 @@ import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
-import org.omnifaces.security.test.nofaces.ContinueServlet;
+import org.omnifaces.security.test.nofaces.RedirectServlet;
 
 /**
  * Login by password through the {@code security} bean on a Faces page, and through {@code SecurityAuthenticator} on a servlet and on Jakarta REST. A protected
@@ -51,8 +51,8 @@ public class PasswordLoginIT extends OmniSecurityIT {
     private static final String AJAX_LOGIN = "ajaxlogin.xhtml";
     private static final String AJAX_LOGOUT = "ajaxlogout.xhtml";
     private static final String MESSAGES = "messages";
-    private static final String LOGIN_AND_CONTINUE = "continue/login";
-    private static final String LOGOUT_AND_CONTINUE = "continue/logout";
+    private static final String LOGIN_AND_REDIRECT = "redirect/login";
+    private static final String LOGOUT_AND_REDIRECT = "redirect/logout";
     private static final String NAVIGATE = "navigate";
     private static final String EMAIL = "email";
     private static final String PASSWORD_FIELD = "password";
@@ -66,7 +66,7 @@ public class PasswordLoginIT extends OmniSecurityIT {
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        return createWebArchiveWithApp(PasswordLoginIT.class).addClass(ContinueServlet.class);
+        return createWebArchiveWithApp(PasswordLoginIT.class).addClass(RedirectServlet.class);
     }
 
     @Test
@@ -106,45 +106,45 @@ public class PasswordLoginIT extends OmniSecurityIT {
     }
 
     @Test
-    void loginAndContinueRedirectsToLandingPage() {
-        assertEquals(TestConfig.LANDING_PAGE, redirectPath(loginAndContinue(ALICE, PASSWORD)));
+    void loginAndRedirectRedirectsToLandingPage() {
+        assertEquals(TestConfig.LANDING_PAGE, redirectPath(loginAndRedirect(ALICE, PASSWORD)));
         assertEquals(LOGGED_IN_AS_ALICE, get(WHOAMI).body());
     }
 
     @Test
-    void loginAndContinueAsAdminRedirectsToAdminLandingPage() {
-        assertEquals(TestConfig.ADMIN_LANDING_PAGE, redirectPath(loginAndContinue(ADMIN, PASSWORD)));
+    void loginAndRedirectAsAdminRedirectsToAdminLandingPage() {
+        assertEquals(TestConfig.ADMIN_LANDING_PAGE, redirectPath(loginAndRedirect(ADMIN, PASSWORD)));
     }
 
     @Test
-    void loginAndContinueRedirectsToSavedRequest() {
+    void loginAndRedirectRedirectsToSavedRequest() {
         saveRequest(baseURL.getPath() + WHOAMI);
-        assertEquals(WHOAMI_PATH, redirectPath(loginAndContinue(ALICE, PASSWORD)));
+        assertEquals(WHOAMI_PATH, redirectPath(loginAndRedirect(ALICE, PASSWORD)));
     }
 
     @Test
-    void loginAndContinueWithWrongPasswordLeavesResponseToCaller() {
-        var response = loginAndContinue(ALICE, "wrong");
+    void loginAndRedirectWithWrongPasswordLeavesResponseToCaller() {
+        var response = loginAndRedirect(ALICE, "wrong");
         assertEquals(200, response.statusCode());
         assertEquals("failed", response.body());
     }
 
     @Test
-    void ajaxLoginAndContinueGetsPartialRedirect() {
-        assertPartialRedirect(post(LOGIN_AND_CONTINUE, Map.of(EMAIL, ALICE, PASSWORD_FIELD, PASSWORD), FACES_REQUEST, PARTIAL_AJAX), TestConfig.LANDING_PAGE);
+    void ajaxLoginAndRedirectGetsPartialRedirect() {
+        assertPartialRedirect(post(LOGIN_AND_REDIRECT, Map.of(EMAIL, ALICE, PASSWORD_FIELD, PASSWORD), FACES_REQUEST, PARTIAL_AJAX), TestConfig.LANDING_PAGE);
     }
 
     @Test
-    void logoutAndContinueRedirectsToLogoutPage() {
+    void logoutAndRedirectRedirectsToLogoutPage() {
         login(ALICE, PASSWORD);
-        assertEquals(TestConfig.LOGOUT_PAGE, redirectPath(post(LOGOUT_AND_CONTINUE, Map.of())));
+        assertEquals(TestConfig.LOGOUT_PAGE, redirectPath(post(LOGOUT_AND_REDIRECT, Map.of())));
         assertEquals(302, get(WHOAMI).statusCode());
     }
 
     @Test
-    void ajaxLogoutAndContinueGetsPartialRedirect() {
+    void ajaxLogoutAndRedirectGetsPartialRedirect() {
         login(ALICE, PASSWORD);
-        assertPartialRedirect(post(LOGOUT_AND_CONTINUE, Map.of(), FACES_REQUEST, PARTIAL_AJAX), TestConfig.LOGOUT_PAGE);
+        assertPartialRedirect(post(LOGOUT_AND_REDIRECT, Map.of(), FACES_REQUEST, PARTIAL_AJAX), TestConfig.LOGOUT_PAGE);
         assertEquals(302, get(WHOAMI).statusCode());
     }
 
@@ -389,8 +389,8 @@ public class PasswordLoginIT extends OmniSecurityIT {
         return fetch("api/me", ACCEPT, "application/json");
     }
 
-    private HttpResponse<String> loginAndContinue(String email, String password) {
-        return post(LOGIN_AND_CONTINUE, Map.of(EMAIL, email, PASSWORD_FIELD, password));
+    private HttpResponse<String> loginAndRedirect(String email, String password) {
+        return post(LOGIN_AND_REDIRECT, Map.of(EMAIL, email, PASSWORD_FIELD, password));
     }
 
     private void saveRequest(String url) {

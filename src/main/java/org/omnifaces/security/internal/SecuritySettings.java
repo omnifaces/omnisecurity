@@ -36,7 +36,7 @@ public final class SecuritySettings {
     private static final Logger logger = Logger.getLogger(SecuritySettings.class.getName());
 
     private static final String ATTRIBUTE = SecuritySettings.class.getName();
-    private static final String ABSOLUTE_ORDERING_HINT = " When web.xml has <absolute-ordering>, name omnisecurity in it, or add <others/>.";
+    static final String ABSOLUTE_ORDERING_HINT = " When web.xml has <absolute-ordering>, name omnisecurity in it, or add <others/>.";
     private static final String NOT_INITIALIZED = "OmniSecurity is not initialized: its ServletContainerInitializer did not run." + ABSOLUTE_ORDERING_HINT;
     private static final String NOT_AN_APPLICATION_THREAD = "There are no OmniSecurity settings for the context classloader of this thread:"
         + " call it from a thread of the web application." + ABSOLUTE_ORDERING_HINT;

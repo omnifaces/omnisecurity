@@ -20,8 +20,7 @@ import jakarta.faces.application.FacesMessage;
 import jakarta.faces.context.FacesContext;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.ServletContext;
 
 import org.omnifaces.security.internal.SecuritySettings;
 
@@ -53,7 +52,7 @@ public class SecurityFacade {
 
     @PostConstruct
     void init() {
-        user = authenticator.getUser(getRequest()).orElse(null);
+        user = authenticator.getUser().orElse(null);
     }
 
     /**
@@ -68,7 +67,7 @@ public class SecurityFacade {
      * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}.
      */
     public void login(String email, String password, boolean rememberMe) throws IOException {
-        if (!authenticator.loginAndContinue(getRequest(), getResponse(), email, password, rememberMe)) {
+        if (!authenticator.loginAndRedirect(email, password, rememberMe)) {
             addLoginFailedMessage();
         }
     }
@@ -99,23 +98,15 @@ public class SecurityFacade {
      * @throws IOException When the redirect fails.
      */
     public void logout() throws IOException {
-        authenticator.logoutAndContinue(getRequest(), getResponse());
+        authenticator.logoutAndRedirect();
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
 
-    private static HttpServletRequest getRequest() {
-        return (HttpServletRequest) FacesContext.getCurrentInstance().getExternalContext().getRequest();
-    }
-
-    private static HttpServletResponse getResponse() {
-        return (HttpServletResponse) FacesContext.getCurrentInstance().getExternalContext().getResponse();
-    }
-
     private static void addLoginFailedMessage() {
-        FacesContext.getCurrentInstance().addMessage(
-            null, new FacesMessage(FacesMessage.SEVERITY_ERROR, SecuritySettings.of(getRequest().getServletContext()).getLoginFailedMessage(), null)
-        );
+        var context = FacesContext.getCurrentInstance();
+        var settings = SecuritySettings.of((ServletContext) context.getExternalContext().getContext());
+        context.addMessage(null, new FacesMessage(FacesMessage.SEVERITY_ERROR, settings.getLoginFailedMessage(), null));
     }
 
 }
