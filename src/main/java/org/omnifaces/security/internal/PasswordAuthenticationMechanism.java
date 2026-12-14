@@ -24,6 +24,7 @@ import jakarta.security.enterprise.CallerPrincipal;
 import jakarta.security.enterprise.authentication.mechanism.http.AutoApplySession;
 import jakarta.security.enterprise.authentication.mechanism.http.HttpAuthenticationMechanism;
 import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageContext;
+import jakarta.security.enterprise.authentication.mechanism.http.RememberMe;
 import jakarta.security.enterprise.credential.UsernamePasswordCredential;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -31,11 +32,17 @@ import jakarta.servlet.http.HttpServletResponse;
 /**
  * Validates an email and password which the application passes to {@code SecurityContext#authenticate}, and keeps the login in the session. A protected request
  * without login, or a call of {@code HttpServletRequest#authenticate} without login, is redirected to the login page when it is a navigation by a browser, and
- * by a partial response when it is a Faces ajax request, which then returns to its page after login; any other gets status 401.
+ * by a partial response when it is a Faces ajax request, which then returns to its page after login; any other gets status 401. A login with remember me also
+ * sets a cookie which logs in again when the session expired, see {@link RememberMeStore}.
+ * <p>
+ * It is public because the expressions of {@link RememberMe} read {@link #getRememberMeMaxAgeSeconds()} by EL.
  */
 @ApplicationScoped
 @AutoApplySession
-class PasswordAuthenticationMechanism implements HttpAuthenticationMechanism {
+@RememberMe(
+    cookieMaxAgeSecondsExpression = "#{self.rememberMeMaxAgeSeconds}", cookieSecureOnlyExpression = "#{httpMessageContext.request.secure}", isRememberMeExpression = "#{httpMessageContext.authParameters.rememberMe}"
+)
+public class PasswordAuthenticationMechanism implements HttpAuthenticationMechanism {
 
     private static final Logger logger = Logger.getLogger(PasswordAuthenticationMechanism.class.getName());
 
@@ -46,6 +53,15 @@ class PasswordAuthenticationMechanism implements HttpAuthenticationMechanism {
 
     @Inject
     private PasswordVerifier passwordVerifier;
+
+    /**
+     * Returns how long a login with remember me lasts, in seconds.
+     *
+     * @return How long a login with remember me lasts, in seconds.
+     */
+    public int getRememberMeMaxAgeSeconds() {
+        return Math.toIntExact(SecuritySettings.current().getRememberMeMaxAge().toSeconds());
+    }
 
     @Override
     public AuthenticationStatus validateRequest(HttpServletRequest request, HttpServletResponse response, HttpMessageContext context) {
@@ -73,6 +89,15 @@ class PasswordAuthenticationMechanism implements HttpAuthenticationMechanism {
         }
 
         return context.doNothing();
+    }
+
+    /**
+     * Delegates to the default. Overridden because an interceptor such as the one of {@link RememberMe} does not intercept an inherited default method on every
+     * server, notably not on OpenWebBeans.
+     */
+    @Override
+    public void cleanSubject(HttpServletRequest request, HttpServletResponse response, HttpMessageContext context) {
+        HttpAuthenticationMechanism.super.cleanSubject(request, response, context);
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

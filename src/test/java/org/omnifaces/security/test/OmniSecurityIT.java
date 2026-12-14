@@ -14,6 +14,7 @@ package org.omnifaces.security.test;
 
 import static java.net.http.HttpClient.Redirect.NEVER;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
@@ -30,7 +31,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -59,6 +66,14 @@ import org.omnifaces.security.test.app.User;
 public abstract class OmniSecurityIT {
 
     protected static final String ACCEPT = "Accept";
+    protected static final String SESSION_COOKIE = "JSESSIONID";
+    protected static final String REMEMBER_ME_COOKIE = "JREMEMBERMEID";
+    private static final String SET_COOKIE = "Set-Cookie";
+    private static final Pattern MAX_AGE = Pattern.compile("max-age=(-?\\d+)");
+    private static final Pattern EXPIRES = Pattern.compile("expires=([^;]+)");
+    private static final Pattern DASHED_DATE = Pattern.compile("(\\d+)-(\\w+)-(\\d+)");
+    private static final DateTimeFormatter EXPIRES_FORMAT = new DateTimeFormatterBuilder().parseCaseInsensitive().appendPattern("EEE, d MMM yyyy HH:mm:ss zzz")
+        .toFormatter(Locale.ROOT);
     private static final String BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 
     private static final String DATABASE_URL = "jdbc:h2:mem:omnisecurity";
@@ -249,6 +264,24 @@ public abstract class OmniSecurityIT {
         return cookies.getCookieStore().getCookies().stream().collect(Collectors.toMap(HttpCookie::getName, HttpCookie::getValue, (a, b) -> b));
     }
 
+    /**
+     * Forgets the cookie with the given name, as a browser does when it expires.
+     */
+    protected void removeCookie(String name) {
+        var store = cookies.getCookieStore();
+        store.getCookies().stream().filter(cookie -> cookie.getName().equals(name)).toList().forEach(cookie -> store.remove(null, cookie));
+    }
+
+    /**
+     * Gives this browser a cookie with the given name and value for the application.
+     */
+    protected void addCookie(String name, String value) {
+        var cookie = new HttpCookie(name, value);
+        cookie.setPath(baseURL.getPath().replaceAll("/$", ""));
+        cookie.setVersion(0);
+        cookies.getCookieStore().add(URI.create(baseURL.toString()), cookie);
+    }
+
     private URI resolve(String path) {
         return URI.create(baseURL.toString()).resolve(path.startsWith("/") ? path.substring(1) : path);
     }
@@ -286,6 +319,42 @@ public abstract class OmniSecurityIT {
         catch (URISyntaxException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * Returns the lowercased {@code Set-Cookie} header of the cookie with the given name.
+     */
+    protected static String setCookie(HttpResponse<String> response, String name) {
+        return response.headers().allValues(SET_COOKIE).stream().filter(header -> header.startsWith(name + "=")).findFirst()
+            .orElseThrow(() -> new AssertionError("No " + name + ": " + response.headers().map())).toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Returns the max age of the given lowercased {@code Set-Cookie} header, by {@code Max-Age}, else by {@code Expires}: servers differ in which they write.
+     */
+    protected static long maxAgeSeconds(String setCookie) {
+        var maxAge = MAX_AGE.matcher(setCookie);
+
+        if (maxAge.find()) {
+            return Long.parseLong(maxAge.group(1));
+        }
+
+        var expires = EXPIRES.matcher(setCookie);
+
+        if (!expires.find()) {
+            throw new AssertionError("No Max-Age and no Expires: " + setCookie);
+        }
+
+        var date = ZonedDateTime.parse(DASHED_DATE.matcher(expires.group(1)).replaceAll("$1 $2 $3"), EXPIRES_FORMAT);
+        return Duration.between(Instant.now(), date).toSeconds();
+    }
+
+    /**
+     * Asserts that the given response removes the cookie with the given name.
+     */
+    protected static void assertRemovesCookie(HttpResponse<String> response, String name) {
+        var setCookie = setCookie(response, name);
+        assertTrue(maxAgeSeconds(setCookie) <= 0, setCookie);
     }
 
     private static HttpRequest.Builder withHeaders(HttpRequest.Builder builder, String... headers) {

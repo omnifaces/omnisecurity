@@ -18,9 +18,11 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 import java.lang.annotation.Documented;
 import java.lang.annotation.Retention;
 import java.lang.annotation.Target;
+import java.time.Duration;
 
 import jakarta.enterprise.inject.Stereotype;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Configures OmniSecurity. Put it on one class of the application, e.g.:
@@ -104,6 +106,23 @@ public @interface SecurityConfig {
      * @return The message which the {@code security} bean shows when login fails.
      */
     String loginFailedMessage() default "Login failed.";
+
+    /**
+     * Returns how long a login with remember me lasts, as {@link Duration#parse(CharSequence)} takes it: in days, hours, minutes and seconds, without months or
+     * years, e.g. {@code P30D} for 30 days. It must be at least one second, and at most {@link Integer#MAX_VALUE} seconds, as a cookie takes it. A value
+     * without {@code #{...}} is checked when the application starts. A login with remember me, e.g. by
+     * {@link SecurityAuthenticator#login(HttpServletRequest, HttpServletResponse, String, String, boolean)}, stores a token by the {@link SecurityTokenStore}
+     * of the application, and sets it as cookie. When the session expired, the cookie logs in again. Logout deletes the token and the cookie.
+     * <p>
+     * OmniSecurity does this by {@code jakarta.security.enterprise.authentication.mechanism.http.RememberMe} of Jakarta Security. Its cookie is
+     * {@code JREMEMBERMEID}, {@code HttpOnly}, and {@code Secure} on a secure request, as {@code HttpServletRequest#isSecure()} tells. Behind a proxy which
+     * terminates TLS, configure the server to take the forwarded protocol, else the cookie goes out without {@code Secure}. Jakarta Security offers no
+     * {@code SameSite} for it, so the default of the browser applies. OmniSecurity provides the {@code RememberMeIdentityStore} for it: an application with its
+     * own fails to start.
+     *
+     * @return How long a login with remember me lasts.
+     */
+    String rememberMeMaxAge() default "P30D";
 
     /**
      * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default follows

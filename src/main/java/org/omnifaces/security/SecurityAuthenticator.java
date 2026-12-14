@@ -29,6 +29,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.internal.Redirects;
 import org.omnifaces.security.internal.SavedRequest;
 import org.omnifaces.security.internal.SecuritySettings;
+import org.omnifaces.security.internal.TokenStores;
 import org.omnifaces.security.internal.UserStores;
 
 /**
@@ -44,6 +45,9 @@ public class SecurityAuthenticator {
     @Inject
     private UserStores userStores;
 
+    @Inject
+    private TokenStores tokenStores;
+
     /**
      * Creates the bean. CDI creates it: inject it rather than create it.
      */
@@ -58,12 +62,18 @@ public class SecurityAuthenticator {
      * @param response The current response.
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed: it is verified against {@link SecurityUser#getPasswordHash()}.
+     * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
      * @return {@link AuthenticationStatus#SUCCESS} when logged in; {@link AuthenticationStatus#SEND_FAILURE} when the credentials are invalid or no mechanism
      * logged the caller in, without telling whether the email or the password was wrong; {@link AuthenticationStatus#SEND_CONTINUE} when a mechanism of the
      * application wrote the response already, also on a server whose {@code SecurityContext} reports that as a failure, which the caller must then leave alone.
      * Never {@link AuthenticationStatus#NOT_DONE}.
+     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}.
      */
-    public AuthenticationStatus login(HttpServletRequest request, HttpServletResponse response, String email, String password) {
+    public AuthenticationStatus login(HttpServletRequest request, HttpServletResponse response, String email, String password, boolean rememberMe) {
+        if (rememberMe) {
+            tokenStores.require();
+        }
+
         if (email == null || password == null) {
             return AuthenticationStatus.SEND_FAILURE;
         }
@@ -75,7 +85,9 @@ public class SecurityAuthenticator {
         }
 
         var status = securityContext
-            .authenticate(request, response, withParams().credential(new UsernamePasswordCredential(email, password)).newAuthentication(true));
+            .authenticate(
+                request, response, withParams().credential(new UsernamePasswordCredential(email, password)).newAuthentication(true).rememberMe(rememberMe)
+            );
 
         if (status == AuthenticationStatus.SEND_CONTINUE) {
             return AuthenticationStatus.SEND_CONTINUE;
@@ -100,6 +112,30 @@ public class SecurityAuthenticator {
         }
 
         return AuthenticationStatus.SUCCESS;
+    }
+
+    /**
+     * Logs in by email and password, without remember me: {@link #login(HttpServletRequest, HttpServletResponse, String, String, boolean)} with {@code false}.
+     *
+     * @param request The current request.
+     * @param response The current response.
+     * @param email The email, in any case and with any surrounding whitespace.
+     * @param password The password as the user typed it, not hashed.
+     * @return The status, as {@link #login(HttpServletRequest, HttpServletResponse, String, String, boolean)} returns it.
+     */
+    public AuthenticationStatus login(HttpServletRequest request, HttpServletResponse response, String email, String password) {
+        return login(request, response, email, password, false);
+    }
+
+    /**
+     * Forgets every login with remember me of the given user, on all devices: deletes all its remember me tokens, so that no cookie logs in again. A session
+     * which is logged in already stays logged in until it is logged out or expires. Call it e.g. after a change of the password.
+     *
+     * @param user The user.
+     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}.
+     */
+    public void forgetRememberMe(SecurityUser user) {
+        tokenStores.get().deleteStale(user, SecurityTokenType.REMEMBER_ME);
     }
 
     /**
@@ -134,7 +170,7 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Logs in by email and password as {@link #login(HttpServletRequest, HttpServletResponse, String, String)} does, and on success redirects to
+     * Logs in by email and password as {@link #login(HttpServletRequest, HttpServletResponse, String, String, boolean)} does, and on success redirects to
      * {@link #consumeContinueURL(HttpServletRequest)}. A Faces ajax request gets a partial redirect. Within a Faces request, Faces redirects, and the Faces
      * response is completed whenever the response is handled, so a Faces action can call it.
      *
@@ -142,12 +178,16 @@ public class SecurityAuthenticator {
      * @param response The current response.
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed.
+     * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
      * @return {@code true} when the response is handled: redirected after login, or written by a mechanism of the application; {@code false} when the login
      * failed, with the response left alone, so the caller can show the login form again.
      * @throws IOException When the redirect fails.
+     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}.
      */
-    public boolean loginAndContinue(HttpServletRequest request, HttpServletResponse response, String email, String password) throws IOException {
-        return switch (login(request, response, email, password)) {
+    public boolean loginAndContinue(HttpServletRequest request, HttpServletResponse response, String email, String password, boolean rememberMe)
+        throws IOException
+    {
+        return switch (login(request, response, email, password, rememberMe)) {
             case SUCCESS -> {
                 Redirects.redirect(request, response, consumeContinueURL(request));
                 yield true;
@@ -158,6 +198,21 @@ public class SecurityAuthenticator {
             }
             default -> false;
         };
+    }
+
+    /**
+     * Logs in by email and password, without remember me, and redirects:
+     * {@link #loginAndContinue(HttpServletRequest, HttpServletResponse, String, String, boolean)} with {@code false}.
+     *
+     * @param request The current request.
+     * @param response The current response.
+     * @param email The email, in any case and with any surrounding whitespace.
+     * @param password The password as the user typed it, not hashed.
+     * @return Whether the response is handled, as {@link #loginAndContinue(HttpServletRequest, HttpServletResponse, String, String, boolean)} returns it.
+     * @throws IOException When the redirect fails.
+     */
+    public boolean loginAndContinue(HttpServletRequest request, HttpServletResponse response, String email, String password) throws IOException {
+        return loginAndContinue(request, response, email, password, false);
     }
 
     /**

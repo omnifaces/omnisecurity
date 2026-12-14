@@ -62,7 +62,6 @@ public class PasswordLoginIT extends OmniSecurityIT {
     private static final String SEC_FETCH_MODE = "Sec-Fetch-Mode";
     private static final String SEC_FETCH_DEST = "Sec-Fetch-Dest";
 
-    private static final String SESSION_COOKIE = "JSESSIONID";
     private static final String LOGGED_IN_AS_ALICE = ALICE + " true";
 
     @Deployment(testable = false)

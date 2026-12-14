@@ -23,7 +23,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.SecurityAuthenticator;
 
 /**
- * Logs in by the given email and password, and prints the outcome.
+ * Logs in by the given email and password, with remember me when the {@code rememberMe} parameter is {@code true}, and prints the status, or the message of an
+ * {@link IllegalStateException}.
  */
 @WebServlet("/login")
 public class LoginServlet extends HttpServlet {
@@ -35,7 +36,15 @@ public class LoginServlet extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        response.getWriter().print(authenticator.login(request, response, request.getParameter("email"), request.getParameter("password")).name());
+        var rememberMe = Boolean.parseBoolean(request.getParameter("rememberMe"));
+
+        try {
+            response.getWriter()
+                .print(authenticator.login(request, response, request.getParameter("email"), request.getParameter("password"), rememberMe).name());
+        }
+        catch (IllegalStateException e) {
+            response.getWriter().print(e.getMessage());
+        }
     }
 
 }

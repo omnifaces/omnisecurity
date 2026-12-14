@@ -5,6 +5,7 @@ Utilities which take the boilerplate out of [Jakarta Security](https://jakarta.e
 OmniSecurity builds on Jakarta Security and does not replace it.
 The application keeps its own user entity and its own user service.
 It lets them implement two interfaces, and OmniSecurity does the rest of the login by password: the redirect to the login page, the return to the page which asked for login, and the hashing of passwords.
+So the application needs no `HttpAuthenticationMechanism` and no `IdentityStore` of its own.
 
 **Status: under development.**
 Nothing has been released yet.
@@ -27,6 +28,8 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | User entity | `SecurityUser` | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, password hash |
 | User service | `SecurityUserStore` | find users, change password hashes |
 | Password hasher | `SecurityPasswordHasher` | hash and verify passwords by another algorithm than the built-in PBKDF2; optional |
+| Token entity | `SecurityToken` | user of a stored token; only for remember me |
+| Token service | `SecurityTokenStore` | persist, find and delete tokens by their hash; only for remember me |
 
 To store a password, e.g. on sign-up, inject `SecurityPasswords` and store `hash(password)` as the password hash.
 
@@ -50,6 +53,7 @@ public class ApplicationConfig {
 }
 ```
 
+Let your user entity implement `SecurityUser`; its javadoc shows the recommended table and JPA entity.
 Let your user service implement `SecurityUserStore` so OmniSecurity can find users and change their password hashes.
 
 ```java
@@ -193,6 +197,80 @@ public class LoginResource {
 ```
 
 A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless the application adds a mechanism which writes the response itself.
+
+### Remember me
+
+A login with remember me lasts beyond the session.
+Pass the value of a checkbox as `rememberMe`.
+
+```xml
+<h:selectBooleanCheckbox value="#{loginForm.rememberMe}" />
+<h:commandButton value="Login" action="#{security.login(loginForm.email, loginForm.password, loginForm.rememberMe)}" />
+```
+
+Without Faces, it is `loginAndContinue(request, response, email, password, rememberMe)` or `login(request, response, email, password, rememberMe)`.
+
+OmniSecurity then sets a cookie with a random token, and stores the hash of the token by the `SecurityTokenStore` of the application.
+When the session expired, the cookie logs in again.
+Logout deletes the token and the cookie.
+A login with remember me lasts 30 days by default.
+Configure it by `rememberMeMaxAge`, as `java.time.Duration` takes it, e.g. 14 days.
+
+```java
+@SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/", rememberMeMaxAge = "P14D")
+public class ApplicationConfig {
+}
+```
+
+Let your token entity implement `SecurityToken`; its javadoc shows the recommended table and JPA entity.
+Let your token service implement `SecurityTokenStore`.
+
+```java
+@ApplicationScoped
+@Transactional
+public class TokenService implements SecurityTokenStore<User> {
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Override
+    public void persist(User user, String hash, SecurityTokenType type, Instant expires) {
+        entityManager.persist(new LoginToken(entityManager.merge(user), hash, type, expires));
+    }
+
+    @Override
+    public Optional<LoginToken> find(String hash, SecurityTokenType type) {
+        return entityManager.createQuery("SELECT t FROM LoginToken t WHERE t.hash = :hash AND t.type = :type AND t.expires > :now", LoginToken.class)
+            .setParameter("hash", hash)
+            .setParameter("type", type)
+            .setParameter("now", Instant.now())
+            .getResultStream()
+            .findFirst();
+    }
+
+    @Override
+    public void delete(String hash) {
+        entityManager.createQuery("DELETE FROM LoginToken t WHERE t.hash = :hash").setParameter("hash", hash).executeUpdate();
+    }
+
+    @Override
+    public void deleteStale(User user, SecurityTokenType type) {
+        entityManager.createQuery("DELETE FROM LoginToken t WHERE t.user = :user AND (t.expires <= :now OR t.type = :type)")
+            .setParameter("user", entityManager.merge(user))
+            .setParameter("now", Instant.now())
+            .setParameter("type", type)
+            .executeUpdate();
+    }
+}
+```
+
+To make every remember me of a user stop working, e.g. after a password change, call `forgetRememberMe(user)` of `SecurityAuthenticator`.
+A session which is logged in already stays logged in.
+
+OmniSecurity does this by the `@RememberMe` of Jakarta Security, and provides its `RememberMeIdentityStore`: the application must not have its own.
+The cookie is `JREMEMBERMEID`, `HttpOnly`, and `Secure` on a secure request.
+Behind a proxy which terminates TLS, configure the server to take the forwarded protocol, else the cookie goes out without `Secure`.
+Jakarta Security offers no `SameSite` for it, so the default of the browser applies.
 
 ## Server configuration
 

@@ -13,6 +13,7 @@
 package org.omnifaces.security.test.callername;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.callername.NamedUserStore.EMAIL;
 import static org.omnifaces.security.test.callername.NamedUserStore.ID;
 import static org.omnifaces.security.test.callername.NamedUserStore.PASSWORD;
@@ -27,7 +28,8 @@ import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 /**
- * A user whose {@code getCallerName()} differs from its email logs in by email, gets the caller name as principal, and is found back by it.
+ * A user whose {@code getCallerName()} differs from its email logs in by email, gets the caller name as principal, and is found back by it. Without a
+ * {@code SecurityTokenStore}, a login with remember me fails before it logs in, and a remember me cookie does not log in.
  */
 public class CallerNameIT extends OmniSecurityIT {
 
@@ -40,6 +42,21 @@ public class CallerNameIT extends OmniSecurityIT {
     void loginByEmailGivesCallerNameAsPrincipal() {
         assertEquals(AuthenticationStatus.SUCCESS.name(), post("login", Map.of("email", EMAIL, "password", PASSWORD)).body());
         assertEquals(ID + " " + EMAIL, get("whoami").body());
+    }
+
+    @Test
+    void loginWithRememberMeWithoutTokenStoreFails() {
+        var response = post("login", Map.of("email", EMAIL, "password", PASSWORD, "rememberMe", "true"));
+        assertTrue(response.body().contains("SecurityTokenStore"), response.body());
+        assertEquals("null null", get("whoami").body());
+    }
+
+    @Test
+    void rememberMeCookieWithoutTokenStoreDoesNotLogIn() {
+        addCookie(REMEMBER_ME_COOKIE, "unknown");
+        var response = get("whoami");
+        assertEquals("null null", response.body());
+        assertRemovesCookie(response, REMEMBER_ME_COOKIE);
     }
 
 }

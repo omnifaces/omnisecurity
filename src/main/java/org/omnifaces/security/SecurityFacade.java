@@ -63,12 +63,25 @@ public class SecurityFacade {
      *
      * @param email The email.
      * @param password The password as the user typed it.
+     * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}.
+     */
+    public void login(String email, String password, boolean rememberMe) throws IOException {
+        if (!authenticator.loginAndContinue(getRequest(), getResponse(), email, password, rememberMe)) {
+            addLoginFailedMessage();
+        }
+    }
+
+    /**
+     * Logs in by email and password, without remember me: {@link #login(String, String, boolean)} with {@code false}.
+     *
+     * @param email The email.
+     * @param password The password as the user typed it.
      * @throws IOException When the redirect fails.
      */
     public void login(String email, String password) throws IOException {
-        if (!authenticator.loginAndContinue(getRequest(), getResponse(), email, password)) {
-            addLoginFailedMessage();
-        }
+        login(email, password, false);
     }
 
     /**

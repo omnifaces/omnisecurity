@@ -48,6 +48,15 @@ final class Expression {
     }
 
     /**
+     * Returns whether this expression has an EL part, which is evaluated on every use.
+     *
+     * @return Whether this expression has an EL part.
+     */
+    boolean hasEL() {
+        return text == null;
+    }
+
+    /**
      * Returns this expression with its EL parts evaluated by the given evaluator.
      *
      * @param el The evaluator of an EL expression, which it gets with its <code>#{</code> and <code>}</code>.

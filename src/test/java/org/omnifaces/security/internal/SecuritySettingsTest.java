@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -54,6 +55,34 @@ class SecuritySettingsTest {
 
     @SecurityConfig(landingPage = "#{undefined.bean}", loginFailedMessage = "#{i18n.loginFailed} (${sys:" + JAVA_VERSION + "})")
     private static final class ELValue {
+    }
+
+    @SecurityConfig(rememberMeMaxAge = "30D")
+    private static final class UnparseableMaxAge {
+    }
+
+    @SecurityConfig(rememberMeMaxAge = "-P1D")
+    private static final class NegativeMaxAge {
+    }
+
+    @SecurityConfig(rememberMeMaxAge = "P0D")
+    private static final class ZeroMaxAge {
+    }
+
+    @SecurityConfig(rememberMeMaxAge = "PT0.5S")
+    private static final class SubSecondMaxAge {
+    }
+
+    @SecurityConfig(rememberMeMaxAge = "PT2147483648S")
+    private static final class TooLargeMaxAge {
+    }
+
+    @SecurityConfig(rememberMeMaxAge = "PT2147483647S")
+    private static final class LargestMaxAge {
+    }
+
+    @SecurityConfig(rememberMeMaxAge = "#{config.rememberMeMaxAge}")
+    private static final class ELMaxAge {
     }
 
     private final List<SecuritySettings> registered = new ArrayList<>();
@@ -196,6 +225,35 @@ class SecuritySettingsTest {
         assertNotNull(records.get(0).getThrown());
         assertEquals(Level.FINE, records.get(1).getLevel());
         assertNull(records.get(1).getThrown());
+    }
+
+    @Test
+    void rememberMeMaxAgeDefaultsToThirtyDays() {
+        var settings = register(servletContext(), null);
+        assertEquals(Duration.ofDays(30), settings.getRememberMeMaxAge());
+    }
+
+    @Test
+    void rememberMeMaxAgeOfIntegerMaxValueSecondsIsAccepted() {
+        var settings = register(servletContext(), LargestMaxAge.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        assertEquals(Integer.MAX_VALUE, settings.getRememberMeMaxAge().toSeconds());
+    }
+
+    @Test
+    void invalidRememberMeMaxAgeFailsAtStartup() {
+        for (var type : List.of(UnparseableMaxAge.class, NegativeMaxAge.class, ZeroMaxAge.class, SubSecondMaxAge.class, TooLargeMaxAge.class)) {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+            assertTrue(exception.getMessage().contains("rememberMeMaxAge"), exception.getMessage());
+            settings.unregister();
+        }
+    }
+
+    @Test
+    void rememberMeMaxAgeWithELIsNotCheckedAtStartup() {
+        var settings = register(servletContext(), ELMaxAge.class.getAnnotation(SecurityConfig.class));
+        assertDoesNotThrow(() -> settings.resolve());
     }
 
     private static ServletContext servletContext() {

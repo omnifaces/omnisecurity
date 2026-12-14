@@ -14,6 +14,8 @@ package org.omnifaces.security.internal;
 
 import static java.util.logging.Level.WARNING;
 
+import java.time.Duration;
+import java.time.format.DateTimeParseException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -42,6 +44,10 @@ public final class SecuritySettings {
         + " put the omnisecurity JAR in WEB-INF/lib of each web application.";
     private static final String RESOLVING = "OmniSecurity is resolving its settings: a bean of a ${...} expression in @SecurityConfig may not use them while "
         + "it is created or while its property is read.";
+    private static final Duration MIN_REMEMBER_ME_MAX_AGE = Duration.ofSeconds(1);
+    private static final Duration MAX_REMEMBER_ME_MAX_AGE = Duration.ofSeconds(Integer.MAX_VALUE);
+    private static final String INVALID_REMEMBER_ME_MAX_AGE = "@SecurityConfig(rememberMeMaxAge) is no duration in days, hours, minutes and seconds, such as P30D,"
+        + " of at least " + MIN_REMEMBER_ME_MAX_AGE.toSeconds() + " and at most " + MAX_REMEMBER_ME_MAX_AGE.toSeconds() + " seconds: %s";
     private static final Map<ClassLoader, SecuritySettings> BY_CLASS_LOADER = new ConcurrentHashMap<>();
 
     @SecurityConfig
@@ -53,7 +59,9 @@ public final class SecuritySettings {
     /**
      * The attributes of {@link SecurityConfig} which hold expressions.
      */
-    private record Expressions(Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage) {
+    private record Expressions(
+        Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage, Expression rememberMeMaxAge
+    ) {
     }
 
     private final ClassLoader classLoader;
@@ -124,7 +132,8 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.loginPage(), el),
             ExpressionResolver.parse(config.landingPage(), el),
             ExpressionResolver.parse(config.logoutPage(), el),
-            ExpressionResolver.parse(config.loginFailedMessage(), el)
+            ExpressionResolver.parse(config.loginFailedMessage(), el),
+            ExpressionResolver.parse(config.rememberMeMaxAge(), el)
         );
     }
 
@@ -170,10 +179,12 @@ public final class SecuritySettings {
      * by a listener of the application which runs earlier. The {@code #{...}} expressions are evaluated on every use.
      *
      * @throws IllegalStateException When a {@code ${...}} expression has no value, or when a bean of a {@code ${...}} expression uses these settings while they
-     * are resolved.
+     * are resolved, or when {@link SecurityConfig#rememberMeMaxAge()} without {@code #{...}} is invalid.
      */
     void resolve() {
-        expressions();
+        if (!expressions().rememberMeMaxAge().hasEL()) {
+            getRememberMeMaxAge();
+        }
     }
 
     /**
@@ -236,6 +247,31 @@ public final class SecuritySettings {
     String getLoginFailedMessage(Function<String, Object> el) {
         var message = expressions().loginFailedMessage();
         return orDefaultLoginFailedMessage(() -> message.evaluate(el));
+    }
+
+    /**
+     * Returns how long a login with remember me lasts.
+     *
+     * @return How long a login with remember me lasts.
+     * @throws IllegalStateException When the configured value is no duration of at least one second and at most {@link Integer#MAX_VALUE} seconds, as a cookie
+     * takes it.
+     */
+    Duration getRememberMeMaxAge() {
+        var value = expressions().rememberMeMaxAge().evaluate();
+        Duration maxAge;
+
+        try {
+            maxAge = Duration.parse(value);
+        }
+        catch (DateTimeParseException e) {
+            throw new IllegalStateException(String.format(INVALID_REMEMBER_ME_MAX_AGE, value), e);
+        }
+
+        if (maxAge.compareTo(MIN_REMEMBER_ME_MAX_AGE) < 0 || maxAge.compareTo(MAX_REMEMBER_ME_MAX_AGE) > 0) {
+            throw new IllegalStateException(String.format(INVALID_REMEMBER_ME_MAX_AGE, value));
+        }
+
+        return maxAge;
     }
 
     /**

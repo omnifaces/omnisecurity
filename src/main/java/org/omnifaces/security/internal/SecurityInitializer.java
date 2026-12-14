@@ -14,7 +14,10 @@ package org.omnifaces.security.internal;
 
 import java.util.Set;
 
+import jakarta.enterprise.inject.spi.Bean;
+import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.enterprise.inject.spi.CDI;
+import jakarta.security.enterprise.identitystore.RememberMeIdentityStore;
 import jakarta.servlet.ServletContainerInitializer;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletContextEvent;
@@ -31,10 +34,13 @@ public class SecurityInitializer implements ServletContainerInitializer {
 
     private static final String CDI_NOT_ACTIVE = "OmniSecurity needs CDI, which is not active for this web application."
         + " On TomEE, leave metadata-complete out of web.xml.";
+    private static final String OWN_REMEMBER_ME_STORE = "OmniSecurity provides the RememberMeIdentityStore for remember me."
+        + " Remove the one of the application: %s";
 
     /**
-     * Fails the start of the application when CDI is not active for it, e.g. on TomEE with a {@code metadata-complete} {@code web.xml}, or when a
-     * {@code ${...}} expression of the settings has no value; and forgets the settings when it stops.
+     * Fails the start of the application when CDI is not active for it, e.g. on TomEE with a {@code metadata-complete} {@code web.xml}, when a {@code ${...}}
+     * expression of the settings has no value, or when the application has its own {@link RememberMeIdentityStore}, which makes the one of OmniSecurity
+     * ambiguous; and forgets the settings when it stops.
      */
     private static final class Lifecycle implements ServletContextListener {
 
@@ -46,19 +52,33 @@ public class SecurityInitializer implements ServletContainerInitializer {
 
         @Override
         public void contextInitialized(ServletContextEvent event) {
+            BeanManager beanManager;
+
             try {
-                CDI.current().getBeanManager();
+                beanManager = CDI.current().getBeanManager();
             }
             catch (IllegalStateException e) {
                 throw new IllegalStateException(CDI_NOT_ACTIVE, e);
             }
 
             settings.resolve();
+            requireNoOwnRememberMeIdentityStore(beanManager);
         }
 
         @Override
         public void contextDestroyed(ServletContextEvent event) {
             settings.unregister();
+        }
+
+        // Helpers -------------------------------------------------------------------------------------------------------
+
+        private static void requireNoOwnRememberMeIdentityStore(BeanManager beanManager) {
+            var own = beanManager.getBeans(RememberMeIdentityStore.class).stream().map(Bean::getBeanClass).filter(type -> type != RememberMeStore.class)
+                .map(Class::getName).toList();
+
+            if (!own.isEmpty()) {
+                throw new IllegalStateException(String.format(OWN_REMEMBER_ME_STORE, own));
+            }
         }
 
     }
