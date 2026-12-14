@@ -15,6 +15,7 @@ package org.omnifaces.security.internal;
 import static java.util.logging.Level.FINE;
 
 import java.io.IOException;
+import java.util.Optional;
 import java.util.logging.Logger;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -29,11 +30,14 @@ import jakarta.security.enterprise.credential.UsernamePasswordCredential;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.omnifaces.security.SecurityUser;
+
 /**
- * Validates an email and password which the application passes to {@code SecurityContext#authenticate}, and keeps the login in the session. A protected request
- * without login, or a call of {@code HttpServletRequest#authenticate} without login, is redirected to the login page when it is a navigation by a browser, and
- * by a partial response when it is a Faces ajax request, which then returns to its page after login; any other gets status 401. A login with remember me also
- * sets a cookie which logs in again when the session expired, see {@link RememberMeStore}.
+ * Logs in against the users of the application itself: validates an email and password, or a magic link token, which the application passes to
+ * {@code SecurityContext#authenticate}, and keeps the login in the session. A protected request without login, or a call of
+ * {@code HttpServletRequest#authenticate} without login, is redirected to the login page when it is a navigation by a browser, and by a partial response when
+ * it is a Faces ajax request, which then returns to its page after login; any other gets status 401. A login with remember me also sets a cookie which logs in
+ * again when the session expired, see {@link RememberMeStore}.
  * <p>
  * It is public because the expressions of {@link RememberMe} read {@link #getRememberMeMaxAgeSeconds()} by EL.
  */
@@ -42,9 +46,9 @@ import jakarta.servlet.http.HttpServletResponse;
 @RememberMe(
     cookieMaxAgeSecondsExpression = "#{self.rememberMeMaxAgeSeconds}", cookieSecureOnlyExpression = "#{httpMessageContext.request.secure}", isRememberMeExpression = "#{httpMessageContext.authParameters.rememberMe}"
 )
-public class PasswordAuthenticationMechanism implements HttpAuthenticationMechanism {
+public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism {
 
-    private static final Logger logger = Logger.getLogger(PasswordAuthenticationMechanism.class.getName());
+    private static final Logger logger = Logger.getLogger(LocalAuthenticationMechanism.class.getName());
 
     private static final String FETCH_MODE = "Sec-Fetch-Mode";
     private static final String NAVIGATE = "navigate";
@@ -53,6 +57,9 @@ public class PasswordAuthenticationMechanism implements HttpAuthenticationMechan
 
     @Inject
     private PasswordVerifier passwordVerifier;
+
+    @Inject
+    private MagicLinks magicLinks;
 
     /**
      * Returns how long a login with remember me lasts, in seconds.
@@ -68,10 +75,11 @@ public class PasswordAuthenticationMechanism implements HttpAuthenticationMechan
         var credential = context.getAuthParameters().getCredential();
 
         if (credential instanceof UsernamePasswordCredential credentials) {
-            var user = passwordVerifier.verify(credentials.getCaller(), credentials.getPasswordAsString());
-            return user.isPresent()
-                ? context.notifyContainerAboutLogin(new CallerPrincipal(user.get().getCallerName()), user.get().getCallerGroups())
-                : AuthenticationStatus.SEND_FAILURE;
+            return notifyContainerAboutLogin(context, passwordVerifier.verify(credentials.getCaller(), credentials.getPasswordAsString()));
+        }
+
+        if (credential instanceof MagicLinkCredential magicLink) {
+            return notifyContainerAboutLogin(context, magicLinks.verify(magicLink.token()));
         }
 
         if (credential == null && (context.isProtected() || context.isAuthenticationRequest())) {
@@ -101,6 +109,12 @@ public class PasswordAuthenticationMechanism implements HttpAuthenticationMechan
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
+
+    private static AuthenticationStatus notifyContainerAboutLogin(HttpMessageContext context, Optional<SecurityUser> user) {
+        return user.isPresent()
+            ? context.notifyContainerAboutLogin(new CallerPrincipal(user.get().getCallerName()), user.get().getCallerGroups())
+            : AuthenticationStatus.SEND_FAILURE;
+    }
 
     private static String getLoginURL(HttpServletRequest request) {
         return request.getContextPath() + SecuritySettings.of(request.getServletContext()).getLoginPage();

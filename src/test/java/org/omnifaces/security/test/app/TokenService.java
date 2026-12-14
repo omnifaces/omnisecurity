@@ -52,8 +52,8 @@ public class TokenService implements SecurityTokenStore<User> {
     }
 
     @Override
-    public void delete(String hash) {
-        entityManager.createQuery("DELETE FROM LoginToken t WHERE t.hash = :hash").setParameter("hash", hash).executeUpdate();
+    public boolean delete(String hash) {
+        return entityManager.createQuery("DELETE FROM LoginToken t WHERE t.hash = :hash").setParameter("hash", hash).executeUpdate() > 0;
     }
 
     @Override

@@ -172,6 +172,14 @@ class CurrentExchangeTest {
                 return dispatcherType;
             }
 
+            if (method.getName().equals("getMethod")) {
+                return "POST";
+            }
+
+            if (method.getName().equals("getQueryString")) {
+                return null;
+            }
+
             if (method.getName().equals("hashCode")) {
                 return System.identityHashCode(proxy);
             }

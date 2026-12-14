@@ -13,6 +13,7 @@
 package org.omnifaces.security;
 
 import java.io.IOException;
+import java.util.Objects;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.RequestScoped;
@@ -43,6 +44,8 @@ public class SecurityFacade {
     private SecurityAuthenticator authenticator;
 
     private SecurityUser user;
+    private String magicLinkToken;
+    private SecurityUser magicLinkUser;
 
     /**
      * Creates the bean. CDI creates it: inject it rather than create it.
@@ -84,6 +87,48 @@ public class SecurityFacade {
     }
 
     /**
+     * Sends a magic link to the user with the given email, see {@link SecurityAuthenticator#sendMagicLink(String)}, and adds the configured
+     * {@link SecurityConfig#magicLinkSentMessage()} as a global info message, whether the email is registered or not.
+     *
+     * @param email The email, in any case and with any surrounding whitespace.
+     */
+    public void sendMagicLink(String email) {
+        authenticator.sendMagicLink(email);
+        addMagicLinkSentMessage();
+    }
+
+    /**
+     * Returns the user whom the given magic link token logs in, when it is valid, without using it up, see
+     * {@link SecurityAuthenticator#getMagicLinkUser(String)}. It looks the token up once per request.
+     *
+     * @param token The token of the magic link: the request parameter {@link SecurityConfig#magicLinkParameter()} of the
+     * {@link SecurityConfig#magicLinkPage()}.
+     * @return The user whom the given token logs in, or {@code null} when the token is unknown, used or expired.
+     */
+    public SecurityUser getMagicLinkUser(String token) {
+        if (!Objects.equals(token, magicLinkToken)) {
+            magicLinkToken = token;
+            magicLinkUser = authenticator.getMagicLinkUser(token).orElse(null);
+        }
+
+        return magicLinkUser;
+    }
+
+    /**
+     * Logs in by the token of a magic link, see {@link SecurityAuthenticator#createMagicLink(String)}. On success, it redirects as
+     * {@link #login(String, String)} does. On failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message.
+     *
+     * @param token The token of the magic link: the request parameter {@link SecurityConfig#magicLinkParameter()} of the
+     * {@link SecurityConfig#magicLinkPage()}.
+     * @throws IOException When the redirect fails.
+     */
+    public void loginByMagicLink(String token) throws IOException {
+        if (!authenticator.loginByMagicLinkAndRedirect(token)) {
+            addLoginFailedMessage();
+        }
+    }
+
+    /**
      * Returns the user who was logged in when this bean was first used in this request.
      *
      * @return The logged-in user, or {@code null} when not logged in.
@@ -104,9 +149,20 @@ public class SecurityFacade {
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     private static void addLoginFailedMessage() {
-        var context = FacesContext.getCurrentInstance();
-        var settings = SecuritySettings.of((ServletContext) context.getExternalContext().getContext());
-        context.addMessage(null, new FacesMessage(FacesMessage.SEVERITY_ERROR, settings.getLoginFailedMessage(), null));
+        addGlobalMessage(true, settings().getLoginFailedMessage());
+    }
+
+    private static void addMagicLinkSentMessage() {
+        addGlobalMessage(false, settings().getMagicLinkSentMessage());
+    }
+
+    private static void addGlobalMessage(boolean error, String text) {
+        var severity = error ? FacesMessage.SEVERITY_ERROR : FacesMessage.SEVERITY_INFO;
+        FacesContext.getCurrentInstance().addMessage(null, new FacesMessage(severity, text, null));
+    }
+
+    private static SecuritySettings settings() {
+        return SecuritySettings.of((ServletContext) FacesContext.getCurrentInstance().getExternalContext().getContext());
     }
 
 }

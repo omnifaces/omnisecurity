@@ -12,7 +12,6 @@
  */
 package org.omnifaces.security.test.rememberme;
 
-import static java.nio.charset.StandardCharsets.US_ASCII;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -22,10 +21,7 @@ import static org.omnifaces.security.test.rememberme.TestUsers.ALICE;
 import static org.omnifaces.security.test.rememberme.TestUsers.PASSWORD;
 
 import java.net.http.HttpResponse;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.Map;
 
 import jakarta.security.enterprise.AuthenticationStatus;
@@ -34,6 +30,7 @@ import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
+import org.omnifaces.security.test.app.TokensServlet;
 import org.omnifaces.security.test.password.LoginForm;
 
 /**
@@ -186,17 +183,6 @@ public class RememberMeIT extends OmniSecurityIT {
 
     private long tokens() {
         return Long.parseLong(get(TOKENS).body());
-    }
-
-    // Helpers ---------------------------------------------------------------------------------------------------------
-
-    private static String sha256(String token) {
-        try {
-            return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(token.getBytes(US_ASCII)));
-        }
-        catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
 }

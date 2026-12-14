@@ -23,15 +23,21 @@ import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityUser;
 
 /**
- * Looks up the {@link SecurityTokenStore} of the application on use, so that an application which needs no tokens deploys without one.
+ * Looks up the {@link SecurityTokenStore} of the application on first use, so that an application which needs no tokens deploys without one, and keeps it, so
+ * that a {@code @Dependent} one is created once.
  */
 @ApplicationScoped
 public class TokenStores {
 
-    private static final String MISSING = "Remember me needs a CDI bean which implements SecurityTokenStore.";
+    private static final String MISSING = "Remember me and magic links need a CDI bean which implements SecurityTokenStore.";
 
     @Inject
-    private Instance<SecurityTokenStore<?>> tokenStore;
+    private Instance<SecurityTokenStore<?>> tokenStores;
+
+    @SuppressWarnings("unchecked")
+    private final FirstUse<Optional<SecurityTokenStore<SecurityUser>>> tokenStore = new FirstUse<>(
+        () -> tokenStores.isUnsatisfied() ? Optional.empty() : Optional.of((SecurityTokenStore<SecurityUser>) tokenStores.get())
+    );
 
     /**
      * Returns the {@link SecurityTokenStore} of the application, if any.
@@ -39,9 +45,8 @@ public class TokenStores {
      * @return The {@link SecurityTokenStore} of the application, if any.
      * @throws AmbiguousResolutionException When the application has more than one.
      */
-    @SuppressWarnings("unchecked")
     public Optional<SecurityTokenStore<SecurityUser>> find() {
-        return tokenStore.isUnsatisfied() ? Optional.empty() : Optional.of((SecurityTokenStore<SecurityUser>) tokenStore.get());
+        return tokenStore.get();
     }
 
     /**
@@ -49,6 +54,7 @@ public class TokenStores {
      *
      * @return The {@link SecurityTokenStore} of the application.
      * @throws IllegalStateException When the application has none.
+     * @throws AmbiguousResolutionException When the application has more than one.
      */
     public SecurityTokenStore<SecurityUser> get() {
         return find().orElseThrow(() -> new IllegalStateException(MISSING));
@@ -58,6 +64,7 @@ public class TokenStores {
      * Checks that the application has a {@link SecurityTokenStore}.
      *
      * @throws IllegalStateException When the application has none.
+     * @throws AmbiguousResolutionException When the application has more than one.
      */
     public void require() {
         get();

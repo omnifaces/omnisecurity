@@ -12,30 +12,50 @@
  */
 package org.omnifaces.security.internal;
 
+import java.util.Locale;
+import java.util.Optional;
+
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.AmbiguousResolutionException;
 import jakarta.enterprise.inject.Instance;
+import jakarta.enterprise.inject.UnsatisfiedResolutionException;
 import jakarta.inject.Inject;
 
 import org.omnifaces.security.SecurityUser;
 import org.omnifaces.security.SecurityUserStore;
 
 /**
- * Looks up the {@link SecurityUserStore} of the application on first use, so that an application which does not use it deploys without one.
+ * Looks up the {@link SecurityUserStore} of the application on first use, so that an application which does not use it deploys without one, and keeps it, so
+ * that a {@code @Dependent} one is created once.
  */
 @ApplicationScoped
 public class UserStores {
 
     @Inject
-    private Instance<SecurityUserStore<?>> userStore;
+    private Instance<SecurityUserStore<?>> userStores;
+
+    @SuppressWarnings("unchecked")
+    private final FirstUse<SecurityUserStore<SecurityUser>> userStore = new FirstUse<>(() -> (SecurityUserStore<SecurityUser>) userStores.get());
 
     /**
      * Returns the {@link SecurityUserStore} of the application.
      *
      * @return The {@link SecurityUserStore} of the application.
+     * @throws UnsatisfiedResolutionException When the application has none.
+     * @throws AmbiguousResolutionException When the application has more than one.
      */
-    @SuppressWarnings("unchecked")
     public SecurityUserStore<SecurityUser> get() {
-        return (SecurityUserStore<SecurityUser>) userStore.get();
+        return userStore.get();
+    }
+
+    /**
+     * Returns the user with the given email, trimmed and lower cased by {@link Locale#ROOT}, as {@link SecurityUserStore#findByEmail(String)} expects it.
+     *
+     * @param email The email, in any case and with any surrounding whitespace.
+     * @return The user with the given email, if any.
+     */
+    public Optional<SecurityUser> findByEmail(String email) {
+        return get().findByEmail(email.strip().toLowerCase(Locale.ROOT));
     }
 
 }

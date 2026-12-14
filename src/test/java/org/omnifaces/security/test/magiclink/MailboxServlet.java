@@ -10,9 +10,11 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.test.rememberme;
+package org.omnifaces.security.test.magiclink;
 
 import java.io.IOException;
+import java.net.URI;
+import java.util.Optional;
 
 import jakarta.inject.Inject;
 import jakarta.servlet.annotation.WebServlet;
@@ -20,39 +22,26 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-import org.omnifaces.security.test.app.TokenService;
-
 /**
- * Prints the number of unexpired tokens; of all tokens with parameter {@code all}; the hashes of the unexpired tokens with parameter {@code hashes}. Expires
- * them all on POST.
+ * Prints and forgets the last magic link which {@link TestMailer} got for the request parameter {@code email}, or nothing. On POST, it releases the waiting
+ * mail of {@link TestMailer}.
  */
-@WebServlet("/tokens")
-public class TokensServlet extends HttpServlet {
-
-    static final String ALL = "all";
-    static final String HASHES = "hashes";
+@WebServlet("/mailbox")
+public class MailboxServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
 
     @Inject
-    private TokenService tokenService;
+    private TestMailer mailer;
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        if (request.getParameter(ALL) != null) {
-            response.getWriter().print(tokenService.countAll());
-        }
-        else if (request.getParameter(HASHES) != null) {
-            response.getWriter().print(String.join(",", tokenService.findUnexpiredHashes()));
-        }
-        else {
-            response.getWriter().print(tokenService.countUnexpired());
-        }
+        response.getWriter().print(Optional.ofNullable(mailer.take(request.getParameter("email"))).map(URI::toString).orElse(""));
     }
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) {
-        tokenService.expireAll();
+        mailer.release();
     }
 
 }

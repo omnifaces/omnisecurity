@@ -13,13 +13,8 @@
 package org.omnifaces.security.internal;
 
 import static jakarta.security.enterprise.identitystore.CredentialValidationResult.INVALID_RESULT;
-import static java.nio.charset.StandardCharsets.US_ASCII;
 
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.Set;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -41,10 +36,6 @@ import org.omnifaces.security.SecurityTokenType;
 @ApplicationScoped
 class RememberMeStore implements RememberMeIdentityStore {
 
-    private static final int TOKEN_BYTES = 32;
-    private static final String HASH_ALGORITHM = "SHA-256";
-    private static final SecureRandom RANDOM = new SecureRandom();
-
     @Inject
     private TokenStores tokenStores;
 
@@ -59,9 +50,9 @@ class RememberMeStore implements RememberMeIdentityStore {
         var tokenStore = tokenStores.get();
         var user = userStores.get().findByCallerName(callerPrincipal.getName())
             .orElseThrow(() -> new IllegalStateException("No user by caller name " + callerPrincipal.getName()));
-        var token = generateToken();
+        var token = Tokens.generate();
         tokenStore.deleteStale(user, null);
-        tokenStore.persist(user, hash(token), SecurityTokenType.REMEMBER_ME, Instant.now().plus(SecuritySettings.current().getRememberMeMaxAge()));
+        tokenStore.persist(user, Tokens.hash(token), SecurityTokenType.REMEMBER_ME, Instant.now().plus(SecuritySettings.current().getRememberMeMaxAge()));
         return token;
     }
 
@@ -72,7 +63,7 @@ class RememberMeStore implements RememberMeIdentityStore {
     @Override
     public CredentialValidationResult validate(RememberMeCredential credential) {
         var result = tokenStores.find()
-            .flatMap(tokenStore -> tokenStore.find(hash(credential.getToken()), SecurityTokenType.REMEMBER_ME))
+            .flatMap(tokenStore -> tokenStore.find(Tokens.hash(credential.getToken()), SecurityTokenType.REMEMBER_ME))
             .map(token -> new CredentialValidationResult(new CallerPrincipal(token.getUser().getCallerName()), token.getUser().getCallerGroups()))
             .orElse(INVALID_RESULT);
 
@@ -85,27 +76,7 @@ class RememberMeStore implements RememberMeIdentityStore {
 
     @Override
     public void removeLoginToken(String token) {
-        tokenStores.find().ifPresent(tokenStore -> tokenStore.delete(hash(token)));
-    }
-
-    // Helpers ---------------------------------------------------------------------------------------------------------
-
-    private static String generateToken() {
-        var bytes = new byte[TOKEN_BYTES];
-        RANDOM.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    /**
-     * Returns the Base64 of the SHA-256 of the given token: 44 characters.
-     */
-    private static String hash(String token) {
-        try {
-            return Base64.getEncoder().encodeToString(MessageDigest.getInstance(HASH_ALGORITHM).digest(token.getBytes(US_ASCII)));
-        }
-        catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        tokenStores.find().ifPresent(tokenStore -> tokenStore.delete(Tokens.hash(token)));
     }
 
 }

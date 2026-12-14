@@ -35,25 +35,25 @@ import jakarta.servlet.http.HttpServletResponse;
 class SecurityMechanismHandler implements HttpAuthenticationMechanismHandler {
 
     @Inject
-    private PasswordAuthenticationMechanism passwordMechanism;
+    private LocalAuthenticationMechanism localMechanism;
 
     @Override
     public AuthenticationStatus validateRequest(HttpServletRequest request, HttpServletResponse response, HttpMessageContext context)
         throws AuthenticationException
     {
-        return passwordMechanism.validateRequest(request, response, context);
+        return localMechanism.validateRequest(request, response, context);
     }
 
     @Override
     public AuthenticationStatus secureResponse(HttpServletRequest request, HttpServletResponse response, HttpMessageContext context)
         throws AuthenticationException
     {
-        return passwordMechanism.secureResponse(request, response, context);
+        return localMechanism.secureResponse(request, response, context);
     }
 
     @Override
     public void cleanSubject(HttpServletRequest request, HttpServletResponse response, HttpMessageContext context) {
-        passwordMechanism.cleanSubject(request, response, context);
+        localMechanism.cleanSubject(request, response, context);
     }
 
 }

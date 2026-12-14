@@ -14,6 +14,7 @@ package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -69,20 +70,128 @@ class SecuritySettingsTest {
     private static final class ZeroMaxAge {
     }
 
-    @SecurityConfig(rememberMeMaxAge = "PT0.5S")
-    private static final class SubSecondMaxAge {
+    @SecurityConfig(rememberMeMaxAge = "PT23H59M59S")
+    private static final class SubDayMaxAge {
     }
 
-    @SecurityConfig(rememberMeMaxAge = "PT2147483648S")
+    @SecurityConfig(rememberMeMaxAge = "P365DT1S")
     private static final class TooLargeMaxAge {
     }
 
-    @SecurityConfig(rememberMeMaxAge = "PT2147483647S")
+    @SecurityConfig(rememberMeMaxAge = "P365D")
     private static final class LargestMaxAge {
     }
 
     @SecurityConfig(rememberMeMaxAge = "#{config.rememberMeMaxAge}")
     private static final class ELMaxAge {
+    }
+
+    @SecurityConfig(baseURL = "/app")
+    private static final class RelativeBaseURL {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com/app/")
+    private static final class BaseURLWithTrailingSlash {
+    }
+
+    @SecurityConfig(baseURL = "#{config.baseURL}")
+    private static final class ELBaseURL {
+    }
+
+    @SecurityConfig(loginPage = "/signin.xhtml")
+    private static final class OwnLoginPage {
+    }
+
+    @SecurityConfig(magicLinkMaxAge = "P0D")
+    private static final class ZeroMagicLinkMaxAge {
+    }
+
+    @SecurityConfig(magicLinkMaxAge = "PT24H1S")
+    private static final class TooLargeMagicLinkMaxAge {
+    }
+
+    @SecurityConfig(magicLinkMaxAge = "P1D")
+    private static final class LargestMagicLinkMaxAge {
+    }
+
+    @SecurityConfig(magicLinkDirect = "true")
+    private static final class DirectMagicLink {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com/app?a=b")
+    private static final class BaseURLWithQuery {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com/app#a")
+    private static final class BaseURLWithFragment {
+    }
+
+    @SecurityConfig(baseURL = "https://user@example.com/app")
+    private static final class BaseURLWithUserInfo {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com//")
+    private static final class BaseURLWithTrailingSlashes {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", magicLinkPage = "/magic link.xhtml")
+    private static final class InvalidMagicLinkPage {
+    }
+
+    @SecurityConfig(magicLinkDirect = "ture")
+    private static final class InvalidMagicLinkDirect {
+    }
+
+    @SecurityConfig(baseURL = "http://example.com")
+    private static final class PublicHttpBaseURL {
+    }
+
+    @SecurityConfig(baseURL = "http://localhost:8080/app")
+    private static final class LocalHttpBaseURL {
+    }
+
+    @SecurityConfig(baseURL = "example.com", loginPage = "#{pages.login}")
+    private static final class InvalidBaseURLWithELPage {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", magicLinkPage = "login.xhtml")
+    private static final class MagicLinkPageWithoutSlash {
+    }
+
+    @SecurityConfig(baseURL = "#{config.baseURL}", magicLinkPage = "login.xhtml")
+    private static final class MagicLinkPageWithoutSlashAndELBaseURL {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", magicLinkPage = "/login.xhtml#top")
+    private static final class MagicLinkPageWithFragment {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", magicLinkPage = "//pages/login.xhtml")
+    private static final class MagicLinkPageWithAuthority {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", magicLinkPage = "/pages/../login.xhtml")
+    private static final class MagicLinkPageWithDotSegments {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com/app", magicLinkPage = "/login.xhtml?mode=link")
+    private static final class MagicLinkPageWithQuery {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com/app", magicLinkParameter = "code")
+    private static final class CustomMagicLinkParameter {
+    }
+
+    @SecurityConfig(magicLinkParameter = "my token")
+    private static final class InvalidMagicLinkParameter {
+    }
+
+    @SecurityConfig(magicLinkParameter = "#{config.parameter}")
+    private static final class ELMagicLinkParameter {
+    }
+
+    @SecurityConfig(baseURL = "HTTPS://example.com/app")
+    private static final class UpperCaseScheme {
     }
 
     private final List<SecuritySettings> registered = new ArrayList<>();
@@ -234,15 +343,15 @@ class SecuritySettingsTest {
     }
 
     @Test
-    void rememberMeMaxAgeOfIntegerMaxValueSecondsIsAccepted() {
+    void rememberMeMaxAgeOfOneYearIsAccepted() {
         var settings = register(servletContext(), LargestMaxAge.class.getAnnotation(SecurityConfig.class));
         settings.resolve();
-        assertEquals(Integer.MAX_VALUE, settings.getRememberMeMaxAge().toSeconds());
+        assertEquals(Duration.ofDays(365), settings.getRememberMeMaxAge());
     }
 
     @Test
     void invalidRememberMeMaxAgeFailsAtStartup() {
-        for (var type : List.of(UnparseableMaxAge.class, NegativeMaxAge.class, ZeroMaxAge.class, SubSecondMaxAge.class, TooLargeMaxAge.class)) {
+        for (var type : List.of(UnparseableMaxAge.class, NegativeMaxAge.class, ZeroMaxAge.class, SubDayMaxAge.class, TooLargeMaxAge.class)) {
             var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
             var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
             assertTrue(exception.getMessage().contains("rememberMeMaxAge"), exception.getMessage());
@@ -254,6 +363,191 @@ class SecuritySettingsTest {
     void rememberMeMaxAgeWithELIsNotCheckedAtStartup() {
         var settings = register(servletContext(), ELMaxAge.class.getAnnotation(SecurityConfig.class));
         assertDoesNotThrow(() -> settings.resolve());
+    }
+
+    @Test
+    void baseURLIsNeededForMagicLink() {
+        var settings = register(servletContext(), null);
+        var exception = assertThrows(IllegalStateException.class, () -> settings.getBaseURL());
+        assertTrue(exception.getMessage().contains("baseURL"), exception.getMessage());
+    }
+
+    @Test
+    void relativeBaseURLFailsAtStartup() {
+        var settings = register(servletContext(), RelativeBaseURL.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains("baseURL"), exception.getMessage());
+    }
+
+    @Test
+    void baseURLWithELIsNotCheckedAtStartup() {
+        var settings = register(servletContext(), ELBaseURL.class.getAnnotation(SecurityConfig.class));
+        assertDoesNotThrow(() -> settings.resolve());
+    }
+
+    @Test
+    void baseURLLosesTrailingSlash() {
+        var settings = register(servletContext(), BaseURLWithTrailingSlash.class.getAnnotation(SecurityConfig.class));
+        assertEquals("https://example.com/app", settings.getBaseURL());
+    }
+
+    @Test
+    void magicLinkPageDefaultsToLoginPage() {
+        var settings = register(servletContext(), OwnLoginPage.class.getAnnotation(SecurityConfig.class));
+        assertEquals("/signin.xhtml", settings.getMagicLinkPage());
+    }
+
+    @Test
+    void magicLinkMaxAgeDefaultsToFifteenMinutes() {
+        var settings = register(servletContext(), null);
+        assertEquals(Duration.ofMinutes(15), settings.getMagicLinkMaxAge());
+    }
+
+    @Test
+    void invalidMagicLinkMaxAgeFailsAtStartup() {
+        for (var type : List.of(ZeroMagicLinkMaxAge.class, TooLargeMagicLinkMaxAge.class)) {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+            assertTrue(exception.getMessage().contains("magicLinkMaxAge"), exception.getMessage());
+            settings.unregister();
+        }
+    }
+
+    @Test
+    void magicLinkMaxAgeOfOneDayIsAccepted() {
+        var settings = register(servletContext(), LargestMagicLinkMaxAge.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        assertEquals(Duration.ofDays(1), settings.getMagicLinkMaxAge());
+    }
+
+    @Test
+    void magicLinkIsConfirmedByDefault() {
+        assertFalse(register(servletContext(), null).isMagicLinkDirect());
+    }
+
+    @Test
+    void magicLinkCanBeDirect() {
+        assertTrue(register(servletContext(), DirectMagicLink.class.getAnnotation(SecurityConfig.class)).isMagicLinkDirect());
+    }
+
+    @Test
+    void baseURLWithQueryFragmentOrUserInfoFailsAtStartup() {
+        for (var type : List.of(BaseURLWithQuery.class, BaseURLWithFragment.class, BaseURLWithUserInfo.class)) {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+            assertTrue(exception.getMessage().contains("baseURL"), exception.getMessage());
+            settings.unregister();
+        }
+    }
+
+    @Test
+    void baseURLLosesAllTrailingSlashes() {
+        var settings = register(servletContext(), BaseURLWithTrailingSlashes.class.getAnnotation(SecurityConfig.class));
+        assertEquals("https://example.com", settings.getBaseURL());
+    }
+
+    @Test
+    void invalidMagicLinkPageFailsAtStartup() {
+        var settings = register(servletContext(), InvalidMagicLinkPage.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains("magicLinkPage"), exception.getMessage());
+    }
+
+    @Test
+    void invalidMagicLinkDirectFailsAtStartup() {
+        var settings = register(servletContext(), InvalidMagicLinkDirect.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains("magicLinkDirect"), exception.getMessage());
+    }
+
+    @Test
+    void httpBaseURLOnPublicHostLogsWarning() {
+        assertEquals(1, warningsOf(PublicHttpBaseURL.class));
+    }
+
+    @Test
+    void httpBaseURLOnLocalHostLogsNoWarning() {
+        assertEquals(0, warningsOf(LocalHttpBaseURL.class));
+    }
+
+    @Test
+    void invalidBaseURLFailsAtStartupAlsoWhenPageHasEL() {
+        var settings = register(servletContext(), InvalidBaseURLWithELPage.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains("baseURL"), exception.getMessage());
+    }
+
+    @Test
+    void magicLinkPageWhichNoRequestPathMatchesFailsAtStartup() {
+        for (var type : List.of(
+            MagicLinkPageWithoutSlash.class, MagicLinkPageWithFragment.class, MagicLinkPageWithoutSlashAndELBaseURL.class,
+            MagicLinkPageWithAuthority.class, MagicLinkPageWithDotSegments.class
+        )) {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+            assertTrue(exception.getMessage().contains("magicLinkPage"), exception.getMessage());
+            settings.unregister();
+        }
+    }
+
+    @Test
+    void magicLinkPageWithQueryGetsTokenAsNextParameter() {
+        var settings = register(servletContext(), MagicLinkPageWithQuery.class.getAnnotation(SecurityConfig.class));
+        assertEquals("https://example.com/app/login.xhtml?mode=link&token=", settings.getMagicLinkPrefix());
+    }
+
+    @Test
+    void magicLinkParameterNamesTokenInLink() {
+        var settings = register(servletContext(), CustomMagicLinkParameter.class.getAnnotation(SecurityConfig.class));
+        assertEquals("https://example.com/app/login.xhtml?code=", settings.getMagicLinkPrefix());
+    }
+
+    @Test
+    void invalidOrELMagicLinkParameterFailsAtStartup() {
+        for (var type : List.of(InvalidMagicLinkParameter.class, ELMagicLinkParameter.class)) {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+            assertTrue(exception.getMessage().contains("magicLinkParameter"), exception.getMessage());
+            settings.unregister();
+        }
+    }
+
+    @Test
+    void baseURLSchemeIgnoresCase() {
+        var settings = register(servletContext(), UpperCaseScheme.class.getAnnotation(SecurityConfig.class));
+        assertDoesNotThrow(() -> settings.resolve());
+    }
+
+    private long warningsOf(Class<?> type) {
+        var logger = Logger.getLogger(SecuritySettings.class.getName());
+        var records = new ArrayList<LogRecord>();
+        var handler = new Handler() {
+
+            @Override
+            public void publish(LogRecord record) {
+                records.add(record);
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+
+        };
+        logger.addHandler(handler);
+
+        try {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            settings.getBaseURL();
+            settings.getBaseURL();
+            return records.stream().filter(record -> record.getLevel() == Level.WARNING).count();
+        }
+        finally {
+            logger.removeHandler(handler);
+        }
     }
 
     private static ServletContext servletContext() {

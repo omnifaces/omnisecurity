@@ -27,7 +27,8 @@ import jakarta.servlet.http.HttpServletResponse;
  * Keeps the request and response of the current thread, so that {@code SecurityAuthenticator} needs no parameters for them. {@link SecurityInitializer} maps it
  * on all dispatches twice: before the declared filters, so that a filter which handles the request itself, as some web frameworks do, finds an exchange; and
  * after them, so that a servlet and what it calls see the request and response as those filters wrapped them. A FORWARD or INCLUDE keeps an exchange which
- * passed the declared filters; a FORWARD by a declared filter, e.g. a URL rewrite filter, gets its own.
+ * passed the declared filters; a FORWARD by a declared filter, e.g. a URL rewrite filter, gets its own. Before the declared filters, it lets
+ * {@link MagicLinkOpener} handle a request which opens a magic link, with the exchange set.
  */
 public final class CurrentExchange extends HttpFilter {
 
@@ -65,7 +66,9 @@ public final class CurrentExchange extends HttpFilter {
         CURRENT.set(new Exchange(request, response, afterDeclaredFilters));
 
         try {
-            chain.doFilter(request, response);
+            if (afterDeclaredFilters || request.getDispatcherType() != DispatcherType.REQUEST || !MagicLinkOpener.open(request, response)) {
+                chain.doFilter(request, response);
+            }
         }
         finally {
             if (previous == null) {

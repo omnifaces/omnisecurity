@@ -108,10 +108,10 @@ public @interface SecurityConfig {
 
     /**
      * Returns how long a login with remember me lasts, as {@link Duration#parse(CharSequence)} takes it: in days, hours, minutes and seconds, without months or
-     * years, e.g. {@code P30D} for 30 days. It must be at least one second, and at most {@link Integer#MAX_VALUE} seconds, as a cookie takes it. A value
-     * without {@code #{...}} is checked when the application starts. A login with remember me, e.g. by
-     * {@link SecurityAuthenticator#login(String, String, boolean)}, stores a token by the {@link SecurityTokenStore} of the application, and sets it as cookie.
-     * When the session expired, the cookie logs in again. Logout deletes the token and the cookie.
+     * years, e.g. {@code P30D} for 30 days. It must be at least one day, longer than a usual session, and at most one year, {@code P365D}. A value without
+     * {@code #{...}} is checked when the application starts. A login with remember me, e.g. by {@link SecurityAuthenticator#login(String, String, boolean)},
+     * stores a token by the {@link SecurityTokenStore} of the application, and sets it as cookie. When the session expired, the cookie logs in again. Logout
+     * deletes the token and the cookie.
      * <p>
      * OmniSecurity does this by {@code jakarta.security.enterprise.authentication.mechanism.http.RememberMe} of Jakarta Security. Its cookie is
      * {@code JREMEMBERMEID}, {@code HttpOnly}, and {@code Secure} on a secure request, as {@code HttpServletRequest#isSecure()} tells. Behind a proxy which
@@ -122,6 +122,80 @@ public @interface SecurityConfig {
      * @return How long a login with remember me lasts.
      */
     String rememberMeMaxAge() default "P30D";
+
+    /**
+     * Returns the absolute URL of the application, e.g. {@code https://example.com/app}, which a magic link of
+     * {@link SecurityAuthenticator#createMagicLink(String)} starts with. OmniSecurity never takes it from the request, whose {@code Host} header the client
+     * chooses. A {@code #{...}} in it is evaluated on the thread which calls {@link SecurityAuthenticator#createMagicLink(String)}, which may handle no
+     * request. It must be an absolute {@code http} or {@code https} URL without query, fragment or user info; trailing slashes are dropped. A value without
+     * {@code #{...}} is checked when the application starts. Without it, a magic link cannot be created. With it, the application must have a
+     * {@link SecurityTokenStore}, which is checked when the application starts. Use {@code https} in production: the link logs in, so it must not travel in
+     * clear text. An {@code http} URL on a host which is not local, such as {@code localhost} or a private network address, logs a warning.
+     *
+     * @return The absolute URL of the application.
+     */
+    String baseURL() default "";
+
+    /**
+     * Returns the path of the page which a magic link opens, relative to the context root, with the token as request parameter {@link #magicLinkParameter()}.
+     * Defaults to the {@link #loginPage()}. Unless {@link #magicLinkDirect()}, the page logs in by a button, e.g.:
+     *
+     * <pre>
+     * &lt;h:form&gt;
+     *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
+     *     &lt;h:commandButton value="Login" action="#{security.loginByMagicLink(param.token)}" /&gt;
+     * &lt;/h:form&gt;
+     * </pre>
+     * <p>
+     * Its response to a GET request with a token has {@code Referrer-Policy: no-referrer}, so the token does not leak to another site by {@code Referer}, and
+     * forbids any page, also of the application, to show it in a frame, by {@code Content-Security-Policy: frame-ancestors 'none'} and
+     * {@code X-Frame-Options: DENY}, so the button cannot be clicked through a disguise, and has {@code Cache-Control: no-store}, so no cache keeps the token.
+     * It must be a normalized path which starts with one slash, without fragment; a value without {@code #{...}} is checked when the application starts. A
+     * {@code #{...}} in it is evaluated on every such request, and also by {@link SecurityAuthenticator#createMagicLink(String)}, on the thread which calls it,
+     * which may handle no request.
+     *
+     * @return The path of the page which a magic link opens.
+     */
+    String magicLinkPage() default "";
+
+    /**
+     * Returns the name of the request parameter with the token of a magic link, {@code token} by default. Change it when the {@link #magicLinkPage()} has a
+     * request parameter {@code token} of its own. It must consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}, and have no {@code #{...}}:
+     * it is checked when the application starts. The page reads the token by this name, e.g. {@code #{param.code}} for {@code code}.
+     *
+     * @return The name of the request parameter with the token of a magic link.
+     */
+    String magicLinkParameter() default "token";
+
+    /**
+     * Returns how long a magic link works, as {@link Duration#parse(CharSequence)} takes it, e.g. {@code PT15M} for 15 minutes. It must be at least one minute,
+     * and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the thread which calls
+     * {@link SecurityAuthenticator#createMagicLink(String)}, which may handle no request.
+     *
+     * @return How long a magic link works.
+     */
+    String magicLinkMaxAge() default "PT15M";
+
+    /**
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendMagicLink(String)}, whether the email is registered or not.
+     *
+     * @return The message which the {@code security} bean shows after it sends a magic link.
+     */
+    String magicLinkSentMessage() default "When the email is registered, a login link is on its way.";
+
+    /**
+     * Returns whether opening a magic link logs in by itself: {@code true} or {@code false}, checked when the application starts unless it has {@code #{...}}.
+     * When {@code true}, a GET of the {@link #magicLinkPage()} with a valid token logs in as {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}
+     * does: a caller who is logged in already is logged out first; the session ID changes, and it redirects. With an invalid token, the page renders, and a
+     * caller who is logged in stays logged in, unless the same link is used up at the same time.
+     * <p>
+     * When {@code false}, the default, the page logs in by a button. Two risks of {@code true} are absent then: a mail scanner which follows the link uses up
+     * the token before the user does, and one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker
+     * (login CSRF).
+     *
+     * @return Whether opening a magic link logs in by itself.
+     */
+    String magicLinkDirect() default "false";
 
     /**
      * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default follows

@@ -21,8 +21,8 @@ import org.omnifaces.security.test.OmniSecurityIT;
 
 /**
  * The expressions in {@code @SecurityConfig} resolve against the CDI beans of the application: {@code ${...}} once, at the latest when the application starts,
- * and {@code #{...}} on every request, after which a {@code @Dependent} bean is destroyed. The {@code beanName} renames the {@code security} bean. A bean which
- * first needs the settings during a request finds them.
+ * and {@code #{...}} on every request, after which a {@code @Dependent} bean is destroyed, and a bean of another scope is not. The {@code beanName} renames the
+ * {@code security} bean. A bean which first needs the settings during a request finds them.
  */
 public class ConfigIT extends OmniSecurityIT {
 
@@ -52,6 +52,13 @@ public class ConfigIT extends OmniSecurityIT {
         assertEquals(destroyed + 1, Integer.parseInt(get("destroyed").body()));
         get("user/page");
         assertEquals(destroyed + 2, Integer.parseInt(get("destroyed").body()));
+    }
+
+    @Test
+    void applicationScopedBeanIsNotDestroyedAfterEvaluation() {
+        get("user/page");
+        get("user/page");
+        assertEquals("0", get("destroyed?application").body());
     }
 
     @Test

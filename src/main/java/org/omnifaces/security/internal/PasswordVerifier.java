@@ -14,7 +14,6 @@ package org.omnifaces.security.internal;
 
 import static java.util.logging.Level.WARNING;
 
-import java.util.Locale;
 import java.util.Optional;
 import java.util.logging.Logger;
 
@@ -47,8 +46,7 @@ class PasswordVerifier {
      * @return The user, if the email is known and the password matches.
      */
     Optional<SecurityUser> verify(String email, String password) {
-        var store = userStores.get();
-        var user = store.findByEmail(normalizeEmail(email)).orElse(null);
+        var user = userStores.findByEmail(email).orElse(null);
         var hash = user == null ? null : user.getPasswordHash();
 
         var verification = passwordHashing.verify(password, hash);
@@ -58,7 +56,7 @@ class PasswordVerifier {
         }
 
         if (verification == PasswordHashing.Verification.MATCH_OUTDATED) {
-            rehash(store, user, password);
+            rehash(userStores.get(), user, password);
         }
 
         return Optional.of(user);
@@ -71,18 +69,6 @@ class PasswordVerifier {
         catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
             logger.log(WARNING, "Replacing the outdated password hash failed; the next login tries again.", e);
         }
-    }
-
-    // Helpers ---------------------------------------------------------------------------------------------------------
-
-    /**
-     * Returns the given email trimmed and lower cased by {@link Locale#ROOT}, as {@link SecurityUserStore} expects it.
-     *
-     * @param email The email.
-     * @return The normalized email.
-     */
-    private static String normalizeEmail(String email) {
-        return email.strip().toLowerCase(Locale.ROOT);
     }
 
 }

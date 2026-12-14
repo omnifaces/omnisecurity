@@ -119,6 +119,16 @@ public final class SavedRequest {
         return url.filter(found -> isWithinApplication(found, request.getContextPath()));
     }
 
+    /**
+     * Returns the URL to continue to after login, and forgets it: the page which needed login, else the configured landing page.
+     *
+     * @param request The request.
+     * @return The URL to continue to after login.
+     */
+    public static String consumeContinueURL(HttpServletRequest request) {
+        return consume(request).orElseGet(() -> request.getContextPath() + SecuritySettings.of(request.getServletContext()).getLandingPage());
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     /**
@@ -149,8 +159,7 @@ public final class SavedRequest {
      * {@code ;} parameters. A browser or the server resolves it, which may lead out of the application. A malformed percent-encoding counts as one.
      */
     private static boolean hasDotSegment(String url) {
-        var query = url.indexOf('?');
-        var path = query < 0 ? url : url.substring(0, query);
+        var path = pathOf(url);
 
         try {
             path = URLDecoder.decode(path, UTF_8);
@@ -166,6 +175,14 @@ public final class SavedRequest {
     private static String withoutParameters(String segment) {
         var parameters = segment.indexOf(';');
         return parameters < 0 ? segment : segment.substring(0, parameters);
+    }
+
+    /**
+     * Returns the given URL without its query string.
+     */
+    static String pathOf(String url) {
+        var query = url.indexOf('?');
+        return query < 0 ? url : url.substring(0, query);
     }
 
 }

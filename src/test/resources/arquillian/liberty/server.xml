@@ -23,6 +23,8 @@
         <feature>appSecurity</feature>
         <feature>jsonp</feature>
         <feature>faces</feature>
+        <feature>beanValidation</feature>
+        <feature>concurrent</feature>
         <feature>restfulWS</feature>
         <feature>expressionLanguage</feature>
         <feature>localConnector-1.0</feature>

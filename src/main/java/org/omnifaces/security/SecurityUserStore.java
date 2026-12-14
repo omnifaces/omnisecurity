@@ -19,6 +19,9 @@ import java.util.Optional;
  * Finds and changes users. Typically implemented by the user service of the application, which must be a CDI bean. Emails are passed lower cased by
  * {@link Locale#ROOT}.
  * <p>
+ * OmniSecurity takes it once and keeps it for the lifetime of the application, as an {@code @Inject} into an {@code @ApplicationScoped} bean would: a
+ * {@code @Dependent} one must therefore keep no state per request or per user. A {@code @Stateless} EJB, or an {@code @ApplicationScoped} bean, fits.
+ * <p>
  * The recommended user table is documented in {@link SecurityUser}.
  *
  * @param <U> The user type.

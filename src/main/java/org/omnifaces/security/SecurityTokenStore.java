@@ -16,8 +16,11 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * Stores tokens. Must be a CDI bean, when the application uses a feature which needs tokens, such as remember me. OmniSecurity generates the tokens: the store
- * only ever sees their hashes.
+ * Stores tokens. Must be a CDI bean, when the application uses a feature which needs tokens: remember me and magic links. OmniSecurity generates the tokens:
+ * the store only ever sees their hashes.
+ * <p>
+ * OmniSecurity takes it once and keeps it for the lifetime of the application, as an {@code @Inject} into an {@code @ApplicationScoped} bean would: a
+ * {@code @Dependent} one must therefore keep no state per request or per user. A {@code @Stateless} EJB, or an {@code @ApplicationScoped} bean, fits.
  * <p>
  * The recommended token table is documented in {@link SecurityToken}.
  *
@@ -49,17 +52,19 @@ public interface SecurityTokenStore<U extends SecurityUser> {
     Optional<? extends SecurityToken<U>> find(String hash, SecurityTokenType type);
 
     /**
-     * Deletes the token with the given hash, e.g. on logout.
+     * Deletes the token with the given hash, e.g. on logout, or when a magic link is used. A magic link logs in only when this deleted it, so a link which is
+     * used twice at the same time logs in once.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *
      * @param hash The hash of the token.
+     * @return Whether a token was deleted.
      */
-    void delete(String hash);
+    boolean delete(String hash);
 
     /**
      * Deletes the expired tokens of the given user, and all its tokens of the given type. OmniSecurity calls this before it persists a new token, and with a
-     * type by {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}.
+     * type by {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)} and {@link SecurityAuthenticator#createMagicLink(String)}.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *

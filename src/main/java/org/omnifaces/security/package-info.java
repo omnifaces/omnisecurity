@@ -15,7 +15,7 @@
  * Utilities which take the boilerplate out of Jakarta Security.
  * <p>
  * The application implements {@link SecurityUser} on its user entity, and provides a CDI bean of {@link SecurityUserStore}. To store a password, it injects
- * {@link SecurityPasswords} and stores its {@code hash(password)} as the password hash. For remember me, it implements {@link SecurityToken} on its token
- * entity, and provides a CDI bean of {@link SecurityTokenStore}.
+ * {@link SecurityPasswords} and stores its {@code hash(password)} as the password hash. For remember me and magic links, it implements {@link SecurityToken} on
+ * its token entity, and provides a CDI bean of {@link SecurityTokenStore}.
  */
 package org.omnifaces.security;

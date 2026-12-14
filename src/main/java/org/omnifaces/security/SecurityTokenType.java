@@ -18,6 +18,9 @@ package org.omnifaces.security;
 public enum SecurityTokenType {
 
     /** Logs in again after the session expired, see {@link SecurityConfig#rememberMeMaxAge()}. Lives long and is used many times. */
-    REMEMBER_ME;
+    REMEMBER_ME,
+
+    /** Logs in once by a link, see {@link SecurityAuthenticator#createMagicLink(String)}. Lives short and is deleted on use. */
+    MAGIC_LINK;
 
 }

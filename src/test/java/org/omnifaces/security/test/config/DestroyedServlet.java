@@ -20,7 +20,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Prints how often a {@link TestSuffix} was destroyed.
+ * Prints how often a {@link TestSuffix} was destroyed, or with the {@code application} parameter a {@link TestPrefix}.
  */
 @WebServlet("/destroyed")
 public class DestroyedServlet extends HttpServlet {
@@ -29,7 +29,7 @@ public class DestroyedServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        response.getWriter().print(TestSuffix.DESTROYED.get());
+        response.getWriter().print((request.getParameter("application") == null ? TestSuffix.DESTROYED : TestPrefix.DESTROYED).get());
     }
 
 }

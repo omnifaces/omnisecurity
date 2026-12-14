@@ -13,6 +13,8 @@
 package org.omnifaces.security.test;
 
 import static java.net.http.HttpClient.Redirect.NEVER;
+import static java.nio.charset.StandardCharsets.US_ASCII;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -31,11 +33,15 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -220,7 +226,10 @@ public abstract class OmniSecurityIT {
         return post(page, parameters, "Faces-Request", "partial/ajax");
     }
 
-    private Map<String, String> formParameters(String page, Map<String, String> fields, String buttonId) {
+    /**
+     * Returns the parameters which submit the form on the given page by the button with the given ID, with the given fields.
+     */
+    protected Map<String, String> formParameters(String page, Map<String, String> fields, String buttonId) {
         var parameters = new LinkedHashMap<String, String>();
         var body = get(page).body();
         var formId = FORM_ID.matcher(body);
@@ -317,6 +326,32 @@ public abstract class OmniSecurityIT {
             return new File(OmniSecurityIT.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         }
         catch (URISyntaxException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Asserts that the given response of a page which opens a magic link keeps the token out of {@code Referer}, and forbids framing.
+     */
+    protected static void assertMagicLinkHeaders(HttpResponse<String> response) {
+        var headers = response.headers();
+        assertEquals("no-referrer", headers.firstValue("Referrer-Policy").orElse(null), headers.map()::toString);
+        assertEquals("frame-ancestors 'none'", headers.firstValue("Content-Security-Policy").orElse(null), headers.map()::toString);
+        assertEquals("DENY", headers.firstValue("X-Frame-Options").orElse(null), headers.map()::toString);
+        assertTrue(
+            headers.allValues("Cache-Control").stream().flatMap(value -> Arrays.stream(value.split(","))).map(String::strip).anyMatch("no-store"::equals),
+            headers.map()::toString
+        );
+    }
+
+    /**
+     * Returns the Base64 of the SHA-256 of the given token, as OmniSecurity stores it.
+     */
+    protected static String sha256(String token) {
+        try {
+            return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(token.getBytes(US_ASCII)));
+        }
+        catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
     }

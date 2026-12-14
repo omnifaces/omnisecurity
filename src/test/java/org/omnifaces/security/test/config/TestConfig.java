@@ -15,7 +15,7 @@ package org.omnifaces.security.test.config;
 import org.omnifaces.security.SecurityConfig;
 
 @SecurityConfig(
-    loginPage = "#{testPages.loginPage}#{testSuffix.value}", passwordHashIterations = TestConfig.ITERATIONS, beanName = TestConfig.BEAN_NAME, landingPage = "${testLanding.page}"
+    loginPage = "#{testPrefix.value}#{testPages.loginPage}#{testSuffix.value}", passwordHashIterations = TestConfig.ITERATIONS, beanName = TestConfig.BEAN_NAME, landingPage = "${testLanding.page}"
 )
 public class TestConfig {
 
