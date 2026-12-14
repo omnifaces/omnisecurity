@@ -23,21 +23,25 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 
 ## Concepts
 
-| Application | Implements | Purpose |
+| Application | Uses | Purpose |
 |---|---|---|
+| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, remember me and magic link settings; optional |
 | User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, password hash |
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | hash and verify passwords by another algorithm than the built-in PBKDF2; optional |
 | Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user of a stored token; only for remember me and magic links |
 | Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find and delete tokens by their hash; only for remember me and magic links |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail magic links; only for `sendMagicLink` |
+| Sign-up and password change | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
+| Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, magic links, remember me; for servlets, REST and filters |
+| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, current user, messages; renamed by `beanName` |
 
-To store a password, e.g. on sign-up, inject `SecurityPasswords` and store `hash(password)` as the password hash.
+To store a password, e.g. on sign-up, inject [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) and store `hash(password)` as the password hash.
 
 ## Usage
 
-Configure OmniSecurity on one class of the application.
-Every attribute has a default, see the javadoc of `SecurityConfig`.
+Configure OmniSecurity by [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) on one class of the application.
+Every attribute has a default, see its javadoc.
 
 ```java
 @SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/")
@@ -53,6 +57,17 @@ Declare the role, by `<security-role>` in `web.xml` or by `@DeclareRoles`.
 public class ApplicationConfig {
 }
 ```
+
+Every string attribute takes these expressions:
+
+- `${config:some.key}`: MicroProfile Config, when the server provides it
+- `${env:SOME_VARIABLE}`: an environment variable
+- `${sys:some.property}`: a system property
+- `${bean.property}`: EL by the CDI beans of the application
+- `#{bean.property}`: EL, evaluated on every use, so it can follow the request; within a Faces request it can name a resource bundle, e.g. `#{i18n.loginFailed}`
+
+A `${...}` expression is resolved once, at the latest when the application starts, and cached in application scope, so a missing value fails the deployment.
+Use `#{...}` to evaluate it on every access instead.
 
 Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended table and JPA entity.
 Let your user service implement [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) so OmniSecurity can find users and change their password hashes.
@@ -130,7 +145,7 @@ public class ApplicationConfig {
 
 Then use `#{sec.…}` instead of `#{security.…}`, e.g. `#{sec.user.email}`.
 
-Without Faces, e.g. in a servlet, inject `SecurityAuthenticator`.
+Without Faces, e.g. in a servlet, inject [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java).
 It finds the current request and response itself, so call it from a filter, a servlet, a Jakarta REST resource, or code which they call on their thread.
 It does not work from a request listener, an authentication mechanism which the container calls before the filter chain, or another thread.
 Its `loginAndRedirect` redirects after login, as the `#{security}` bean does, and returns `false` when the login failed.
