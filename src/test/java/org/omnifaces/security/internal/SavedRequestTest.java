@@ -1,0 +1,73 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.internal;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * A remembered URL leads only to a page within the application, also as a browser reads it.
+ */
+class SavedRequestTest {
+
+    @Test
+    void pageWithinApplicationIsAccepted() {
+        assertTrue(SavedRequest.isWithinApplication("/app/page?a=1", "/app"));
+        assertTrue(SavedRequest.isWithinApplication("/page", ""));
+        assertTrue(SavedRequest.isWithinApplication("/app//page", "/app"));
+    }
+
+    @Test
+    void otherHostIsRefused() {
+        for (var url : List.of("//evil.example.com/x", "/\\evil.example.com/x", "/\t/evil.example.com/x", "/x\n", "https://evil.example.com/x")) {
+            assertFalse(SavedRequest.isWithinApplication(url, ""), url);
+        }
+    }
+
+    @Test
+    void otherApplicationIsRefused() {
+        for (var url : List.of(
+            "/other/x", "/app/../other/x", "/app/%2e%2e/other/x", "/app/./x", "/app/%2E/x", "/app/x/..", "/app/%zz", "/app/x\\..\\..\\other", "/app/..;/other",
+            "/app/%2e%2e%5cother"
+        )) {
+            assertFalse(SavedRequest.isWithinApplication(url, "/app"), url);
+        }
+    }
+
+    @Test
+    void dotsWithinSegmentOrQueryAreAccepted() {
+        assertTrue(SavedRequest.isWithinApplication("/app/a..b/.x?next=/../y", "/app"));
+    }
+
+    @Test
+    void refererKeepsOnlyPathAndQuery() {
+        assertEquals(Optional.of("/app/page?a=1"), SavedRequest.refererPath("https://evil.example.com/app/page?a=1"));
+        assertEquals(Optional.of("//evil.example.com/a"), SavedRequest.refererPath("https://host//evil.example.com/a"));
+        assertEquals(Optional.of("/?a=1"), SavedRequest.refererPath("https://host/?a=1"));
+    }
+
+    @Test
+    void refererWithoutPathIsIgnored() {
+        for (var referer : Arrays.asList(null, "https://host", "https://host/", "not a uri", "mailto:x@example.com")) {
+            assertEquals(Optional.empty(), SavedRequest.refererPath(referer), referer);
+        }
+    }
+
+}

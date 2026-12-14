@@ -1,0 +1,88 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.internal;
+
+import static java.util.logging.Level.WARNING;
+
+import java.util.Locale;
+import java.util.Optional;
+import java.util.logging.Logger;
+
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+
+import org.omnifaces.security.SecurityUser;
+import org.omnifaces.security.SecurityUserStore;
+
+/**
+ * Verifies an email and password against the {@link SecurityUserStore} of the application.
+ */
+@ApplicationScoped
+class PasswordVerifier {
+
+    private static final Logger logger = Logger.getLogger(PasswordVerifier.class.getName());
+
+    @Inject
+    private UserStores userStores;
+
+    @Inject
+    private PasswordHashing passwordHashing;
+
+    /**
+     * Returns the user with the given email when the given password matches. Whether the email is known does not show in the response time, see
+     * {@link PasswordHashing#verify(String, String)}. An outdated hash of a matching password is replaced; when that fails, the login still succeeds.
+     *
+     * @param email The email, in any case and with any surrounding whitespace.
+     * @param password The password.
+     * @return The user, if the email is known and the password matches.
+     */
+    Optional<SecurityUser> verify(String email, String password) {
+        var store = userStores.get();
+        var user = store.findByEmail(normalizeEmail(email)).orElse(null);
+        var hash = user == null ? null : user.getPasswordHash();
+
+        var verification = passwordHashing.verify(password, hash);
+
+        if (verification == PasswordHashing.Verification.MISMATCH) {
+            return Optional.empty();
+        }
+
+        if (verification == PasswordHashing.Verification.MATCH_OUTDATED) {
+            rehash(store, user, password);
+        }
+
+        return Optional.of(user);
+    }
+
+    private void rehash(SecurityUserStore<SecurityUser> store, SecurityUser user, String password) {
+        try {
+            store.updatePasswordHash(user, passwordHashing.hash(password));
+        }
+        catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
+            logger.log(WARNING, "Replacing the outdated password hash failed; the next login tries again.", e);
+        }
+    }
+
+    // Helpers ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * Returns the given email trimmed and lower cased by {@link Locale#ROOT}, as {@link SecurityUserStore} expects it.
+     *
+     * @param email The email.
+     * @return The normalized email.
+     */
+    private static String normalizeEmail(String email) {
+        return email.strip().toLowerCase(Locale.ROOT);
+    }
+
+}

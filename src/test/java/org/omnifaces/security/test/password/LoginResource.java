@@ -1,0 +1,70 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.test.password;
+
+import jakarta.enterprise.context.RequestScoped;
+import jakarta.inject.Inject;
+import jakarta.security.enterprise.AuthenticationStatus;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.FormParam;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.Response.Status;
+
+import org.omnifaces.security.SecurityAuthenticator;
+
+/**
+ * Logs in by password and out over Jakarta REST, and prints the caller name on the protected {@code /api/me}.
+ */
+@Path("")
+@RequestScoped
+public class LoginResource {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Context
+    private HttpServletRequest request;
+
+    @Context
+    private HttpServletResponse response;
+
+    @POST
+    @Path("login")
+    @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+    public Response login(@FormParam("email") String email, @FormParam("password") String password) {
+        return authenticator.login(request, response, email, password) == AuthenticationStatus.SUCCESS
+            ? Response.noContent().build()
+            : Response.status(Status.UNAUTHORIZED).build();
+    }
+
+    @POST
+    @Path("logout")
+    public Response logout() {
+        authenticator.logout(request, response);
+        return Response.noContent().build();
+    }
+
+    @GET
+    @Path("me")
+    public String me() {
+        return request.getRemoteUser();
+    }
+
+}

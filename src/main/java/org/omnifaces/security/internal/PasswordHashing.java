@@ -1,0 +1,123 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.internal;
+
+import static java.util.logging.Level.WARNING;
+
+import java.util.logging.Logger;
+
+import jakarta.annotation.PostConstruct;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Instance;
+import jakarta.inject.Inject;
+import jakarta.security.enterprise.identitystore.Pbkdf2PasswordHash;
+
+import org.omnifaces.security.SecurityPasswordHasher;
+
+/**
+ * Hashes and verifies passwords by the {@link SecurityPasswordHasher} of the application, else by PBKDF2.
+ */
+@ApplicationScoped
+public class PasswordHashing {
+
+    private static final Logger logger = Logger.getLogger(PasswordHashing.class.getName());
+
+    private static final String DUMMY_PASSWORD = "dummy";
+
+    /**
+     * The outcome of {@link PasswordHashing#verify(String, String)}.
+     */
+    enum Verification {
+
+        /** The password does not match, or there is no readable hash. */
+        MISMATCH,
+
+        /** The password matches. */
+        MATCH,
+
+        /** The password matches, and the hash is outdated: hash the password again. */
+        MATCH_OUTDATED
+    }
+
+    @Inject
+    private Instance<SecurityPasswordHasher> applicationHasher;
+
+    @Inject
+    private Pbkdf2PasswordHash pbkdf2PasswordHash;
+
+    private SecurityPasswordHasher hasher;
+    private String dummyHash;
+
+    @PostConstruct
+    void init() {
+        init(
+            applicationHasher.isUnsatisfied()
+                ? new Pbkdf2PasswordHasher(pbkdf2PasswordHash, SecuritySettings.current().getPasswordHashIterations())
+                : applicationHasher.get()
+        );
+    }
+
+    void init(SecurityPasswordHasher hasher) {
+        this.hasher = hasher;
+        dummyHash = hasher.hash(DUMMY_PASSWORD);
+    }
+
+    /**
+     * Returns a new hash of the given password.
+     *
+     * @param password The password.
+     * @return A new hash of the given password.
+     */
+    public String hash(String password) {
+        return hasher.hash(password);
+    }
+
+    private Verification afterDummyVerification(String password, Verification result) {
+        hasher.verify(password, dummyHash);
+        return result;
+    }
+
+    /**
+     * Verifies the given password against the given hash. Every call costs at least one verification at the current strength: a missing or unreadable hash is
+     * replaced by a dummy hash, and an outdated hash is followed by one against the dummy hash. So the response time does not tell whether an account exists.
+     * An outdated hash still adds the cost of its own format: replace outdated hashes in bulk, see {@link SecurityPasswordHasher}.
+     *
+     * @param password The password.
+     * @param hash The hash, may be {@code null}.
+     * @return The outcome.
+     */
+    Verification verify(String password, String hash) {
+        if (hash == null) {
+            return afterDummyVerification(password, Verification.MISMATCH);
+        }
+
+        boolean matches;
+        boolean outdated;
+
+        try {
+            matches = hasher.verify(password, hash);
+            outdated = hasher.needsRehash(hash);
+        }
+        catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
+            logger.log(WARNING, "Verifying the password hash failed; taken as a mismatch.", e);
+            return afterDummyVerification(password, Verification.MISMATCH);
+        }
+
+        if (!outdated) {
+            return matches ? Verification.MATCH : Verification.MISMATCH;
+        }
+
+        return afterDummyVerification(password, matches ? Verification.MATCH_OUTDATED : Verification.MISMATCH);
+    }
+
+}

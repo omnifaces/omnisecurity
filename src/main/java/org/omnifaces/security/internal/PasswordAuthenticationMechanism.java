@@ -1,0 +1,110 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.internal;
+
+import static java.util.logging.Level.FINE;
+
+import java.io.IOException;
+import java.util.logging.Logger;
+
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import jakarta.security.enterprise.AuthenticationStatus;
+import jakarta.security.enterprise.CallerPrincipal;
+import jakarta.security.enterprise.authentication.mechanism.http.AutoApplySession;
+import jakarta.security.enterprise.authentication.mechanism.http.HttpAuthenticationMechanism;
+import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageContext;
+import jakarta.security.enterprise.credential.UsernamePasswordCredential;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+/**
+ * Validates an email and password which the application passes to {@code SecurityContext#authenticate}, and keeps the login in the session. A protected request
+ * without login, or a call of {@code HttpServletRequest#authenticate} without login, is redirected to the login page when it is a navigation by a browser, and
+ * by a partial response when it is a Faces ajax request, which then returns to its page after login; any other gets status 401.
+ */
+@ApplicationScoped
+@AutoApplySession
+class PasswordAuthenticationMechanism implements HttpAuthenticationMechanism {
+
+    private static final Logger logger = Logger.getLogger(PasswordAuthenticationMechanism.class.getName());
+
+    private static final String FETCH_MODE = "Sec-Fetch-Mode";
+    private static final String NAVIGATE = "navigate";
+    private static final String ACCEPT = "Accept";
+    private static final String HTML = "text/html";
+
+    @Inject
+    private PasswordVerifier passwordVerifier;
+
+    @Override
+    public AuthenticationStatus validateRequest(HttpServletRequest request, HttpServletResponse response, HttpMessageContext context) {
+        var credential = context.getAuthParameters().getCredential();
+
+        if (credential instanceof UsernamePasswordCredential credentials) {
+            var user = passwordVerifier.verify(credentials.getCaller(), credentials.getPasswordAsString());
+            return user.isPresent()
+                ? context.notifyContainerAboutLogin(new CallerPrincipal(user.get().getCallerName()), user.get().getCallerGroups())
+                : AuthenticationStatus.SEND_FAILURE;
+        }
+
+        if (credential == null && (context.isProtected() || context.isAuthenticationRequest())) {
+            if (Redirects.isAjax(request)) {
+                SavedRequest.saveReferer(request);
+                return redirectAjax(response, getLoginURL(request));
+            }
+
+            if (!isNavigation(request)) {
+                return context.responseUnauthorized();
+            }
+
+            SavedRequest.save(request);
+            return context.redirect(getLoginURL(request));
+        }
+
+        return context.doNothing();
+    }
+
+    // Helpers ---------------------------------------------------------------------------------------------------------
+
+    private static String getLoginURL(HttpServletRequest request) {
+        return request.getContextPath() + SecuritySettings.of(request.getServletContext()).getLoginPage();
+    }
+
+    /**
+     * Returns whether the given request is a navigation by a browser, which gets the login page: by {@code Sec-Fetch-Mode}, else by {@code Accept}. Any other
+     * request, such as a script, a subresource or a non-browser client, gets status 401.
+     */
+    private static boolean isNavigation(HttpServletRequest request) {
+        var mode = request.getHeader(FETCH_MODE);
+
+        if (mode != null) {
+            return NAVIGATE.equals(mode);
+        }
+
+        var accept = request.getHeader(ACCEPT);
+        return accept != null && accept.contains(HTML);
+    }
+
+    private static AuthenticationStatus redirectAjax(HttpServletResponse response, String url) {
+        try {
+            Redirects.sendPartialRedirect(response, url);
+        }
+        catch (IOException e) {
+            logger.log(FINE, "The client went away before the redirect to the login page.", e);
+        }
+
+        return AuthenticationStatus.SEND_CONTINUE;
+    }
+
+}

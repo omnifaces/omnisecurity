@@ -1,0 +1,56 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.test.app;
+
+import java.util.List;
+import java.util.Optional;
+
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import jakarta.transaction.Transactional;
+
+import org.omnifaces.security.SecurityUserStore;
+
+@ApplicationScoped
+@Transactional
+public class UserService implements SecurityUserStore<User> {
+
+    public static final String DEFAULT_GROUP = "USER";
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    public User create(String email, String passwordHash, String... groups) {
+        var user = new User(email);
+        user.getCallerGroups().add(DEFAULT_GROUP);
+        user.getCallerGroups().addAll(List.of(groups));
+        user.setPasswordHash(passwordHash);
+        entityManager.persist(user);
+        return user;
+    }
+
+    @Override
+    public Optional<User> findByEmail(String email) {
+        return entityManager.createQuery("SELECT u FROM User u WHERE u.email = :email", User.class)
+            .setParameter("email", email)
+            .getResultStream()
+            .findFirst();
+    }
+
+    @Override
+    public void updatePasswordHash(User user, String passwordHash) {
+        entityManager.merge(user).setPasswordHash(passwordHash);
+    }
+
+}
