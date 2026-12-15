@@ -29,8 +29,8 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, password hash |
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | hash and verify passwords by another algorithm than the built-in PBKDF2; optional |
-| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user of a stored token; only for remember me and magic links |
-| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find and delete tokens by their hash; only for remember me and magic links |
+| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me and magic links |
+| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me and magic links |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail magic links; only for `sendMagicLink` |
 | Sign-up and password change | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
 | Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, magic links, remember me; for servlets, REST and filters |
@@ -135,7 +135,7 @@ The `loginForm` is a `@Named @RequestScoped` bean of the application with `email
 <p>#{security.user.email}</p>
 ```
 
-To give the bean another name, e.g. because the application has a `security` bean of its own, set `beanName`.
+To give the bean another name, e.g. because the application has a `#{security}` bean of its own, set `beanName`.
 
 ```java
 @SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/", beanName = "sec")
@@ -234,7 +234,12 @@ Without Faces, it is `loginAndRedirect(email, password, rememberMe)` or `login(e
 
 OmniSecurity then sets a cookie with a random token, and stores the hash of the token by the [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) of the application.
 When the session expired, the cookie logs in again.
-Logout deletes the token and the cookie.
+Each such login replaces the token by a new one, and the login lasts again as long as configured.
+The old token logs in for one more minute, for requests which were sent with it at the same time.
+When it is used after that, it is taken as stolen, and all remember me tokens of the user are deleted.
+That also happens when the response with the new token did not reach the browser, e.g. because the user navigated away: the user then logs in again by password.
+The old token stays in the token store until it expires, for this detection.
+Logout deletes the token; its cookie is removed on logout or on its next use.
 A login with remember me lasts 30 days by default.
 Configure it by `rememberMeMaxAge`, as `java.time.Duration` takes it, from one day to one year, e.g. 14 days.
 
@@ -268,6 +273,15 @@ public class TokenService implements SecurityTokenStore<User> {
             .setParameter("now", Instant.now())
             .getResultStream()
             .findFirst();
+    }
+
+    @Override
+    public boolean update(String hash, SecurityTokenType type, Instant expires) {
+        return entityManager.createQuery("UPDATE LoginToken t SET t.type = :type, t.expires = :expires WHERE t.hash = :hash AND t.type <> :type")
+            .setParameter("type", type)
+            .setParameter("expires", expires)
+            .setParameter("hash", hash)
+            .executeUpdate() > 0;
     }
 
     @Override
@@ -323,7 +337,7 @@ public class Mailer implements SecurityMailer<User> {
 }
 ```
 
-The `security` bean sends it by `sendMagicLink(email)`.
+The `#{security}` bean sends it by `sendMagicLink(email)`.
 It creates and mails the link in the background, on the default `ManagedExecutorService`, so that the response time does not tell whether an email is registered.
 It shows the same message in both cases, configurable by `magicLinkSentMessage`.
 When creating or mailing fails, it logs a warning.
@@ -351,7 +365,7 @@ The link opens the `magicLinkPage`, by default the login page, with the token as
 A button on that page logs in by it, so that a mail scanner which opens the link does not use it up.
 On failure, `loginByMagicLink(token)` shows the login failed message.
 It logs out a caller who is logged in already first, as the login by password does, also when the token is used up.
-`getMagicLinkUser(token)` of the `security` bean tells whom the link logs in, without using it up, or `null` when the link is used or expired.
+`getMagicLinkUser(token)` of the `#{security}` bean tells whom the link logs in, without using it up, or `null` when the link is used or expired.
 So the page can tell a used link apart, and tell a caller who is logged in already as whom the link logs in.
 On the example page below, a link which is used up between showing the page and clicking the button logs nobody in, and shows "used or expired".
 

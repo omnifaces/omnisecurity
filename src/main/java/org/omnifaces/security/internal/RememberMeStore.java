@@ -14,27 +14,43 @@ package org.omnifaces.security.internal;
 
 import static jakarta.security.enterprise.identitystore.CredentialValidationResult.INVALID_RESULT;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.Set;
+import java.util.logging.Logger;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.security.enterprise.CallerPrincipal;
 import jakarta.security.enterprise.credential.RememberMeCredential;
 import jakarta.security.enterprise.identitystore.CredentialValidationResult;
-import jakarta.security.enterprise.identitystore.CredentialValidationResult.Status;
 import jakarta.security.enterprise.identitystore.RememberMeIdentityStore;
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.omnifaces.security.SecurityToken;
 import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityTokenType;
+import org.omnifaces.security.SecurityUser;
 
 /**
  * Vends and validates the remember me tokens of {@code jakarta.security.enterprise.authentication.mechanism.http.RememberMe} by the {@link SecurityTokenStore}
  * of the application. The cookie holds the token; the store holds only its hash.
+ * <p>
+ * Each login by cookie rotates the token: the old one becomes {@link SecurityTokenType#REMEMBER_ME_ROTATED}, and the request logs in again by
+ * {@link LocalAuthenticationMechanism}, so that {@code RememberMe} sets the cookie of a new token as on login. The old one logs in for {@link #ROTATION_GRACE}
+ * more, without rotating again, for requests which were sent with it at the same time. Used after that, it is taken as stolen, and all remember me tokens of
+ * its user are deleted.
  */
 @ApplicationScoped
-class RememberMeStore implements RememberMeIdentityStore {
+public class RememberMeStore implements RememberMeIdentityStore {
+
+    private static final Logger logger = Logger.getLogger(RememberMeStore.class.getName());
+
+    private static final Duration ROTATION_GRACE = Duration.ofMinutes(1);
+    private static final String ROTATING = RememberMeStore.class.getName() + ".ROTATING";
+    private static final String GENERATED = RememberMeStore.class.getName() + ".GENERATED";
+    private static final String ROTATED_TOKEN_USED = "A remember me token of caller %s was used again after it was rotated: deleted all its remember me tokens.";
 
     @Inject
     private TokenStores tokenStores;
@@ -51,32 +67,135 @@ class RememberMeStore implements RememberMeIdentityStore {
         var user = userStores.get().findByCallerName(callerPrincipal.getName())
             .orElseThrow(() -> new IllegalStateException("No user by caller name " + callerPrincipal.getName()));
         var token = Tokens.generate();
+        var hash = Tokens.hash(token);
         tokenStore.deleteStale(user, null);
-        tokenStore.persist(user, Tokens.hash(token), SecurityTokenType.REMEMBER_ME, Instant.now().plus(SecuritySettings.current().getRememberMeMaxAge()));
+        tokenStore.persist(user, hash, SecurityTokenType.REMEMBER_ME, expires());
+        request.setAttribute(GENERATED, hash);
         return token;
     }
 
     /**
-     * Validates the token of the cookie. When valid, it changes the session ID, so that an ID which leaked before login is of no use: not every server does
-     * that on a login by {@code RememberMe}.
+     * Validates the token of the cookie, and rotates it. When valid, it changes the session ID, so that an ID which leaked before login is of no use: not every
+     * server does that on a login by {@code RememberMe}. A rotated token is reported invalid, see {@link #getRotating(HttpServletRequest)}.
      */
     @Override
     public CredentialValidationResult validate(RememberMeCredential credential) {
-        var result = tokenStores.find()
-            .flatMap(tokenStore -> tokenStore.find(Tokens.hash(credential.getToken()), SecurityTokenType.REMEMBER_ME))
-            .map(token -> new CredentialValidationResult(new CallerPrincipal(token.getUser().getCallerName()), token.getUser().getCallerGroups()))
-            .orElse(INVALID_RESULT);
+        request.removeAttribute(ROTATING);
+        var maxAge = SecuritySettings.current().getRememberMeMaxAge();
+        var user = tokenStores.find().flatMap(tokenStore -> validate(tokenStore, request, Tokens.hash(credential.getToken()), maxAge));
 
-        if (result.getStatus() == Status.VALID && request.getSession(false) != null) {
+        if (user.isEmpty()) {
+            return INVALID_RESULT;
+        }
+
+        if (request.getSession(false) != null) {
             request.changeSessionId();
         }
 
-        return result;
+        if (getRotating(request).isPresent()) {
+            return INVALID_RESULT;
+        }
+
+        return new CredentialValidationResult(new CallerPrincipal(user.get().getCallerName()), user.get().getCallerGroups());
     }
 
+    /**
+     * Deletes the token which this request generated, if any. {@code RememberMe} removes a token on logout only when the request carries its cookie: a request
+     * which logs in with remember me and logs out again carries none. The cookie which its response sets then holds a deleted token: {@code RememberMe} removes
+     * that cookie on its next use.
+     */
+    public void removeGeneratedLoginToken() {
+        if (request.getAttribute(GENERATED) instanceof String generated) {
+            request.removeAttribute(GENERATED);
+            tokenStores.find().ifPresent(tokenStore -> tokenStore.delete(generated));
+        }
+    }
+
+    /**
+     * Deletes the token of the cookie, and the token which this request generated, if any: the request still carries the cookie of the token it replaced, e.g.
+     * when it logs out in the same request which rotated the token.
+     */
     @Override
     public void removeLoginToken(String token) {
         tokenStores.find().ifPresent(tokenStore -> tokenStore.delete(Tokens.hash(token)));
+        removeGeneratedLoginToken();
+    }
+
+    /**
+     * Deletes all remember me tokens of the given user, the rotated ones included.
+     *
+     * @param user The user.
+     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}.
+     */
+    public void forget(SecurityUser user) {
+        forget(tokenStores.get(), user);
+    }
+
+    // Helpers ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * Returns the user whose remember me token the given request rotates. {@code RememberMe} takes the token as invalid, removes the cookie, and calls the
+     * mechanism, which logs this user in; {@code RememberMe} then stores a new token by {@link #generateLoginToken(CallerPrincipal, Set)}, and sets its cookie,
+     * with the path and the attributes of the implementation of {@code RememberMe}.
+     *
+     * @param request The request.
+     * @return The user whose remember me token the given request rotates, if any.
+     */
+    static Optional<SecurityUser> getRotating(HttpServletRequest request) {
+        return request.getAttribute(ROTATING) instanceof SecurityUser user ? Optional.of(user) : Optional.empty();
+    }
+
+    /**
+     * Returns the user of the remember me token with the given hash, if it logs in, and rotates it. Only the request whose
+     * {@link SecurityTokenStore#update(String, SecurityTokenType, Instant)} changed the token rotates it: it gets the user as attribute, see
+     * {@link #getRotating(HttpServletRequest)}. Any other request takes it as rotated token, also when it was deleted meanwhile. A rotated token logs in within
+     * {@link #ROTATION_GRACE}; after that, it deletes all remember me tokens of its user.
+     *
+     * @param tokenStore The token store.
+     * @param request The request.
+     * @param hash The hash of the token of the cookie.
+     * @param maxAge How long a login with remember me lasts.
+     * @return The user of the remember me token with the given hash, if it logs in.
+     */
+    static Optional<SecurityUser> validate(SecurityTokenStore<SecurityUser> tokenStore, HttpServletRequest request, String hash, Duration maxAge) {
+        var now = Instant.now();
+        var token = tokenStore.find(hash, SecurityTokenType.REMEMBER_ME);
+
+        if (token.isPresent() && tokenStore.update(hash, SecurityTokenType.REMEMBER_ME_ROTATED, now.plus(maxAge))) {
+            var user = token.get().getUser();
+            request.setAttribute(ROTATING, user);
+            return Optional.of(user);
+        }
+
+        var rotated = tokenStore.find(hash, SecurityTokenType.REMEMBER_ME_ROTATED);
+
+        if (rotated.isPresent() && !isInGrace(rotated.get(), maxAge, now)) {
+            var user = rotated.get().getUser();
+            forget(tokenStore, user);
+            logger.warning(() -> String.format(ROTATED_TOKEN_USED, user.getCallerName()));
+            return Optional.empty();
+        }
+
+        return rotated.map(SecurityToken::getUser);
+    }
+
+    private static void forget(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
+        tokenStore.deleteStale(user, SecurityTokenType.REMEMBER_ME);
+        tokenStore.deleteStale(user, SecurityTokenType.REMEMBER_ME_ROTATED);
+    }
+
+    /**
+     * A rotated token expires {@code maxAge} after its rotation, so its rotation is that long before its expiry. The rotation may lie up to the grace in the
+     * future: a parallel request reads the clock before the request which rotates, a clock of another node differs, a database rounds the expiry. A rotation
+     * further in the future means that {@code maxAge} was lowered since, by more than the grace: the token is then out of grace.
+     */
+    private static boolean isInGrace(SecurityToken<?> rotated, Duration maxAge, Instant now) {
+        var rotation = rotated.getExpires().minus(maxAge);
+        return rotation.isBefore(now.plus(ROTATION_GRACE)) && rotation.plus(ROTATION_GRACE).isAfter(now);
+    }
+
+    private static Instant expires() {
+        return Instant.now().plus(SecuritySettings.current().getRememberMeMaxAge());
     }
 
 }

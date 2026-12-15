@@ -12,6 +12,7 @@
  */
 package org.omnifaces.security.test.app;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -52,6 +53,15 @@ public class TokenService implements SecurityTokenStore<User> {
     }
 
     @Override
+    public boolean update(String hash, SecurityTokenType type, Instant expires) {
+        return entityManager.createQuery("UPDATE LoginToken t SET t.type = :type, t.expires = :expires WHERE t.hash = :hash AND t.type <> :type")
+            .setParameter("type", type)
+            .setParameter("expires", LocalDateTime.ofInstant(expires, ZoneOffset.UTC))
+            .setParameter("hash", hash)
+            .executeUpdate() > 0;
+    }
+
+    @Override
     public boolean delete(String hash) {
         return entityManager.createQuery("DELETE FROM LoginToken t WHERE t.hash = :hash").setParameter("hash", hash).executeUpdate() > 0;
     }
@@ -80,6 +90,12 @@ public class TokenService implements SecurityTokenStore<User> {
 
     public void expireAll() {
         entityManager.createQuery("UPDATE LoginToken t SET t.expires = :past").setParameter("past", now().minusSeconds(1)).executeUpdate();
+    }
+
+    public void ageRotated(Duration age) {
+        entityManager.createQuery("SELECT t FROM LoginToken t WHERE t.type = :type", LoginToken.class)
+            .setParameter("type", SecurityTokenType.REMEMBER_ME_ROTATED)
+            .getResultList().forEach(token -> token.age(age));
     }
 
     private static LocalDateTime now() {

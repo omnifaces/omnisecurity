@@ -110,8 +110,10 @@ public @interface SecurityConfig {
      * Returns how long a login with remember me lasts, as {@link Duration#parse(CharSequence)} takes it: in days, hours, minutes and seconds, without months or
      * years, e.g. {@code P30D} for 30 days. It must be at least one day, longer than a usual session, and at most one year, {@code P365D}. A value without
      * {@code #{...}} is checked when the application starts. A login with remember me, e.g. by {@link SecurityAuthenticator#login(String, String, boolean)},
-     * stores a token by the {@link SecurityTokenStore} of the application, and sets it as cookie. When the session expired, the cookie logs in again. Logout
-     * deletes the token and the cookie.
+     * stores a token by the {@link SecurityTokenStore} of the application, and sets it as cookie. When the session expired, the cookie logs in again, and
+     * replaces the token by a new one which lasts this long again, see {@link SecurityTokenType#REMEMBER_ME_ROTATED}. Logout deletes the token; its cookie is
+     * removed on logout or on its next use. A {@code #{...}} in it must give the same value for all requests of a user: the replaced token is recognized by its
+     * expiry, so requests which are sent with one cookie at the same time and see different values are taken as theft.
      * <p>
      * OmniSecurity does this by {@code jakarta.security.enterprise.authentication.mechanism.http.RememberMe} of Jakarta Security. Its cookie is
      * {@code JREMEMBERMEID}, {@code HttpOnly}, and {@code Secure} on a secure request, as {@code HttpServletRequest#isSecure()} tells. Behind a proxy which

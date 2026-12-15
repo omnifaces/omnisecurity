@@ -30,6 +30,7 @@ import org.omnifaces.security.internal.CurrentExchange;
 import org.omnifaces.security.internal.MagicLinkCredential;
 import org.omnifaces.security.internal.MagicLinks;
 import org.omnifaces.security.internal.Redirects;
+import org.omnifaces.security.internal.RememberMeStore;
 import org.omnifaces.security.internal.SavedRequest;
 import org.omnifaces.security.internal.SecuritySettings;
 import org.omnifaces.security.internal.TokenStores;
@@ -58,6 +59,9 @@ public class SecurityAuthenticator {
 
     @Inject
     private MagicLinks magicLinks;
+
+    @Inject
+    private RememberMeStore rememberMeStore;
 
     /**
      * Creates the bean. CDI creates it: inject it rather than create it.
@@ -218,11 +222,11 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}.
      */
     public void forgetRememberMe(SecurityUser user) {
-        tokenStores.get().deleteStale(user, SecurityTokenType.REMEMBER_ME);
+        rememberMeStore.forget(user);
     }
 
     /**
-     * Logs out, and invalidates the session.
+     * Logs out, and invalidates the session. It also deletes the remember me token of a login in the same request, so its cookie no longer logs in.
      *
      * @throws IllegalStateException When the current thread handles no request.
      */
@@ -241,6 +245,8 @@ public class SecurityAuthenticator {
         if (session != null) {
             session.invalidate();
         }
+
+        rememberMeStore.removeGeneratedLoginToken();
     }
 
     /**

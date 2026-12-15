@@ -39,12 +39,12 @@ import org.omnifaces.security.SecurityUser;
  * it is a Faces ajax request, which then returns to its page after login; any other gets status 401. A login with remember me also sets a cookie which logs in
  * again when the session expired, see {@link RememberMeStore}.
  * <p>
- * It is public because the expressions of {@link RememberMe} read {@link #getRememberMeMaxAgeSeconds()} by EL.
+ * It is public because the expressions of {@link RememberMe} read {@link #getRememberMeMaxAgeSeconds()} and {@link #isRotating(HttpMessageContext)} by EL.
  */
 @ApplicationScoped
 @AutoApplySession
 @RememberMe(
-    cookieMaxAgeSecondsExpression = "#{self.rememberMeMaxAgeSeconds}", cookieSecureOnlyExpression = "#{httpMessageContext.request.secure}", isRememberMeExpression = "#{httpMessageContext.authParameters.rememberMe}"
+    cookieMaxAgeSecondsExpression = "#{self.rememberMeMaxAgeSeconds}", cookieSecureOnlyExpression = "#{httpMessageContext.request.secure}", isRememberMeExpression = "#{httpMessageContext.authParameters.rememberMe or self.isRotating(httpMessageContext)}"
 )
 public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism {
 
@@ -70,8 +70,23 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
         return Math.toIntExact(SecuritySettings.current().getRememberMeMaxAge().toSeconds());
     }
 
+    /**
+     * Returns whether the request of the given context logs in by a remember me cookie whose token {@link RememberMeStore} rotates, without credential, so that
+     * {@link RememberMe} sets the cookie of a new token, as on login.
+     *
+     * @param context The context of the request.
+     * @return Whether the request logs in by a remember me cookie whose token is rotated.
+     */
+    public boolean isRotating(HttpMessageContext context) {
+        return context.getAuthParameters().getCredential() == null && RememberMeStore.getRotating(context.getRequest()).isPresent();
+    }
+
     @Override
     public AuthenticationStatus validateRequest(HttpServletRequest request, HttpServletResponse response, HttpMessageContext context) {
+        if (isRotating(context)) {
+            return notifyContainerAboutLogin(context, RememberMeStore.getRotating(request));
+        }
+
         var credential = context.getAuthParameters().getCredential();
 
         if (credential instanceof UsernamePasswordCredential credentials) {

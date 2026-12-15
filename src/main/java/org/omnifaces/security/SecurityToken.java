@@ -12,6 +12,8 @@
  */
 package org.omnifaces.security;
 
+import java.time.Instant;
+
 /**
  * A stored token. Typically implemented by the token entity. Only the hash of the token is stored, so a leaked database does not leak logins.
  * <p>
@@ -40,23 +42,25 @@ package org.omnifaces.security;
  * <td>{@code hash}</td>
  * <td>{@code VARCHAR(44)}</td>
  * <td>not null, unique</td>
- * <td>Base64 of the SHA-256 of the token, always 44 characters; {@link SecurityTokenStore#find} and {@link SecurityTokenStore#delete} look up by it</td>
+ * <td>Base64 of the SHA-256 of the token, always 44 characters; {@link SecurityTokenStore#find}, {@link SecurityTokenStore#update} and
+ * {@link SecurityTokenStore#delete} look up by it</td>
  * </tr>
  * <tr>
  * <td>{@code type}</td>
  * <td>{@code VARCHAR(32)}</td>
  * <td>not null</td>
- * <td>name of the {@link SecurityTokenType}; {@link SecurityTokenStore#find} and {@link SecurityTokenStore#deleteStale} look up by it</td>
+ * <td>name of the {@link SecurityTokenType}; {@link SecurityTokenStore#find}, {@link SecurityTokenStore#update} and {@link SecurityTokenStore#deleteStale} look
+ * up by it</td>
  * </tr>
  * <tr>
  * <td>{@code expires}</td>
  * <td>{@code TIMESTAMP}</td>
  * <td>not null</td>
- * <td>{@link SecurityTokenStore#find} skips expired tokens; {@link SecurityTokenStore#deleteStale} deletes them</td>
+ * <td>{@link #getExpires()}; {@link SecurityTokenStore#find} skips expired tokens; {@link SecurityTokenStore#deleteStale} deletes them</td>
  * </tr>
  * </table>
  * <p>
- * As JPA entity:
+ * The recommended JPA entity implementation:
  *
  * <pre>
  * &#64;Entity
@@ -84,7 +88,7 @@ package org.omnifaces.security;
  *     &#64;Column(nullable = false)
  *     private Instant expires;
  *
- *     // Constructors, and the getter of the user.
+ *     // Constructors, and the getters of the user and the expiry.
  * }
  * </pre>
  * <p>
@@ -103,5 +107,12 @@ public interface SecurityToken<U extends SecurityUser> {
      * @return The user this token belongs to.
      */
     U getUser();
+
+    /**
+     * Returns when this token expires.
+     *
+     * @return When this token expires.
+     */
+    Instant getExpires();
 
 }

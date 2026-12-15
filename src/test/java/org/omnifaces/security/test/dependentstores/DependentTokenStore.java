@@ -45,6 +45,11 @@ public class DependentTokenStore implements SecurityTokenStore<SecurityUser> {
     }
 
     @Override
+    public boolean update(String hash, SecurityTokenType type, Instant expires) {
+        return false;
+    }
+
+    @Override
     public boolean delete(String hash) {
         return false;
     }

@@ -49,7 +49,7 @@ import java.util.Set;
  * The groups of {@link #getCallerGroups()} typically come from a separate table with {@code user_id} and {@code group_name}, unique together. When
  * {@link #getCallerName()} is overridden, the column it returns must be not null and unique as well.
  * <p>
- * As JPA entity:
+ * The recommended JPA entity implementation:
  *
  * <pre>
  * &#64;Entity

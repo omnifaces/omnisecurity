@@ -12,6 +12,7 @@
  */
 package org.omnifaces.security.test.app;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -70,6 +71,15 @@ public class LoginToken implements SecurityToken<User> {
     @Override
     public User getUser() {
         return user;
+    }
+
+    @Override
+    public Instant getExpires() {
+        return expires.toInstant(ZoneOffset.UTC);
+    }
+
+    void age(Duration age) {
+        expires = expires.minus(age);
     }
 
 }

@@ -17,10 +17,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.omnifaces.security.internal.Stubs.stub;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -123,7 +123,10 @@ class MagicLinksTest {
 
     @SuppressWarnings("unchecked")
     private SecurityTokenStore<SecurityUser> store(boolean deletes) {
-        SecurityToken<SecurityUser> token = () -> user;
+        SecurityToken<SecurityUser> token = stub(SecurityToken.class, (method, args) -> switch (method) {
+            case "getUser" -> user;
+            default -> throw new UnsupportedOperationException(method);
+        });
         return stub(SecurityTokenStore.class, (method, args) -> switch (method) {
             case "find" -> {
                 calls.add("find " + args[0] + " " + args[1]);
@@ -186,23 +189,6 @@ class MagicLinksTest {
             case "getParameter" -> "token".equals(args[0]) ? token : null;
             default -> throw new UnsupportedOperationException(name);
         });
-    }
-
-    private interface MethodHandler {
-
-        Object handle(String method, Object[] args);
-
-    }
-
-    private static <T> T stub(Class<T> type) {
-        return stub(type, (method, args) -> {
-            throw new UnsupportedOperationException(method);
-        });
-    }
-
-    private static <T> T stub(Class<T> type, MethodHandler handler) {
-        return type
-            .cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] { type }, (proxy, method, args) -> handler.handle(method.getName(), args)));
     }
 
 }

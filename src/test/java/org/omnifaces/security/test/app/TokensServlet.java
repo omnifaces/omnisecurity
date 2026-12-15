@@ -13,6 +13,7 @@
 package org.omnifaces.security.test.app;
 
 import java.io.IOException;
+import java.time.Duration;
 
 import jakarta.inject.Inject;
 import jakarta.servlet.annotation.WebServlet;
@@ -22,13 +23,14 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * Prints the number of unexpired tokens; of all tokens with parameter {@code all}; the hashes of the unexpired tokens with parameter {@code hashes}. Expires
- * them all on POST.
+ * them all on POST; with parameter {@code ageRotated}, a {@link Duration}, it moves the expiry of the rotated tokens back by it instead.
  */
 @WebServlet("/tokens")
 public class TokensServlet extends HttpServlet {
 
     public static final String ALL = "all";
     public static final String HASHES = "hashes";
+    public static final String AGE_ROTATED = "ageRotated";
 
     private static final long serialVersionUID = 1L;
 
@@ -50,7 +52,14 @@ public class TokensServlet extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) {
-        tokenService.expireAll();
+        var ageRotated = request.getParameter(AGE_ROTATED);
+
+        if (ageRotated != null) {
+            tokenService.ageRotated(Duration.parse(ageRotated));
+        }
+        else {
+            tokenService.expireAll();
+        }
     }
 
 }

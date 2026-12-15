@@ -24,6 +24,7 @@ import org.omnifaces.security.SecurityAuthenticator;
 
 /**
  * Logs in by email and password, with remember me when the {@code rememberMe} parameter is {@code true}, and logs out on {@code /logout}. Prints the status.
+ * With the {@code logout} parameter {@code true}, it logs out again after login, in the same request.
  */
 @WebServlet({ "/login", "/logout" })
 public class LoginServlet extends HttpServlet {
@@ -42,6 +43,10 @@ public class LoginServlet extends HttpServlet {
 
         var rememberMe = Boolean.parseBoolean(request.getParameter("rememberMe"));
         response.getWriter().print(authenticator.login(request.getParameter("email"), request.getParameter("password"), rememberMe).name());
+
+        if (Boolean.parseBoolean(request.getParameter("logout"))) {
+            authenticator.logout();
+        }
     }
 
 }

@@ -1,0 +1,53 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.internal;
+
+import java.lang.reflect.Proxy;
+
+/**
+ * Stubs of interfaces for unit tests, by a handler of method name and arguments. A stub equals only itself.
+ */
+final class Stubs {
+
+    interface MethodHandler {
+
+        Object handle(String method, Object[] args);
+
+    }
+
+    private Stubs() {
+        throw new AssertionError();
+    }
+
+    /**
+     * Returns a stub of the given interface which throws {@link UnsupportedOperationException} on every method.
+     */
+    static <T> T stub(Class<T> type) {
+        return stub(type, (method, args) -> {
+            throw new UnsupportedOperationException(method);
+        });
+    }
+
+    /**
+     * Returns a stub of the given interface whose methods the given handler handles.
+     */
+    static <T> T stub(Class<T> type, MethodHandler handler) {
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] { type }, (proxy, method, args) -> switch (method.getName()) {
+            case "equals" -> proxy == args[0];
+            case "hashCode" -> System.identityHashCode(proxy);
+            case "toString" -> type.getSimpleName();
+            default -> handler.handle(method.getName(), args);
+        }));
+    }
+
+}

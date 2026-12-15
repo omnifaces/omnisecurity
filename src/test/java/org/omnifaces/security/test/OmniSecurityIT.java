@@ -357,11 +357,18 @@ public abstract class OmniSecurityIT {
     }
 
     /**
-     * Returns the lowercased {@code Set-Cookie} header of the cookie with the given name.
+     * Returns the lowercased {@code Set-Cookie} header of the cookie with the given name which takes effect: the last one, as a browser applies them in order.
      */
     protected static String setCookie(HttpResponse<String> response, String name) {
-        return response.headers().allValues(SET_COOKIE).stream().filter(header -> header.startsWith(name + "=")).findFirst()
+        return response.headers().allValues(SET_COOKIE).stream().filter(header -> header.startsWith(name + "=")).reduce((first, second) -> second)
             .orElseThrow(() -> new AssertionError("No " + name + ": " + response.headers().map())).toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Returns whether the given response sets the cookie with the given name.
+     */
+    protected static boolean setsCookie(HttpResponse<String> response, String name) {
+        return response.headers().allValues(SET_COOKIE).stream().anyMatch(header -> header.startsWith(name + "="));
     }
 
     /**

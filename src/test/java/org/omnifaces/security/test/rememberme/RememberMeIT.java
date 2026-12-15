@@ -20,9 +20,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.rememberme.TestUsers.ALICE;
 import static org.omnifaces.security.test.rememberme.TestUsers.PASSWORD;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpClient.Version;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 
 import jakarta.security.enterprise.AuthenticationStatus;
 
@@ -35,8 +43,9 @@ import org.omnifaces.security.test.password.LoginForm;
 
 /**
  * A login with remember me sets a cookie which logs in again, with the groups of the user, when the session expired, by the token store of the application,
- * which holds only the hash of the token. Logout deletes the token and the cookie; forgetting remember me deletes the tokens of all devices. An expired or
- * unknown token does not log in.
+ * which holds only the hash of the token. Each login by cookie rotates the token: it sets a new cookie, and the old token logs in for a short grace period,
+ * without rotating again, for requests which were sent with it at the same time. After that, the old token is taken as stolen, and revokes all tokens of the
+ * user. Logout deletes the token and the cookie; forgetting remember me deletes the tokens of all devices. An expired or unknown token does not log in.
  */
 public class RememberMeIT extends OmniSecurityIT {
 
@@ -44,6 +53,10 @@ public class RememberMeIT extends OmniSecurityIT {
     private static final String ALICE_IN_ROLE = ALICE + " true";
     private static final String TOKENS = "tokens";
     private static final long MAX_AGE_TOLERANCE_SECONDS = 60;
+    private static final String PAST_GRACE = "PT1H";
+    private static final String LIBERTY_SSO_COOKIE = "LtpaToken2";
+    private static final int PARALLEL_REQUESTS = 5;
+    private static final Pattern PATH = Pattern.compile("path=([^;]+)");
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
@@ -82,7 +95,7 @@ public class RememberMeIT extends OmniSecurityIT {
     @Test
     void rememberMeLogsInAgainWithGroupsWhenSessionExpired() {
         login(true);
-        removeCookie(SESSION_COOKIE);
+        expireSession();
         assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
     }
 
@@ -102,17 +115,143 @@ public class RememberMeIT extends OmniSecurityIT {
     @Test
     void loginAgainWhileLoggedInByCookieReplacesToken() {
         login(true);
-        var oldToken = cookies().get(REMEMBER_ME_COOKIE);
-        removeCookie(SESSION_COOKIE);
+        expireSession();
         assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+        var oldToken = cookies().get(REMEMBER_ME_COOKIE);
         var tokens = tokens();
         assertEquals(AuthenticationStatus.SUCCESS.name(), login(true).body());
         var newToken = cookies().get(REMEMBER_ME_COOKIE);
         assertNotEquals(oldToken, newToken);
         assertEquals(tokens, tokens());
-        removeCookie(SESSION_COOKIE);
+        expireSession();
         assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
         assertNotLoggedInBy(oldToken);
+    }
+
+    @Test
+    void cookieLoginRotatesTokenBySameCookie() {
+        var loginCookie = setCookie(login(true), REMEMBER_ME_COOKIE);
+        var oldToken = cookies().get(REMEMBER_ME_COOKIE);
+        expireSession();
+        var response = get(WHOAMI);
+        assertEquals(ALICE_IN_ROLE, response.body());
+        var cookie = setCookie(response, REMEMBER_ME_COOKIE);
+        assertTrue(cookie.contains("httponly"), cookie);
+        assertFalse(cookie.contains("secure"), cookie);
+        assertEquals(TestConfig.MAX_AGE_SECONDS, maxAgeSeconds(cookie), MAX_AGE_TOLERANCE_SECONDS, cookie);
+        assertEquals(path(loginCookie), path(cookie), cookie);
+        var newToken = cookies().get(REMEMBER_ME_COOKIE);
+        assertNotEquals(oldToken, newToken);
+        expireSession();
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+        assertNotEquals(newToken, cookies().get(REMEMBER_ME_COOKIE));
+    }
+
+    @Test
+    void requestInSessionDoesNotRotateToken() {
+        login(true);
+        expireSession();
+        get(WHOAMI);
+        var tokens = tokens();
+        var response = get(WHOAMI);
+        assertEquals(ALICE_IN_ROLE, response.body());
+        assertNoRememberMeCookie(response);
+        assertEquals(tokens, tokens());
+    }
+
+    @Test
+    void oldTokenLogsInWithinGraceWithoutRotating() {
+        login(true);
+        var oldToken = cookies().get(REMEMBER_ME_COOKIE);
+        expireSession();
+        get(WHOAMI);
+        var tokens = tokens();
+        newBrowser();
+        addCookie(REMEMBER_ME_COOKIE, oldToken);
+        var response = get(WHOAMI);
+        assertEquals(ALICE_IN_ROLE, response.body());
+        assertNoRememberMeCookie(response);
+        assertEquals(tokens, tokens());
+    }
+
+    @Test
+    void parallelCookieLoginsRotateOnce() {
+        login(true);
+        var oldToken = cookies().get(REMEMBER_ME_COOKIE);
+        var tokens = tokens();
+        var client = HttpClient.newBuilder().version(Version.HTTP_1_1).build();
+        var request = HttpRequest.newBuilder(URI.create(baseURL + WHOAMI)).header("Cookie", REMEMBER_ME_COOKIE + "=" + oldToken).build();
+        var responses = IntStream.range(0, PARALLEL_REQUESTS).mapToObj(i -> client.sendAsync(request, BodyHandlers.ofString())).toList().stream()
+            .map(CompletableFuture::join).toList();
+        responses.forEach(response -> assertEquals(ALICE_IN_ROLE, response.body()));
+        assertEquals(1, responses.stream().filter(response -> setsCookie(response, REMEMBER_ME_COOKIE)).count());
+        assertEquals(tokens + 1, tokens());
+    }
+
+    @Test
+    void oldTokenAfterGraceRevokesAllTokensOfUser() {
+        login(true);
+        var oldToken = cookies().get(REMEMBER_ME_COOKIE);
+        expireSession();
+        get(WHOAMI);
+        var newToken = cookies().get(REMEMBER_ME_COOKIE);
+        newBrowser();
+        login(true);
+        var otherDeviceToken = cookies().get(REMEMBER_ME_COOKIE);
+        post(TOKENS, Map.of(TokensServlet.AGE_ROTATED, PAST_GRACE));
+        assertNotLoggedInBy(oldToken);
+        assertEquals(0, tokens());
+        assertNotLoggedInBy(newToken);
+        assertNotLoggedInBy(otherDeviceToken);
+    }
+
+    @Test
+    void logoutAfterRotationDeletesNewToken() {
+        login(true);
+        expireSession();
+        get(WHOAMI);
+        var newToken = cookies().get(REMEMBER_ME_COOKIE);
+        assertRemovesCookie(post("logout", Map.of()), REMEMBER_ME_COOKIE);
+        assertNotLoggedInBy(newToken);
+    }
+
+    @Test
+    void logoutInRequestWhichRotatesDeletesNewToken() {
+        var tokens = tokens();
+        login(true);
+        expireSession();
+        assertRemovesCookie(post("logout", Map.of()), REMEMBER_ME_COOKIE);
+        assertEquals(tokens, tokens());
+    }
+
+    @Test
+    void logoutInRequestWhichLoggedInWithRememberMeDeletesNewToken() {
+        var tokens = tokens();
+        var response = post("login", Map.of("email", ALICE, "password", PASSWORD, "rememberMe", "true", "logout", "true"));
+        assertEquals(AuthenticationStatus.SUCCESS.name(), response.body());
+        var token = cookies().get(REMEMBER_ME_COOKIE);
+        assertNotNull(token);
+        assertEquals(tokens, tokens());
+        assertNotLoggedInBy(token);
+    }
+
+    @Test
+    void forgetRememberMeDeletesRotatedTokens() {
+        login(true);
+        var oldToken = cookies().get(REMEMBER_ME_COOKIE);
+        expireSession();
+        get(WHOAMI);
+        post("forget", Map.of("email", ALICE));
+        assertEquals(0, tokens());
+        assertNotLoggedInBy(oldToken);
+    }
+
+    @Test
+    void passwordLoginInRequestWhichRotatesCookieVerifiesPassword() {
+        login(true);
+        expireSession();
+        var response = post("login", Map.of("email", ALICE, "password", "wrong", "rememberMe", "true"));
+        assertEquals(AuthenticationStatus.SEND_FAILURE.name(), response.body());
     }
 
     @Test
@@ -165,12 +304,21 @@ public class RememberMeIT extends OmniSecurityIT {
     void facesLoginWithRememberMeCheckboxSetsCookie() {
         assertEquals(302, submit("login.xhtml", Map.of("email", ALICE, "password", PASSWORD, "rememberMe", "true"), "login").statusCode());
         assertTrue(cookies().containsKey(REMEMBER_ME_COOKIE));
-        removeCookie(SESSION_COOKIE);
+        expireSession();
         assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
     }
 
     private HttpResponse<String> login(boolean rememberMe) {
         return post("login", Map.of("email", ALICE, "password", PASSWORD, "rememberMe", String.valueOf(rememberMe)));
+    }
+
+    /**
+     * Forgets the login of the session, as a browser does when the session expires: the session cookie, and the single sign-on cookie of Liberty, which logs in
+     * as well.
+     */
+    private void expireSession() {
+        removeCookie(SESSION_COOKIE);
+        removeCookie(LIBERTY_SSO_COOKIE);
     }
 
     private void assertNotLoggedInBy(String token) {
@@ -179,6 +327,16 @@ public class RememberMeIT extends OmniSecurityIT {
         var response = get(WHOAMI);
         assertEquals(302, response.statusCode());
         assertRemovesCookie(response, REMEMBER_ME_COOKIE);
+    }
+
+    private static void assertNoRememberMeCookie(HttpResponse<String> response) {
+        assertFalse(setsCookie(response, REMEMBER_ME_COOKIE), response.headers().map()::toString);
+    }
+
+    private static String path(String setCookie) {
+        var path = PATH.matcher(setCookie);
+        assertTrue(path.find(), setCookie);
+        return path.group(1);
     }
 
     private long tokens() {

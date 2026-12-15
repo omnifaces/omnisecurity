@@ -23,6 +23,32 @@ import java.util.Optional;
  * {@code @Dependent} one must therefore keep no state per request or per user. A {@code @Stateless} EJB, or an {@code @ApplicationScoped} bean, fits.
  * <p>
  * The recommended user table is documented in {@link SecurityUser}.
+ * <p>
+ * The recommended JPA service implementation:
+ *
+ * <pre>
+ * &#64;ApplicationScoped
+ * &#64;Transactional
+ * public class UserService implements SecurityUserStore&lt;User&gt; {
+ *
+ *     &#64;PersistenceContext
+ *     private EntityManager entityManager;
+ *
+ *     &#64;Override
+ *     public Optional&lt;User&gt; findByEmail(String email) {
+ *         return entityManager.createQuery("SELECT u FROM User u WHERE u.email = :email", User.class)
+ *             .setParameter("email", email)
+ *             .getResultStream()
+ *             .findFirst();
+ *     }
+ *
+ *     &#64;Override
+ *     public void updatePasswordHash(User user, String passwordHash) {
+ *         entityManager.merge(user).setPasswordHash(passwordHash);
+ *     }
+ *
+ * }
+ * </pre>
  *
  * @param <U> The user type.
  */

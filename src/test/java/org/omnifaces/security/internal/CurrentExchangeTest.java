@@ -16,8 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-import java.lang.reflect.Proxy;
-
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.HttpServletRequest;
@@ -167,33 +165,12 @@ class CurrentExchangeTest {
     }
 
     private static <T> T stub(Class<T> type, DispatcherType dispatcherType) {
-        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] { type }, (proxy, method, args) -> {
-            if (method.getName().equals("getDispatcherType")) {
-                return dispatcherType;
-            }
-
-            if (method.getName().equals("getMethod")) {
-                return "POST";
-            }
-
-            if (method.getName().equals("getQueryString")) {
-                return null;
-            }
-
-            if (method.getName().equals("hashCode")) {
-                return System.identityHashCode(proxy);
-            }
-
-            if (method.getName().equals("equals")) {
-                return proxy == args[0];
-            }
-
-            if (method.getName().equals("toString")) {
-                return type.getSimpleName();
-            }
-
-            throw new UnsupportedOperationException(method.getName());
-        }));
+        return Stubs.stub(type, (method, args) -> switch (method) {
+            case "getDispatcherType" -> dispatcherType;
+            case "getMethod" -> "POST";
+            case "getQueryString" -> null;
+            default -> throw new UnsupportedOperationException(method);
+        });
     }
 
 }
