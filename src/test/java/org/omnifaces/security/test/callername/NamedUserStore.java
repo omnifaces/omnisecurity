@@ -54,4 +54,9 @@ public class NamedUserStore implements SecurityUserStore<NamedUser> {
         users.put(user.id(), new NamedUser(user.id(), user.email(), passwordHash));
     }
 
+    @Override
+    public void markEmailVerified(NamedUser user) {
+        throw new UnsupportedOperationException();
+    }
+
 }

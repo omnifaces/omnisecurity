@@ -21,13 +21,13 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.SecurityAuthenticator;
 
 /**
- * Handles a request which opens a magic link, see {@link MagicLinks#isMagicLink(HttpServletRequest)}. It keeps the token out of the {@code Referer} of other
+ * Handles a request which opens a link with a token, see {@link TokenLinks#kindOf(HttpServletRequest)}. It keeps the token out of the {@code Referer} of other
  * sites, and forbids any page, also of the application, to show the page in a frame, so that its button cannot be clicked through a disguise. With a direct
  * magic link and a valid token, it logs in by {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}. With an invalid token, the page renders, and a
  * caller who is logged in stays logged in, unless the same link is used up at the same time. {@link CurrentExchange} calls it on every request, before the
  * declared filters, so it runs also when the caller is logged in already.
  */
-final class MagicLinkOpener {
+final class LinkOpener {
 
     private static final String REFERRER_POLICY = "Referrer-Policy";
     private static final String NO_REFERRER = "no-referrer";
@@ -38,12 +38,12 @@ final class MagicLinkOpener {
     private static final String CACHE_CONTROL = "Cache-Control";
     private static final String NO_STORE = "no-store";
 
-    private MagicLinkOpener() {
+    private LinkOpener() {
         throw new AssertionError();
     }
 
     /**
-     * Handles the given request when it opens a magic link, and returns whether the response is handled.
+     * Handles the given request when it opens a link with a token, and returns whether the response is handled.
      *
      * @param request The request.
      * @param response The response.
@@ -51,7 +51,9 @@ final class MagicLinkOpener {
      * @throws IOException When the redirect fails.
      */
     static boolean open(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        if (!MagicLinks.isMagicLink(request)) {
+        var kind = TokenLinks.kindOf(request);
+
+        if (kind.isEmpty()) {
             return false;
         }
 
@@ -62,13 +64,14 @@ final class MagicLinkOpener {
 
         var settings = SecuritySettings.of(request.getServletContext());
 
-        if (!settings.isMagicLinkDirect()) {
+        if (kind.get() != LinkKind.MAGIC_LINK || !settings.isMagicLinkDirect()) {
             return false;
         }
 
-        var token = request.getParameter(settings.getMagicLinkParameter());
+        var token = request.getParameter(settings.getTokenParameter());
         var cdi = CDI.current();
-        return cdi.select(MagicLinks.class).get().find(token).isPresent() && cdi.select(SecurityAuthenticator.class).get().loginByMagicLinkAndRedirect(token);
+        return cdi.select(TokenLinks.class).get().find(LinkKind.MAGIC_LINK, token).filter(user -> !UnverifiedLogin.refuses(request, user)).isPresent()
+            && cdi.select(SecurityAuthenticator.class).get().loginByMagicLinkAndRedirect(token);
     }
 
 }

@@ -38,6 +38,9 @@ public class User implements SecurityUser {
     @Column(nullable = false, unique = true, length = 254)
     private String email;
 
+    @Column(nullable = false)
+    private boolean emailVerified;
+
     @Column(length = 255)
     private String passwordHash;
 
@@ -61,6 +64,19 @@ public class User implements SecurityUser {
     @Override
     public String getEmail() {
         return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
+    @Override
+    public boolean isEmailVerified() {
+        return emailVerified;
+    }
+
+    public void setEmailVerified(boolean emailVerified) {
+        this.emailVerified = emailVerified;
     }
 
     @Override

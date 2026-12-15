@@ -20,7 +20,8 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-import org.omnifaces.security.SecurityAuthenticator;
+import org.omnifaces.security.internal.LinkKind;
+import org.omnifaces.security.internal.TokenLinks;
 
 /**
  * Creates a magic link, which uses both stores, and prints how often each store was created.
@@ -31,11 +32,11 @@ public class CreateServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
 
     @Inject
-    private SecurityAuthenticator authenticator;
+    private TokenLinks tokenLinks;
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        authenticator.createMagicLink("nobody@example.com");
+        tokenLinks.create(LinkKind.MAGIC_LINK, "nobody@example.com");
         response.getWriter().print(DependentUserStore.CREATED.get() + ":" + DependentTokenStore.CREATED.get());
     }
 

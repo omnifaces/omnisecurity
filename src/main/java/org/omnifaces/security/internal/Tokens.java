@@ -13,11 +13,14 @@
 package org.omnifaces.security.internal;
 
 import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Locale;
 
 import org.omnifaces.security.SecurityTokenStore;
 
@@ -27,6 +30,8 @@ import org.omnifaces.security.SecurityTokenStore;
 final class Tokens {
 
     private static final int TOKEN_BYTES = 32;
+    private static final int CHECK_BYTES = 16;
+    private static final char SEPARATOR = '.';
     private static final String HASH_ALGORITHM = "SHA-256";
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -44,11 +49,41 @@ final class Tokens {
     }
 
     /**
+     * Returns a new token for a link which is mailed to the given email: a random token of {@link #generate()}, a dot, and a check of both, so that the token
+     * no longer works once the email of its user changed, see {@link #isFor(String, String)}. Changing the check changes the token, whose hash then is no
+     * longer stored.
+     */
+    static String generateFor(String email) {
+        var token = generate();
+        return token + SEPARATOR + check(token, email);
+    }
+
+    /**
+     * Returns whether the given token of {@link #generateFor(String)} was generated for the given email, in any case.
+     */
+    static boolean isFor(String token, String email) {
+        var separator = token.lastIndexOf(SEPARATOR);
+        return separator > 0
+            && MessageDigest.isEqual(check(token.substring(0, separator), email).getBytes(US_ASCII), token.substring(separator + 1).getBytes(US_ASCII));
+    }
+
+    /**
      * Returns the Base64 of the SHA-256 of the given token: 44 characters.
      */
     static String hash(String token) {
+        return Base64.getEncoder().encodeToString(digest(token));
+    }
+
+    // Helpers ---------------------------------------------------------------------------------------------------------
+
+    private static String check(String token, String email) {
+        var digest = digest(token + SEPARATOR + email.toLowerCase(Locale.ROOT));
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(Arrays.copyOf(digest, CHECK_BYTES));
+    }
+
+    private static byte[] digest(String value) {
         try {
-            return Base64.getEncoder().encodeToString(MessageDigest.getInstance(HASH_ALGORITHM).digest(token.getBytes(US_ASCII)));
+            return MessageDigest.getInstance(HASH_ALGORITHM).digest(value.getBytes(UTF_8));
         }
         catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);

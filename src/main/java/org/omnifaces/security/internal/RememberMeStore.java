@@ -76,15 +76,23 @@ public class RememberMeStore implements RememberMeIdentityStore {
 
     /**
      * Validates the token of the cookie, and rotates it. When valid, it changes the session ID, so that an ID which leaked before login is of no use: not every
-     * server does that on a login by {@code RememberMe}. A rotated token is reported invalid, see {@link #getRotating(HttpServletRequest)}.
+     * server does that on a login by {@code RememberMe}. A rotated token is reported invalid, see {@link #getRotating(HttpServletRequest)}. A user whose email
+     * is not verified is refused, and the token is deleted, see {@link UnverifiedLogin#refuses(HttpServletRequest, SecurityUser)}.
      */
     @Override
     public CredentialValidationResult validate(RememberMeCredential credential) {
         request.removeAttribute(ROTATING);
         var maxAge = SecuritySettings.current().getRememberMeMaxAge();
-        var user = tokenStores.find().flatMap(tokenStore -> validate(tokenStore, request, Tokens.hash(credential.getToken()), maxAge));
+        var hash = Tokens.hash(credential.getToken());
+        var user = tokenStores.find().flatMap(tokenStore -> validate(tokenStore, request, hash, maxAge));
 
         if (user.isEmpty()) {
+            return INVALID_RESULT;
+        }
+
+        if (UnverifiedLogin.refuses(request, user.get())) {
+            request.removeAttribute(ROTATING);
+            tokenStores.get().delete(hash);
             return INVALID_RESULT;
         }
 

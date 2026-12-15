@@ -41,4 +41,9 @@ public class DependentUserStore implements SecurityUserStore<SecurityUser> {
         throw new UnsupportedOperationException();
     }
 
+    @Override
+    public void markEmailVerified(SecurityUser user) {
+        throw new UnsupportedOperationException();
+    }
+
 }

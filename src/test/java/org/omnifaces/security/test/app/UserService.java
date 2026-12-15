@@ -32,7 +32,12 @@ public class UserService implements SecurityUserStore<User> {
     private EntityManager entityManager;
 
     public User create(String email, String passwordHash, String... groups) {
+        return create(email, true, passwordHash, groups);
+    }
+
+    public User create(String email, boolean emailVerified, String passwordHash, String... groups) {
         var user = new User(email);
+        user.setEmailVerified(emailVerified);
         user.getCallerGroups().add(DEFAULT_GROUP);
         user.getCallerGroups().addAll(List.of(groups));
         user.setPasswordHash(passwordHash);
@@ -51,6 +56,19 @@ public class UserService implements SecurityUserStore<User> {
     @Override
     public void updatePasswordHash(User user, String passwordHash) {
         entityManager.merge(user).setPasswordHash(passwordHash);
+    }
+
+    @Override
+    public void markEmailVerified(User user) {
+        entityManager.merge(user).setEmailVerified(true);
+    }
+
+    public void markEmailUnverified(String email) {
+        findByEmail(email).orElseThrow().setEmailVerified(false);
+    }
+
+    public void changeEmail(String email, String newEmail) {
+        findByEmail(email).orElseThrow().setEmail(newEmail);
     }
 
 }

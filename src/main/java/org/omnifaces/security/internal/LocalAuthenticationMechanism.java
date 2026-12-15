@@ -59,7 +59,7 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
     private PasswordVerifier passwordVerifier;
 
     @Inject
-    private MagicLinks magicLinks;
+    private TokenLinks tokenLinks;
 
     /**
      * Returns how long a login with remember me lasts, in seconds.
@@ -90,11 +90,13 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
         var credential = context.getAuthParameters().getCredential();
 
         if (credential instanceof UsernamePasswordCredential credentials) {
-            return notifyContainerAboutLogin(context, passwordVerifier.verify(credentials.getCaller(), credentials.getPasswordAsString()));
+            return notifyContainerAboutLogin(context, passwordVerifier.verify(request, credentials.getCaller(), credentials.getPasswordAsString()));
         }
 
         if (credential instanceof MagicLinkCredential magicLink) {
-            return notifyContainerAboutLogin(context, magicLinks.verify(magicLink.token()));
+            return notifyContainerAboutLogin(
+                context, tokenLinks.verify(LinkKind.MAGIC_LINK, magicLink.token()).filter(user -> !UnverifiedLogin.refuses(request, user))
+            );
         }
 
         if (credential == null && (context.isProtected() || context.isAuthenticationRequest())) {
@@ -132,7 +134,7 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
     }
 
     private static String getLoginURL(HttpServletRequest request) {
-        return request.getContextPath() + SecuritySettings.of(request.getServletContext()).getLoginPage();
+        return SecuritySettings.urlOf(request, SecuritySettings::getLoginPage);
     }
 
     /**

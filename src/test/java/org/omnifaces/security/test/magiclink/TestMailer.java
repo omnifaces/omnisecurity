@@ -49,6 +49,11 @@ public class TestMailer implements SecurityMailer<User> {
         links.put(user.getEmail(), link);
     }
 
+    @Override
+    public void sendEmailVerification(User user, URI link) {
+        throw new UnsupportedOperationException();
+    }
+
     /**
      * Lets the mail to {@link TestUsers#DAVE} go.
      */

@@ -31,6 +31,11 @@ public class DependentMailer implements SecurityMailer<User> {
         // Nothing to send: the test is about the lifecycle of the mailer.
     }
 
+    @Override
+    public void sendEmailVerification(User user, URI link) {
+        // Nothing to send: the test is about the lifecycle of the mailer.
+    }
+
     @PreDestroy
     void destroy() {
         DESTROYED.countDown();

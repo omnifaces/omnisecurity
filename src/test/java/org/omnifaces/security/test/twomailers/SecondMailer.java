@@ -27,4 +27,9 @@ public class SecondMailer implements SecurityMailer<User> {
         throw new UnsupportedOperationException();
     }
 
+    @Override
+    public void sendEmailVerification(User user, URI link) {
+        throw new UnsupportedOperationException();
+    }
+
 }

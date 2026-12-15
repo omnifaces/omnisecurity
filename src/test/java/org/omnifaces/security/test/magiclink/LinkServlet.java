@@ -21,10 +21,11 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-import org.omnifaces.security.SecurityAuthenticator;
+import org.omnifaces.security.internal.LinkKind;
+import org.omnifaces.security.internal.TokenLinks;
 
 /**
- * Creates a magic link for the {@code email} parameter, and prints it, or nothing when the email is unknown.
+ * Creates a magic link for the {@code email} parameter, as {@code sendMagicLink} does without mailing it, and prints it, or nothing when no link is created.
  */
 @WebServlet("/link")
 public class LinkServlet extends HttpServlet {
@@ -32,11 +33,11 @@ public class LinkServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
 
     @Inject
-    private SecurityAuthenticator authenticator;
+    private TokenLinks tokenLinks;
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        response.getWriter().print(authenticator.createMagicLink(request.getParameter("email")).map(URI::toString).orElse(""));
+        response.getWriter().print(tokenLinks.create(LinkKind.MAGIC_LINK, request.getParameter("email")).map(URI::toString).orElse(""));
     }
 
 }

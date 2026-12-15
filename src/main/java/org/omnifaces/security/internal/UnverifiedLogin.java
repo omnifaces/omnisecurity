@@ -1,0 +1,55 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.internal;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+import org.omnifaces.security.SecurityUser;
+
+/**
+ * Refuses a login of a user whose email is not verified, when {@link SecuritySettings#isEmailVerificationRequired()}: by password, by magic link and by
+ * remember me. Marks a request in which a password login failed only because of that: the password matched.
+ */
+public final class UnverifiedLogin {
+
+    private static final String ATTRIBUTE = UnverifiedLogin.class.getName();
+
+    private UnverifiedLogin() {
+        throw new AssertionError();
+    }
+
+    /**
+     * Returns whether a login of the given user in the given request is refused: its email is not verified, and verification is required.
+     */
+    static boolean refuses(HttpServletRequest request, SecurityUser user) {
+        return !user.isEmailVerified() && SecuritySettings.of(request.getServletContext()).isEmailVerificationRequired();
+    }
+
+    /**
+     * Marks the given request: its password login failed only because the email is not verified.
+     */
+    static void mark(HttpServletRequest request) {
+        request.setAttribute(ATTRIBUTE, Boolean.TRUE);
+    }
+
+    /**
+     * Returns whether a password login in the current request failed only because the email is not verified.
+     *
+     * @return Whether a password login in the current request failed only because the email is not verified.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public static boolean isMarked() {
+        return CurrentExchange.request().getAttribute(ATTRIBUTE) != null;
+    }
+
+}

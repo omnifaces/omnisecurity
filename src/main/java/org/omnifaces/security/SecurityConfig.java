@@ -126,20 +126,20 @@ public @interface SecurityConfig {
     String rememberMeMaxAge() default "P30D";
 
     /**
-     * Returns the absolute URL of the application, e.g. {@code https://example.com/app}, which a magic link of
-     * {@link SecurityAuthenticator#createMagicLink(String)} starts with. OmniSecurity never takes it from the request, whose {@code Host} header the client
-     * chooses. A {@code #{...}} in it is evaluated on the thread which calls {@link SecurityAuthenticator#createMagicLink(String)}, which may handle no
-     * request. It must be an absolute {@code http} or {@code https} URL without query, fragment or user info; trailing slashes are dropped. A value without
-     * {@code #{...}} is checked when the application starts. Without it, a magic link cannot be created. With it, the application must have a
-     * {@link SecurityTokenStore}, which is checked when the application starts. Use {@code https} in production: the link logs in, so it must not travel in
-     * clear text. An {@code http} URL on a host which is not local, such as {@code localhost} or a private network address, logs a warning.
+     * Returns the absolute URL of the application, e.g. {@code https://example.com/app}, which the links of {@link SecurityAuthenticator#sendMagicLink(String)}
+     * and {@link SecurityAuthenticator#sendEmailVerification(String)} start with. OmniSecurity never takes it from the request, whose {@code Host} header the
+     * client chooses. A {@code #{...}} in it is evaluated on the thread which calls them, which may handle no request. It must be an absolute {@code http} or
+     * {@code https} URL without query, fragment or user info; trailing slashes are dropped. A value without {@code #{...}} is checked when the application
+     * starts. Without it, no link can be created. With it, the application must have a {@link SecurityTokenStore}, which is checked when the application
+     * starts. Use {@code https} in production: a magic link logs in, so it must not travel in clear text. An {@code http} URL on a host which is not local,
+     * such as {@code localhost} or a private network address, logs a warning.
      *
      * @return The absolute URL of the application.
      */
     String baseURL() default "";
 
     /**
-     * Returns the path of the page which a magic link opens, relative to the context root, with the token as request parameter {@link #magicLinkParameter()}.
+     * Returns the path of the page which a magic link opens, relative to the context root, with the token as request parameter {@link #tokenParameter()}.
      * Defaults to the {@link #loginPage()}. Unless {@link #magicLinkDirect()}, the page logs in by a button, e.g.:
      *
      * <pre>
@@ -153,7 +153,7 @@ public @interface SecurityConfig {
      * forbids any page, also of the application, to show it in a frame, by {@code Content-Security-Policy: frame-ancestors 'none'} and
      * {@code X-Frame-Options: DENY}, so the button cannot be clicked through a disguise, and has {@code Cache-Control: no-store}, so no cache keeps the token.
      * It must be a normalized path which starts with one slash, without fragment; a value without {@code #{...}} is checked when the application starts. A
-     * {@code #{...}} in it is evaluated on every such request, and also by {@link SecurityAuthenticator#createMagicLink(String)}, on the thread which calls it,
+     * {@code #{...}} in it is evaluated on every such request, and also by {@link SecurityAuthenticator#sendMagicLink(String)}, on the thread which calls it,
      * which may handle no request.
      *
      * @return The path of the page which a magic link opens.
@@ -161,18 +161,9 @@ public @interface SecurityConfig {
     String magicLinkPage() default "";
 
     /**
-     * Returns the name of the request parameter with the token of a magic link, {@code token} by default. Change it when the {@link #magicLinkPage()} has a
-     * request parameter {@code token} of its own. It must consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}, and have no {@code #{...}}:
-     * it is checked when the application starts. The page reads the token by this name, e.g. {@code #{param.code}} for {@code code}.
-     *
-     * @return The name of the request parameter with the token of a magic link.
-     */
-    String magicLinkParameter() default "token";
-
-    /**
      * Returns how long a magic link works, as {@link Duration#parse(CharSequence)} takes it, e.g. {@code PT15M} for 15 minutes. It must be at least one minute,
      * and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the thread which calls
-     * {@link SecurityAuthenticator#createMagicLink(String)}, which may handle no request.
+     * {@link SecurityAuthenticator#sendMagicLink(String)}, which may handle no request.
      *
      * @return How long a magic link works.
      */
@@ -198,6 +189,79 @@ public @interface SecurityConfig {
      * @return Whether opening a magic link logs in by itself.
      */
     String magicLinkDirect() default "false";
+
+    /**
+     * Returns the name of the request parameter with the token of a link: of a magic link, see {@link #magicLinkPage()}, and of an email verification link, see
+     * {@link #emailVerificationPage()}. It is {@code token} by default. Change it when such a page has a request parameter {@code token} of its own. It must
+     * consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}, and have no {@code #{...}}: it is checked when the application starts. The page
+     * reads the token by this name, e.g. {@code #{param.code}} for {@code code}.
+     *
+     * @return The name of the request parameter with the token of a link.
+     */
+    String tokenParameter() default "token";
+
+    /**
+     * Returns whether a login needs a verified email, see {@link SecurityUser#isEmailVerified()}: {@code true} or {@code false}, checked when the application
+     * starts unless it has {@code #{...}}. When {@code true}, the default, a user whose email is not verified cannot log in: a password login fails, also when
+     * the password matches, and only then the {@code security} bean shows the {@link #emailNotVerifiedMessage()} instead of the {@link #loginFailedMessage()};
+     * such a user gets no magic link, and a login by magic link or by remember me fails. Someone who signs up with the email of another person thus cannot log
+     * in, as long as that person does not verify the email. When {@code false}, the application decides what a user whose email is not verified may do. A
+     * {@code #{...}} in it is evaluated on the thread which logs in, and on the thread which calls {@link SecurityAuthenticator#sendMagicLink(String)}.
+     *
+     * @return Whether a login needs a verified email.
+     */
+    String emailVerificationRequired() default "true";
+
+    /**
+     * Returns the path of the page which an email verification link opens, relative to the context root, with the token as request parameter
+     * {@link #tokenParameter()}. Defaults to the {@link #loginPage()}. The page verifies the email by a button, e.g.:
+     *
+     * <pre>
+     * &lt;h:form&gt;
+     *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
+     *     &lt;h:commandButton value="Verify" action="#{security.verifyEmail(param.token)}" /&gt;
+     * &lt;/h:form&gt;
+     * </pre>
+     * <p>
+     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
+     * slash, without fragment; a value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on every such
+     * request, and also by {@link SecurityAuthenticator#sendEmailVerification(String)}, on the thread which calls it, which may handle no request.
+     *
+     * @return The path of the page which an email verification link opens.
+     */
+    String emailVerificationPage() default "";
+
+    /**
+     * Returns how long an email verification link works, as {@link Duration#parse(CharSequence)} takes it, e.g. {@code P1D} for one day. It must be at least
+     * one minute, and at most seven days. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the
+     * thread which calls {@link SecurityAuthenticator#sendEmailVerification(String)}, which may handle no request.
+     *
+     * @return How long an email verification link works.
+     */
+    String emailVerificationMaxAge() default "P1D";
+
+    /**
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendEmailVerification(String)}, whether the email is registered and
+     * not verified yet or not.
+     *
+     * @return The message which the {@code security} bean shows after it sends an email verification link.
+     */
+    String emailVerificationSentMessage() default "When the email is registered and not verified yet, a verification link is on its way.";
+
+    /**
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#verifyEmail(String)} verified the email.
+     *
+     * @return The message which the {@code security} bean shows after it verified the email.
+     */
+    String emailVerifiedMessage() default "Your email is verified.";
+
+    /**
+     * Returns the message which the {@code security} bean shows when a password login fails because the email is not verified, see
+     * {@link #emailVerificationRequired()}. It shows only when the password matches, so it tells nothing to a caller who does not know the password.
+     *
+     * @return The message which the {@code security} bean shows when the email is not verified.
+     */
+    String emailNotVerifiedMessage() default "Your email is not verified yet. Open the link in the verification mail.";
 
     /**
      * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default follows

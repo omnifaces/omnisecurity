@@ -126,7 +126,7 @@ public final class SavedRequest {
      * @return The URL to continue to after login.
      */
     public static String consumeContinueURL(HttpServletRequest request) {
-        return consume(request).orElseGet(() -> request.getContextPath() + SecuritySettings.of(request.getServletContext()).getLandingPage());
+        return consume(request).orElseGet(() -> SecuritySettings.urlOf(request, SecuritySettings::getLandingPage));
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

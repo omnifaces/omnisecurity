@@ -15,7 +15,6 @@ package org.omnifaces.security;
 import static jakarta.security.enterprise.authentication.mechanism.http.AuthenticationParameters.withParams;
 
 import java.io.IOException;
-import java.net.URI;
 import java.util.Optional;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -27,12 +26,13 @@ import jakarta.security.enterprise.credential.UsernamePasswordCredential;
 import jakarta.servlet.ServletException;
 
 import org.omnifaces.security.internal.CurrentExchange;
+import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.internal.MagicLinkCredential;
-import org.omnifaces.security.internal.MagicLinks;
 import org.omnifaces.security.internal.Redirects;
 import org.omnifaces.security.internal.RememberMeStore;
 import org.omnifaces.security.internal.SavedRequest;
 import org.omnifaces.security.internal.SecuritySettings;
+import org.omnifaces.security.internal.TokenLinks;
 import org.omnifaces.security.internal.TokenStores;
 import org.omnifaces.security.internal.UserStores;
 
@@ -41,8 +41,8 @@ import org.omnifaces.security.internal.UserStores;
  * thread: it finds the current request and response itself. A servlet and what it calls get them as the declared filters of the request wrapped them, those of
  * {@code web.xml}, {@code web-fragment.xml} and {@code @WebFilter}; a forward or include by a servlet keeps those. A filter gets them as they entered the
  * filter chain, not as filters before it wrapped them. Not usable from a request listener, an authentication mechanism which the container calls before the
- * filter chain, or another thread: there it throws {@link IllegalStateException}. {@link #createMagicLink(String)}, {@link #sendMagicLink(String)},
- * {@link #getMagicLinkUser(String)} and {@link #forgetRememberMe(SecurityUser)} need no request. Faces pages use the {@code security} bean instead, see
+ * filter chain, or another thread: there it throws {@link IllegalStateException}. {@link #sendMagicLink(String)}, {@link #getMagicLinkUser(String)}, the email
+ * verification methods and {@link #forgetRememberMe(SecurityUser)} need no request. Faces pages use the {@code security} bean instead, see
  * {@link SecurityFacade}.
  */
 @ApplicationScoped
@@ -58,7 +58,7 @@ public class SecurityAuthenticator {
     private TokenStores tokenStores;
 
     @Inject
-    private MagicLinks magicLinks;
+    private TokenLinks tokenLinks;
 
     @Inject
     private RememberMeStore rememberMeStore;
@@ -151,57 +151,41 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Creates a magic link for the user with the given email, and stores its token, by the {@link SecurityTokenStore} of the application. It replaces the
-     * earlier magic link of the user. The link is the configured {@link SecurityConfig#baseURL()}, {@link SecurityConfig#magicLinkPage()} and the token as
-     * request parameter {@link SecurityConfig#magicLinkParameter()}. It works once, within {@link SecurityConfig#magicLinkMaxAge()}, and logs in without
-     * remember me. Mail it to the user. Show the same response whether a link was created or not, and call this and mail in the background, e.g. by a
-     * {@code ManagedExecutorService}: storing the token takes time, so a call in the request thread tells by the response time whether an email is registered.
-     * It needs no request, but a thread of the application: its context classloader finds the settings. A {@code #{...}} in the magic link settings is
-     * evaluated on that thread, so it must not need a request there.
-     *
-     * @param email The email, in any case and with any surrounding whitespace.
-     * @return The absolute magic link, or empty when no user has the given email.
-     * @throws IllegalStateException When {@link SecurityConfig#baseURL()} is not configured, a magic link setting is invalid, or the current thread is no
-     * thread of the application.
-     */
-    public Optional<URI> createMagicLink(String email) {
-        return magicLinks.create(email);
-    }
-
-    /**
-     * Sends a magic link to the user with the given email, by the {@link SecurityMailer} of the application, as {@link #createMagicLink(String)} creates it. It
-     * returns at once: it creates and mails the link in the background, on the default {@code ManagedExecutorService}, so the response time does not tell
-     * whether an email is registered. For an unknown email, it sends nothing. When creating or mailing fails, it logs a warning. Show the same response in
-     * every case. A {@code #{...}} in the magic link settings is evaluated on the current thread. The {@link SecurityUserStore}, {@link SecurityTokenStore} and
-     * {@link SecurityMailer} run in the background without request scope, and in a transaction of their own: call this after the user is committed. Each call
-     * mails the user and replaces the earlier link, so throttle the calls per client and per email in the application.
+     * Sends a magic link to the user with the given email, by the {@link SecurityMailer} of the application, and stores its token by the
+     * {@link SecurityTokenStore} of the application. The link is the configured {@link SecurityConfig#baseURL()}, {@link SecurityConfig#magicLinkPage()} and
+     * the token as request parameter {@link SecurityConfig#tokenParameter()}. It works once, within {@link SecurityConfig#magicLinkMaxAge()}, and logs in
+     * without remember me. It returns at once: it creates and mails the link in the background, on the default {@code ManagedExecutorService}, so the response
+     * time does not tell whether an email is registered. For an unknown email, or one which is not verified while
+     * {@link SecurityConfig#emailVerificationRequired()}, it sends nothing. When creating or mailing fails, it logs a warning. Show the same response in every
+     * case. A {@code #{...}} in the magic link settings and in {@link SecurityConfig#emailVerificationRequired()} is evaluated on the current thread. The
+     * {@link SecurityUserStore}, {@link SecurityTokenStore} and {@link SecurityMailer} run in the background without request scope, and in a transaction of
+     * their own: call this after the user is committed. Each call mails the user and replaces the earlier link, so throttle the calls per client and per email
+     * in the application.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      * @throws IllegalStateException When {@link SecurityConfig#baseURL()} is not configured, a magic link setting is invalid, the application has not one
      * {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
     public void sendMagicLink(String email) {
-        magicLinks.send(email);
+        tokenLinks.send(LinkKind.MAGIC_LINK, email);
     }
 
     /**
      * Returns the user whom the given magic link token logs in, when it is valid, without using it up: e.g. for the {@link SecurityConfig#magicLinkPage()}, to
      * show whom the link logs in, or that it is used or expired.
      *
-     * @param token The token of the magic link: the request parameter {@link SecurityConfig#magicLinkParameter()} of the
-     * {@link SecurityConfig#magicLinkPage()}.
+     * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @return The user whom the given token logs in, if it is valid.
      */
     public Optional<SecurityUser> getMagicLinkUser(String token) {
-        return magicLinks.find(token);
+        return tokenLinks.find(LinkKind.MAGIC_LINK, token);
     }
 
     /**
-     * Logs in by the token of a magic link of {@link #createMagicLink(String)}, and deletes the token, as {@link #login(String, String, boolean)} does without
+     * Logs in by the token of a magic link of {@link #sendMagicLink(String)}, and deletes the token, as {@link #login(String, String, boolean)} does without
      * remember me.
      *
-     * @param token The token of the magic link: the request parameter {@link SecurityConfig#magicLinkParameter()} of the
-     * {@link SecurityConfig#magicLinkPage()}.
+     * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @return The status, as {@link #login(String, String, boolean)} returns it; {@link AuthenticationStatus#SEND_FAILURE} when the token is unknown, used or
      * expired.
      * @throws IllegalStateException When the current thread handles no request.
@@ -212,6 +196,48 @@ public class SecurityAuthenticator {
         }
 
         return authenticate(new MagicLinkCredential(token), false);
+    }
+
+    /**
+     * Sends an email verification link to the user with the given email, by the {@link SecurityMailer} of the application, and stores its token by the
+     * {@link SecurityTokenStore} of the application, in the background as {@link #sendMagicLink(String)} does. The link is the configured
+     * {@link SecurityConfig#baseURL()}, {@link SecurityConfig#emailVerificationPage()} and the token as request parameter
+     * {@link SecurityConfig#tokenParameter()}. It works once, within {@link SecurityConfig#emailVerificationMaxAge()}. For an unknown email, or one which is
+     * verified already, it sends nothing. Show the same response in every case. Call it after the user is committed, e.g. after sign-up, and again after the
+     * email changed and {@link SecurityUser#isEmailVerified()} returns {@code false} again. Each call mails the user and replaces the earlier link, so throttle
+     * the calls per client and per email in the application.
+     *
+     * @param email The email, in any case and with any surrounding whitespace.
+     * @throws IllegalStateException When {@link SecurityConfig#baseURL()} is not configured, an email verification setting is invalid, the application has not
+     * one {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
+     */
+    public void sendEmailVerification(String email) {
+        tokenLinks.send(LinkKind.EMAIL_VERIFICATION, email);
+    }
+
+    /**
+     * Returns the user whose email the given email verification token verifies, when it is valid, without using it up: e.g. for the
+     * {@link SecurityConfig#emailVerificationPage()}, to show whose email the link verifies, or that it is used or expired.
+     *
+     * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#emailVerificationPage()}.
+     * @return The user whose email the given token verifies, if it is valid.
+     */
+    public Optional<SecurityUser> getEmailVerificationUser(String token) {
+        return tokenLinks.find(LinkKind.EMAIL_VERIFICATION, token);
+    }
+
+    /**
+     * Verifies the email of the user of the given email verification token, by {@link SecurityUserStore#markEmailVerified(SecurityUser)} unless it is verified
+     * already, and deletes the token. When {@code markEmailVerified} throws, the exception propagates, and the link stays usable. It neither logs in nor logs
+     * out: whoever signed up chose the password, so the link only proves that the user controls the email.
+     *
+     * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#emailVerificationPage()}.
+     * @return Whether the email is verified; {@code false} when the token is unknown, used or expired.
+     */
+    public boolean verifyEmail(String token) {
+        return tokenLinks.verify(LinkKind.EMAIL_VERIFICATION, token).isPresent();
     }
 
     /**
@@ -310,8 +336,7 @@ public class SecurityAuthenticator {
     /**
      * Logs in by the token of a magic link as {@link #loginByMagicLink(String)} does, and redirects as {@link #loginAndRedirect(String, String, boolean)} does.
      *
-     * @param token The token of the magic link: the request parameter {@link SecurityConfig#magicLinkParameter()} of the
-     * {@link SecurityConfig#magicLinkPage()}.
+     * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @return Whether the response is handled, as {@link #loginAndRedirect(String, String, boolean)} returns it.
      * @throws IOException When the redirect fails.
      * @throws IllegalStateException When the current thread handles no request.
@@ -329,7 +354,7 @@ public class SecurityAuthenticator {
      */
     public void logoutAndRedirect() throws IOException {
         logout();
-        redirect(getLogoutURL());
+        redirect(SecuritySettings.urlOf(CurrentExchange.request(), SecuritySettings::getLogoutPage));
     }
 
     /**
@@ -345,9 +370,12 @@ public class SecurityAuthenticator {
 
     // Helpers ---------------------------------------------------------------------------------------------------------
 
-    private static String getLogoutURL() {
+    /**
+     * Redirects after {@link #verifyEmail(String)}: to the {@link SecurityConfig#loginPage()}, or to the {@link SecurityConfig#landingPage()} when logged in.
+     */
+    static void redirectAfterEmailVerification() throws IOException {
         var request = CurrentExchange.request();
-        return request.getContextPath() + SecuritySettings.of(request.getServletContext()).getLogoutPage();
+        redirect(SecuritySettings.urlOf(request, request.getRemoteUser() != null ? SecuritySettings::getLandingPage : SecuritySettings::getLoginPage));
     }
 
     private static void redirect(String url) throws IOException {

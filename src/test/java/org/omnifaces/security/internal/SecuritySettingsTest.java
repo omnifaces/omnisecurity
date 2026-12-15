@@ -26,6 +26,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -114,6 +115,34 @@ class SecuritySettingsTest {
     private static final class LargestMagicLinkMaxAge {
     }
 
+    @SecurityConfig(emailVerificationMaxAge = "PT59S")
+    private static final class TooSmallEmailVerificationMaxAge {
+    }
+
+    @SecurityConfig(emailVerificationMaxAge = "P7DT1S")
+    private static final class TooLargeEmailVerificationMaxAge {
+    }
+
+    @SecurityConfig(emailVerificationMaxAge = "P7D")
+    private static final class LargestEmailVerificationMaxAge {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailVerificationPage = "/verify email.xhtml")
+    private static final class InvalidEmailVerificationPage {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com/app", emailVerificationPage = "/verify.xhtml")
+    private static final class OwnEmailVerificationPage {
+    }
+
+    @SecurityConfig(emailVerificationRequired = "ture")
+    private static final class InvalidEmailVerificationRequired {
+    }
+
+    @SecurityConfig(emailVerificationRequired = "false")
+    private static final class EmailVerificationNotRequired {
+    }
+
     @SecurityConfig(magicLinkDirect = "true")
     private static final class DirectMagicLink {
     }
@@ -178,16 +207,16 @@ class SecuritySettingsTest {
     private static final class MagicLinkPageWithQuery {
     }
 
-    @SecurityConfig(baseURL = "https://example.com/app", magicLinkParameter = "code")
-    private static final class CustomMagicLinkParameter {
+    @SecurityConfig(baseURL = "https://example.com/app", tokenParameter = "code")
+    private static final class CustomTokenParameter {
     }
 
-    @SecurityConfig(magicLinkParameter = "my token")
-    private static final class InvalidMagicLinkParameter {
+    @SecurityConfig(tokenParameter = "my token")
+    private static final class InvalidTokenParameter {
     }
 
-    @SecurityConfig(magicLinkParameter = "#{config.parameter}")
-    private static final class ELMagicLinkParameter {
+    @SecurityConfig(tokenParameter = "#{config.parameter}")
+    private static final class ELTokenParameter {
     }
 
     @SecurityConfig(baseURL = "HTTPS://example.com/app")
@@ -394,13 +423,13 @@ class SecuritySettingsTest {
     @Test
     void magicLinkPageDefaultsToLoginPage() {
         var settings = register(servletContext(), OwnLoginPage.class.getAnnotation(SecurityConfig.class));
-        assertEquals("/signin.xhtml", settings.getMagicLinkPage());
+        assertEquals("/signin.xhtml", settings.getLinkPage(LinkKind.MAGIC_LINK));
     }
 
     @Test
     void magicLinkMaxAgeDefaultsToFifteenMinutes() {
         var settings = register(servletContext(), null);
-        assertEquals(Duration.ofMinutes(15), settings.getMagicLinkMaxAge());
+        assertEquals(Duration.ofMinutes(15), settings.getLinkMaxAge(LinkKind.MAGIC_LINK));
     }
 
     @Test
@@ -417,7 +446,7 @@ class SecuritySettingsTest {
     void magicLinkMaxAgeOfOneDayIsAccepted() {
         var settings = register(servletContext(), LargestMagicLinkMaxAge.class.getAnnotation(SecurityConfig.class));
         settings.resolve();
-        assertEquals(Duration.ofDays(1), settings.getMagicLinkMaxAge());
+        assertEquals(Duration.ofDays(1), settings.getLinkMaxAge(LinkKind.MAGIC_LINK));
     }
 
     @Test
@@ -461,8 +490,78 @@ class SecuritySettingsTest {
     }
 
     @Test
+    void emailVerificationPageDefaultsToLoginPage() {
+        var settings = register(servletContext(), OwnLoginPage.class.getAnnotation(SecurityConfig.class));
+        assertEquals("/signin.xhtml", settings.getLinkPage(LinkKind.EMAIL_VERIFICATION));
+    }
+
+    @Test
+    void emailVerificationLinkStartsWithItsOwnPage() {
+        var settings = register(servletContext(), OwnEmailVerificationPage.class.getAnnotation(SecurityConfig.class));
+        assertEquals("https://example.com/app/verify.xhtml?token=", settings.getLinkPrefix(LinkKind.EMAIL_VERIFICATION));
+        assertEquals("https://example.com/app/login.xhtml?token=", settings.getLinkPrefix(LinkKind.MAGIC_LINK));
+    }
+
+    @Test
+    void emailVerificationMaxAgeDefaultsToOneDay() {
+        var settings = register(servletContext(), null);
+        assertEquals(Duration.ofDays(1), settings.getLinkMaxAge(LinkKind.EMAIL_VERIFICATION));
+    }
+
+    @Test
+    void invalidEmailVerificationMaxAgeFailsAtStartup() {
+        for (var type : List.of(TooSmallEmailVerificationMaxAge.class, TooLargeEmailVerificationMaxAge.class)) {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+            assertTrue(exception.getMessage().contains("emailVerificationMaxAge"), exception.getMessage());
+            settings.unregister();
+        }
+    }
+
+    @Test
+    void emailVerificationMaxAgeOfSevenDaysIsAccepted() {
+        var settings = register(servletContext(), LargestEmailVerificationMaxAge.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        assertEquals(Duration.ofDays(7), settings.getLinkMaxAge(LinkKind.EMAIL_VERIFICATION));
+    }
+
+    @Test
+    void invalidEmailVerificationPageFailsAtStartup() {
+        var settings = register(servletContext(), InvalidEmailVerificationPage.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().startsWith("@SecurityConfig(emailVerificationPage)"), exception.getMessage());
+    }
+
+    @Test
+    void emailVerificationIsRequiredByDefault() {
+        assertTrue(register(servletContext(), null).isEmailVerificationRequired());
+    }
+
+    @Test
+    void emailVerificationCanBeNotRequired() {
+        assertFalse(register(servletContext(), EmailVerificationNotRequired.class.getAnnotation(SecurityConfig.class)).isEmailVerificationRequired());
+    }
+
+    @Test
+    void invalidEmailVerificationRequiredFailsAtStartup() {
+        var settings = register(servletContext(), InvalidEmailVerificationRequired.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains("emailVerificationRequired"), exception.getMessage());
+    }
+
+    @Test
     void httpBaseURLOnPublicHostLogsWarning() {
         assertEquals(1, warningsOf(PublicHttpBaseURL.class));
+    }
+
+    @Test
+    void missingBaseURLLogsWarningAtStartup() {
+        assertEquals(1, warningsOf(OwnLoginPage.class, SecuritySettings::resolve));
+    }
+
+    @Test
+    void baseURLLogsNoWarningAtStartup() {
+        assertEquals(0, warningsOf(LocalHttpBaseURL.class, SecuritySettings::resolve));
     }
 
     @Test
@@ -493,21 +592,21 @@ class SecuritySettingsTest {
     @Test
     void magicLinkPageWithQueryGetsTokenAsNextParameter() {
         var settings = register(servletContext(), MagicLinkPageWithQuery.class.getAnnotation(SecurityConfig.class));
-        assertEquals("https://example.com/app/login.xhtml?mode=link&token=", settings.getMagicLinkPrefix());
+        assertEquals("https://example.com/app/login.xhtml?mode=link&token=", settings.getLinkPrefix(LinkKind.MAGIC_LINK));
     }
 
     @Test
-    void magicLinkParameterNamesTokenInLink() {
-        var settings = register(servletContext(), CustomMagicLinkParameter.class.getAnnotation(SecurityConfig.class));
-        assertEquals("https://example.com/app/login.xhtml?code=", settings.getMagicLinkPrefix());
+    void tokenParameterNamesTokenInLink() {
+        var settings = register(servletContext(), CustomTokenParameter.class.getAnnotation(SecurityConfig.class));
+        assertEquals("https://example.com/app/login.xhtml?code=", settings.getLinkPrefix(LinkKind.MAGIC_LINK));
     }
 
     @Test
-    void invalidOrELMagicLinkParameterFailsAtStartup() {
-        for (var type : List.of(InvalidMagicLinkParameter.class, ELMagicLinkParameter.class)) {
+    void invalidOrELTokenParameterFailsAtStartup() {
+        for (var type : List.of(InvalidTokenParameter.class, ELTokenParameter.class)) {
             var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
             var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
-            assertTrue(exception.getMessage().contains("magicLinkParameter"), exception.getMessage());
+            assertTrue(exception.getMessage().contains("tokenParameter"), exception.getMessage());
             settings.unregister();
         }
     }
@@ -519,6 +618,13 @@ class SecuritySettingsTest {
     }
 
     private long warningsOf(Class<?> type) {
+        return warningsOf(type, settings -> {
+            settings.getBaseURL();
+            settings.getBaseURL();
+        });
+    }
+
+    private long warningsOf(Class<?> type, Consumer<SecuritySettings> action) {
         var logger = Logger.getLogger(SecuritySettings.class.getName());
         var records = new ArrayList<LogRecord>();
         var handler = new Handler() {
@@ -540,9 +646,7 @@ class SecuritySettingsTest {
         logger.addHandler(handler);
 
         try {
-            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
-            settings.getBaseURL();
-            settings.getBaseURL();
+            action.accept(register(servletContext(), type.getAnnotation(SecurityConfig.class)));
             return records.stream().filter(record -> record.getLevel() == Level.WARNING).count();
         }
         finally {

@@ -31,7 +31,13 @@ public enum SecurityTokenType {
      */
     REMEMBER_ME_ROTATED,
 
-    /** Logs in once by a link, see {@link SecurityAuthenticator#createMagicLink(String)}. Lives short and is deleted on use. */
-    MAGIC_LINK;
+    /** Logs in once by a link, see {@link SecurityAuthenticator#sendMagicLink(String)}. Lives short and is deleted on use. */
+    MAGIC_LINK,
+
+    /**
+     * Verifies once by a link that the user controls its email, see {@link SecurityAuthenticator#sendEmailVerification(String)}. Lives a day by default, and is
+     * deleted on use.
+     */
+    EMAIL_VERIFICATION;
 
 }

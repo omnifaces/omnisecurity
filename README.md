@@ -25,16 +25,16 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 
 | Application | Uses | Purpose |
 |---|---|---|
-| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, remember me and magic link settings; optional |
-| User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, password hash |
-| User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes |
+| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, remember me, magic link and email verification settings; optional |
+| User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash |
+| User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | hash and verify passwords by another algorithm than the built-in PBKDF2; optional |
-| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me and magic links |
-| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me and magic links |
-| Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail magic links; only for `sendMagicLink` |
+| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me and links by mail |
+| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me and links by mail |
+| Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail magic links and email verification links; only for `sendMagicLink` and `sendEmailVerification` |
 | Sign-up and password change | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
-| Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, magic links, remember me; for servlets, REST and filters |
-| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, current user, messages; renamed by `beanName` |
+| Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, magic links, email verification, remember me; for servlets, REST and filters |
+| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, magic links, email verification, current user, messages; renamed by `beanName` |
 
 To store a password, e.g. on sign-up, inject [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) and store `hash(password)` as the password hash.
 
@@ -70,7 +70,7 @@ A `${...}` expression is resolved once, at the latest when the application start
 Use `#{...}` to evaluate it on every access instead.
 
 Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended table and JPA entity.
-Let your user service implement [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) so OmniSecurity can find users and change their password hashes.
+Let your user service implement [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) so OmniSecurity can find users, change their password hashes, and mark their emails verified.
 
 ```java
 @ApplicationScoped
@@ -92,8 +92,15 @@ public class UserService implements SecurityUserStore<User> {
     public void updatePasswordHash(User user, String passwordHash) {
         entityManager.merge(user).setPasswordHash(passwordHash);
     }
+
+    @Override
+    public void markEmailVerified(User user) {
+        entityManager.merge(user).setEmailVerified(true);
+    }
 }
 ```
+
+A login needs a verified email by default, see [Email verification](#email-verification).
 
 Protect pages the usual way, e.g. in `web.xml`.
 A request for a protected page then goes to the login page.
@@ -334,6 +341,11 @@ public class Mailer implements SecurityMailer<User> {
     public void sendMagicLink(User user, URI link) {
         mailService.send(user.getEmail(), "Your login link", link.toString());
     }
+
+    @Override
+    public void sendEmailVerification(User user, URI link) {
+        mailService.send(user.getEmail(), "Verify your email", link.toString());
+    }
 }
 ```
 
@@ -358,8 +370,6 @@ The `loginForm` validates the email itself, e.g. by `@NotBlank @Email` on its `e
 A message about its format tells nothing about whether the email is registered.
 
 Without Faces, it is `sendMagicLink(email)` on the injected `SecurityAuthenticator`.
-To mail it your own way instead, `createMagicLink(email)` of `SecurityAuthenticator` returns the link, or empty when no user has the email.
-Then reply the same in both cases, and create and mail the link in the background yourself.
 
 The link opens the `magicLinkPage`, by default the login page, with the token as request parameter `token`.
 A button on that page logs in by it, so that a mail scanner which opens the link does not use it up.
@@ -371,7 +381,7 @@ On the example page below, a link which is used up between showing the page and 
 
 ```xml
 <c:set var="linkUser" value="#{security.getMagicLinkUser(param.token)}" scope="request" />
-<c:if test="#{empty linkUser}">
+<c:if test="#{not empty param.token and empty linkUser}">
     <p>This login link is used or expired.</p>
 </c:if>
 <c:if test="#{not empty linkUser}">
@@ -388,7 +398,7 @@ On the example page below, a link which is used up between showing the page and 
 ```
 
 Here `c` is the namespace `jakarta.tags.core`.
-When the page has a request parameter `token` of its own, configure another name by `magicLinkParameter`, e.g. `code`, and read `param.code` on the page.
+When the page has a request parameter `token` of its own, configure another name by `tokenParameter`, e.g. `code`, and read `param.code` on the page.
 
 Without Faces, it is `loginByMagicLinkAndRedirect(token)` or `loginByMagicLink(token)` on the injected `SecurityAuthenticator`, and `getMagicLinkUser(token)` returns an `Optional`.
 
@@ -404,6 +414,60 @@ It logs in without remember me.
 It needs a `SecurityTokenStore`, as remember me does: with a `baseURL` but no token store, the application fails to start.
 The page which the link opens gets `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
 It also forbids any page, also of the application itself, to show it in a frame, so that the button cannot be clicked through a disguise.
+A user whose email is not verified gets no magic link, and cannot log in by one, see [Email verification](#email-verification).
+
+### Email verification
+
+A user whose email is not verified cannot log in, see `isEmailVerified()` of `SecurityUser`: not by password, not by magic link, and not by remember me.
+Someone who signs up with the email of another person thus cannot log in, as long as that person does not verify the email.
+On the verification page, ask therefore only whoever signed up to verify, e.g. "Did you sign up? Then verify your email. Else ignore this link."
+Only when the password matches, the `#{security}` bean shows `emailNotVerifiedMessage` instead of `loginFailedMessage`, so the message tells nothing to whoever does not know the password.
+Without Faces, `login` returns `SEND_FAILURE` in both cases.
+With `emailVerificationRequired = "false"`, the logins do not check it, and the application decides what such a user may do, e.g. by `#{security.user.emailVerified}`.
+
+The verification link works as the magic link: it needs the `baseURL` and a `SecurityTokenStore`, and `sendEmailVerification` needs a `SecurityMailer`.
+Store the user unverified on sign-up, commit, and then send the link by `sendEmailVerification(email)` of the `#{security}` bean or of the injected `SecurityAuthenticator`.
+It sends nothing for an unknown email, or one which is verified already, and shows the same message, `emailVerificationSentMessage`, in every case.
+A form with this button also lets the user ask for a new link.
+
+```xml
+<h:form>
+    <h:inputText id="email" value="#{signUpForm.email}" />
+    <h:commandButton value="Send verification link" action="#{security.sendEmailVerification(signUpForm.email)}" />
+</h:form>
+<h:messages globalOnly="true" />
+```
+
+The link opens the `emailVerificationPage`, by default the login page, with the token as request parameter `token`.
+Configure a page of its own, e.g. `/verify.xhtml`, when the login page also handles magic links, so that each page tells about its own link.
+A button on that page verifies the email, so that a mail scanner which opens the link does not use it up.
+It neither logs in nor logs out: whoever signed up chose the password, so the link only proves that the user controls the email.
+On success, `verifyEmail(token)` redirects to the login page, or to the landing page when the caller is logged in, and shows `emailVerifiedMessage` there.
+`getEmailVerificationUser(token)` tells whose email the link verifies, without using it up, or `null` when the link is used or expired.
+
+```xml
+<c:set var="verificationUser" value="#{security.getEmailVerificationUser(param.token)}" scope="request" />
+<c:if test="#{not empty param.token and empty verificationUser}">
+    <p>This verification link is used or expired.</p>
+</c:if>
+<c:if test="#{not empty verificationUser}">
+    <h:form>
+        <p>Verify the email #{verificationUser.email}?</p>
+        <input type="hidden" name="token" value="#{param.token}" />
+        <h:commandButton value="Verify" action="#{security.verifyEmail(param.token)}" />
+    </h:form>
+</c:if>
+<h:messages globalOnly="true" />
+```
+
+Without Faces, `verifyEmail(token)` of `SecurityAuthenticator` returns whether it verified the email, and `getEmailVerificationUser(token)` returns an `Optional`.
+
+A link works once, and for one day by default: configure it by `emailVerificationMaxAge`, from one minute to seven days.
+A new link replaces the earlier one of the user.
+The page which the link opens gets the same headers as the magic link page.
+When the email of a user changes, let `isEmailVerified()` return `false` again, and send a new link.
+A link of either kind works only for the email it was sent to, so a link which was sent to the old email no longer works.
+Until the new email is verified, the user cannot log in, also not by a remember me cookie.
 
 ## Server configuration
 

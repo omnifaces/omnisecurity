@@ -19,6 +19,7 @@ import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
@@ -27,6 +28,7 @@ import java.util.logging.Logger;
 import java.util.regex.Pattern;
 
 import jakarta.servlet.ServletContext;
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.omnifaces.security.SecurityConfig;
 
@@ -48,22 +50,22 @@ public final class SecuritySettings {
     private static final String RESOLVING = "OmniSecurity is resolving its settings: a bean of a ${...} expression in @SecurityConfig may not use them while "
         + "it is created or while its property is read.";
     private static final Duration MIN_REMEMBER_ME_MAX_AGE = Duration.ofDays(1);
-    private static final Duration MIN_MAGIC_LINK_MAX_AGE = Duration.ofMinutes(1);
     private static final Duration MAX_REMEMBER_ME_MAX_AGE = Duration.ofDays(365);
-    private static final Duration MAX_MAGIC_LINK_MAX_AGE = Duration.ofDays(1);
     private static final String INVALID_MAX_AGE = "@SecurityConfig(%s) must be a duration in days, hours, minutes and seconds, such as %s, of at least %d"
         + " and at most %d seconds: %s";
     private static final String EXAMPLE_BASE_URL = "https://example.com/app";
-    private static final String MISSING_BASE_URL = "Magic links need @SecurityConfig(baseURL): the absolute URL of the application, such as " + EXAMPLE_BASE_URL
-        + ".";
+    private static final String MISSING_BASE_URL = "Magic links and email verification links need @SecurityConfig(baseURL): "
+        + "the absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
     private static final String INVALID_BASE_URL = "@SecurityConfig(baseURL) must be an absolute http or https URL without query, fragment or user info, such as "
         + EXAMPLE_BASE_URL + ": %s";
-    private static final String HTTP_BASE_URL = "@SecurityConfig(baseURL) is http on a host which is not local, so magic links go out without TLS: %s";
-    private static final String INVALID_MAGIC_LINK_PAGE = "@SecurityConfig(magicLinkPage) must be a normalized path which starts with one slash, without fragment: %s";
-    private static final String INVALID_MAGIC_LINK_PARAMETER = "@SecurityConfig(magicLinkParameter) must be a name of letters, digits, -, ., _ or ~, without"
-        + " #{...}: %s";
-    private static final Pattern MAGIC_LINK_PARAMETER = Pattern.compile("[A-Za-z0-9._~-]+");
-    private static final String INVALID_MAGIC_LINK_DIRECT = "@SecurityConfig(magicLinkDirect) must be true or false: %s";
+    private static final String NO_BASE_URL = "@SecurityConfig(baseURL) is not set, so no magic link and no email verification link can be created, and a user"
+        + " whose email is not verified cannot log in unless emailVerificationRequired is false. Set it to the absolute URL of the application, such as "
+        + EXAMPLE_BASE_URL + ".";
+    private static final String HTTP_BASE_URL = "@SecurityConfig(baseURL) is http on a host which is not local, so links go out without TLS: %s";
+    private static final String INVALID_PAGE = "@SecurityConfig(%s) must be a normalized path which starts with one slash, without fragment: %s";
+    private static final String INVALID_TOKEN_PARAMETER = "@SecurityConfig(tokenParameter) must be a name of letters, digits, -, ., _ or ~, without #{...}: %s";
+    private static final Pattern TOKEN_PARAMETER = Pattern.compile("[A-Za-z0-9._~-]+");
+    private static final String INVALID_BOOLEAN = "@SecurityConfig(%s) must be true or false: %s";
     private static final String TRAILING_SLASHES = "/+$";
     private static final String PATH_SEPARATOR = "/";
     private static final String HTTP = "http";
@@ -84,14 +86,22 @@ public final class SecuritySettings {
     private record Expressions(
         Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage,
         Expression rememberMeMaxAge, Expression baseURL,
-        Expression magicLinkPage, Expression magicLinkParameter, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkDirect
+        Expression tokenParameter,
+        Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkDirect,
+        Expression emailVerificationRequired, Expression emailVerificationPage, Expression emailVerificationMaxAge, Expression emailVerificationSentMessage,
+        Expression emailVerifiedMessage, Expression emailNotVerifiedMessage
     ) {
+    }
+
+    /**
+     * The attributes of {@link SecurityConfig} of a {@link LinkKind}.
+     */
+    private record LinkExpressions(Expression page, Expression maxAge, String defaultMaxAge) {
     }
 
     private final ClassLoader classLoader;
     private final SecurityConfig config;
-    private final AtomicBoolean loginFailedMessageFailureLogged = new AtomicBoolean();
-    private final AtomicBoolean magicLinkSentMessageFailureLogged = new AtomicBoolean();
+    private final Set<String> failureLogged = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean httpBaseURLLogged = new AtomicBoolean();
     private final Object lock = new Object();
     private volatile Expressions expressions;
@@ -161,11 +171,17 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.loginFailedMessage(), el),
             ExpressionResolver.parse(config.rememberMeMaxAge(), el),
             ExpressionResolver.parse(config.baseURL(), el),
+            ExpressionResolver.parse(config.tokenParameter(), el),
             ExpressionResolver.parse(config.magicLinkPage(), el),
-            ExpressionResolver.parse(config.magicLinkParameter(), el),
             ExpressionResolver.parse(config.magicLinkMaxAge(), el),
             ExpressionResolver.parse(config.magicLinkSentMessage(), el),
-            ExpressionResolver.parse(config.magicLinkDirect(), el)
+            ExpressionResolver.parse(config.magicLinkDirect(), el),
+            ExpressionResolver.parse(config.emailVerificationRequired(), el),
+            ExpressionResolver.parse(config.emailVerificationPage(), el),
+            ExpressionResolver.parse(config.emailVerificationMaxAge(), el),
+            ExpressionResolver.parse(config.emailVerificationSentMessage(), el),
+            ExpressionResolver.parse(config.emailVerifiedMessage(), el),
+            ExpressionResolver.parse(config.emailNotVerifiedMessage(), el)
         );
     }
 
@@ -211,9 +227,8 @@ public final class SecuritySettings {
      * by a listener of the application which runs earlier. The {@code #{...}} expressions are evaluated on every use.
      *
      * @throws IllegalStateException When a {@code ${...}} expression has no value, or when a bean of a {@code ${...}} expression uses these settings while they
-     * are resolved, or when {@link SecurityConfig#rememberMeMaxAge()}, {@link SecurityConfig#magicLinkMaxAge()}, {@link SecurityConfig#magicLinkDirect()}, or a
-     * {@link SecurityConfig#magicLinkParameter()}, or a non-empty {@link SecurityConfig#baseURL()} with the {@link SecurityConfig#magicLinkPage()}, without
-     * {@code #{...}}, is invalid.
+     * are resolved, or when a max age, a true or false attribute, or the {@link SecurityConfig#tokenParameter()}, or a non-empty
+     * {@link SecurityConfig#baseURL()} with the pages of the links, without {@code #{...}}, is invalid.
      */
     void resolve() {
         var resolved = expressions();
@@ -222,24 +237,35 @@ public final class SecuritySettings {
             getRememberMeMaxAge();
         }
 
-        if (!resolved.magicLinkMaxAge().hasEL()) {
-            getMagicLinkMaxAge();
+        for (var kind : LinkKind.values()) {
+            if (!linkExpressions(resolved, kind).maxAge().hasEL()) {
+                getLinkMaxAge(kind);
+            }
         }
 
-        if (hasMagicLinks()) {
+        if (!hasLinks()) {
+            logger.warning(NO_BASE_URL);
+        }
+        else {
             if (!resolved.baseURL().hasEL()) {
                 getBaseURL();
             }
 
-            if (!hasMagicLinkPageEL(resolved)) {
-                parseMagicLinkPage(getMagicLinkPage());
+            for (var kind : LinkKind.values()) {
+                if (!hasLinkPageEL(resolved, kind)) {
+                    getLinkPageURI(kind);
+                }
             }
         }
 
-        checkMagicLinkParameter();
+        checkTokenParameter();
 
         if (!resolved.magicLinkDirect().hasEL()) {
             isMagicLinkDirect();
+        }
+
+        if (!resolved.emailVerificationRequired().hasEL()) {
+            isEmailVerificationRequired();
         }
     }
 
@@ -248,7 +274,7 @@ public final class SecuritySettings {
      *
      * @return The evaluated {@link SecurityConfig#loginPage()}.
      */
-    String getLoginPage() {
+    public String getLoginPage() {
         return expressions().loginPage().evaluate();
     }
 
@@ -270,8 +296,27 @@ public final class SecuritySettings {
         return expressions().logoutPage().evaluate();
     }
 
-    private String orDefaultLoginFailedMessage(Supplier<String> evaluation) {
-        return orDefault("loginFailedMessage", loginFailedMessageFailureLogged, evaluation, DEFAULTS.loginFailedMessage());
+    /**
+     * Returns the given evaluation of the message of the given attribute. When it fails, it returns the given default, and logs a warning the first time.
+     */
+    private String message(String attribute, Supplier<String> evaluation, String defaultValue) {
+        try {
+            return evaluation.get();
+        }
+        catch (RuntimeException e) {
+            if (failureLogged.add(attribute)) {
+                logger.log(WARNING, e, () -> "Evaluating " + attribute + " failed; showing the default.");
+            }
+            else {
+                logger.fine(() -> "Evaluating " + attribute + " failed again; showing the default: " + e);
+            }
+
+            return defaultValue;
+        }
+    }
+
+    private String loginFailedMessage(Supplier<String> evaluation) {
+        return message("loginFailedMessage", evaluation, DEFAULTS.loginFailedMessage());
     }
 
     /**
@@ -281,7 +326,7 @@ public final class SecuritySettings {
      */
     public String getLoginFailedMessage() {
         var message = expressions().loginFailedMessage();
-        return orDefaultLoginFailedMessage(message::evaluate);
+        return loginFailedMessage(message::evaluate);
     }
 
     /**
@@ -290,7 +335,7 @@ public final class SecuritySettings {
      */
     String getLoginFailedMessage(Function<String, Object> el) {
         var message = expressions().loginFailedMessage();
-        return orDefaultLoginFailedMessage(() -> message.evaluate(el));
+        return loginFailedMessage(() -> message.evaluate(el));
     }
 
     /**
@@ -344,53 +389,83 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns whether the application can have magic links: whether {@link SecurityConfig#baseURL()} has {@code #{...}} or is not empty.
+     * Returns whether the application can have links with a token, such as magic links: whether {@link SecurityConfig#baseURL()} has {@code #{...}} or is not
+     * empty.
      *
-     * @return Whether the application can have magic links.
+     * @return Whether the application can have links with a token.
      */
-    boolean hasMagicLinks() {
+    boolean hasLinks() {
         var baseURL = expressions().baseURL();
         return baseURL.hasEL() || !baseURL.evaluate().isEmpty();
     }
 
     /**
-     * Returns the evaluated {@link SecurityConfig#magicLinkPage()}, else the {@link SecurityConfig#loginPage()}.
+     * Returns the name of the request parameter with the token of a link, see {@link SecurityConfig#tokenParameter()}. {@link #resolve()} checks it.
      *
-     * @return The evaluated {@link SecurityConfig#magicLinkPage()}, else the {@link SecurityConfig#loginPage()}.
+     * @return The name of the request parameter with the token of a link.
      */
-    String getMagicLinkPage() {
-        var page = expressions().magicLinkPage().evaluate();
+    String getTokenParameter() {
+        return expressions().tokenParameter().evaluate();
+    }
+
+    private void checkTokenParameter() {
+        var expression = expressions().tokenParameter();
+
+        if (expression.hasEL() || !TOKEN_PARAMETER.matcher(expression.evaluate()).matches()) {
+            throw new IllegalStateException(String.format(INVALID_TOKEN_PARAMETER, config.tokenParameter()));
+        }
+    }
+
+    /**
+     * Returns the evaluated page which a link of the given kind opens: {@link SecurityConfig#magicLinkPage()} or
+     * {@link SecurityConfig#emailVerificationPage()}, else the {@link SecurityConfig#loginPage()}.
+     *
+     * @param kind The kind of link.
+     * @return The evaluated page which a link of the given kind opens.
+     */
+    String getLinkPage(LinkKind kind) {
+        var page = linkExpressions(expressions(), kind).page().evaluate();
         return page.isEmpty() ? getLoginPage() : page;
     }
 
     /**
-     * Returns how long a magic link works.
+     * Returns how long a link of the given kind works: {@link SecurityConfig#magicLinkMaxAge()} or {@link SecurityConfig#emailVerificationMaxAge()}.
      *
-     * @return How long a magic link works.
-     * @throws IllegalStateException When the configured value is no duration of at least one minute and at most one day.
+     * @param kind The kind of link.
+     * @return How long a link of the given kind works.
+     * @throws IllegalStateException When the configured value is no duration within the bounds of its attribute.
      */
-    Duration getMagicLinkMaxAge() {
-        return parseMaxAge(
-            "magicLinkMaxAge", DEFAULTS.magicLinkMaxAge(), expressions().magicLinkMaxAge().evaluate(), MIN_MAGIC_LINK_MAX_AGE,
-            MAX_MAGIC_LINK_MAX_AGE
-        );
+    Duration getLinkMaxAge(LinkKind kind) {
+        var expressions = linkExpressions(expressions(), kind);
+        return parseMaxAge(kind.maxAgeAttribute(), expressions.defaultMaxAge(), expressions.maxAge().evaluate(), kind.minMaxAge(), kind.maxMaxAge());
     }
 
     /**
-     * Returns the name of the request parameter with the token of a magic link, see {@link SecurityConfig#magicLinkParameter()}. {@link #resolve()} checks it.
+     * Returns the start of a link of the given kind, which only the token has to follow: the {@link SecurityConfig#baseURL()}, the page of
+     * {@link #getLinkPage(LinkKind)}, and the token parameter.
      *
-     * @return The name of the request parameter with the token of a magic link.
+     * @param kind The kind of link.
+     * @return The start of a link of the given kind.
+     * @throws IllegalStateException When {@link #getBaseURL()} throws, or the page does not start with a slash, or the start of the link is no valid URI
+     * without fragment.
      */
-    String getMagicLinkParameter() {
-        return expressions().magicLinkParameter().evaluate();
+    String getLinkPrefix(LinkKind kind) {
+        return getBaseURL() + getLinkPageURI(kind) + getTokenParameter() + "=";
     }
 
-    private void checkMagicLinkParameter() {
-        var expression = expressions().magicLinkParameter();
+    /**
+     * Returns the decoded path of the page which a link of the given kind opens, as a request of it has it in its servlet path and path info.
+     *
+     * @param kind The kind of link.
+     * @return The decoded path of the page which a link of the given kind opens.
+     * @throws IllegalStateException When the page does not start with a slash, or is no valid URI without fragment.
+     */
+    String getLinkPath(LinkKind kind) {
+        return getLinkPageURI(kind).getPath();
+    }
 
-        if (expression.hasEL() || !MAGIC_LINK_PARAMETER.matcher(expression.evaluate()).matches()) {
-            throw new IllegalStateException(String.format(INVALID_MAGIC_LINK_PARAMETER, config.magicLinkParameter()));
-        }
+    private URI getLinkPageURI(LinkKind kind) {
+        return parsePage(kind.pageAttribute(), getLinkPage(kind));
     }
 
     /**
@@ -399,8 +474,7 @@ public final class SecuritySettings {
      * @return The evaluated {@link SecurityConfig#magicLinkSentMessage()}.
      */
     public String getMagicLinkSentMessage() {
-        var message = expressions().magicLinkSentMessage();
-        return orDefault("magicLinkSentMessage", magicLinkSentMessageFailureLogged, message::evaluate, DEFAULTS.magicLinkSentMessage());
+        return message("magicLinkSentMessage", expressions().magicLinkSentMessage()::evaluate, DEFAULTS.magicLinkSentMessage());
     }
 
     /**
@@ -409,35 +483,44 @@ public final class SecuritySettings {
      * @return Whether opening a magic link logs in by itself.
      */
     boolean isMagicLinkDirect() {
-        var value = expressions().magicLinkDirect().evaluate();
-
-        if (!Boolean.TRUE.toString().equalsIgnoreCase(value) && !Boolean.FALSE.toString().equalsIgnoreCase(value)) {
-            throw new IllegalStateException(String.format(INVALID_MAGIC_LINK_DIRECT, value));
-        }
-
-        return Boolean.parseBoolean(value);
+        return parseBoolean("magicLinkDirect", expressions().magicLinkDirect().evaluate());
     }
 
     /**
-     * Returns the start of a magic link, which only the token has to follow: the {@link SecurityConfig#baseURL()}, the {@link SecurityConfig#magicLinkPage()},
-     * and the token parameter.
+     * Returns whether a login needs a verified email, see {@link SecurityConfig#emailVerificationRequired()}.
      *
-     * @return The start of a magic link.
-     * @throws IllegalStateException When {@link #getBaseURL()} throws, or the page does not start with a slash, or the start of the link is no valid URI
-     * without fragment.
+     * @return Whether a login needs a verified email.
      */
-    String getMagicLinkPrefix() {
-        return getBaseURL() + parseMagicLinkPage(getMagicLinkPage()) + getMagicLinkParameter() + "=";
+    boolean isEmailVerificationRequired() {
+        return parseBoolean("emailVerificationRequired", expressions().emailVerificationRequired().evaluate());
     }
 
     /**
-     * Returns the decoded path of the {@link SecurityConfig#magicLinkPage()}, as a request of it has it in its servlet path and path info.
+     * Returns the evaluated {@link SecurityConfig#emailVerificationSentMessage()}. When evaluating fails, it returns the default, and logs a warning the first
+     * time.
      *
-     * @return The decoded path of the magic link page.
-     * @throws IllegalStateException When the page does not start with a slash, or is no valid URI without fragment.
+     * @return The evaluated {@link SecurityConfig#emailVerificationSentMessage()}.
      */
-    String getMagicLinkPath() {
-        return parseMagicLinkPage(getMagicLinkPage()).getPath();
+    public String getEmailVerificationSentMessage() {
+        return message("emailVerificationSentMessage", expressions().emailVerificationSentMessage()::evaluate, DEFAULTS.emailVerificationSentMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#emailVerifiedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#emailVerifiedMessage()}.
+     */
+    public String getEmailVerifiedMessage() {
+        return message("emailVerifiedMessage", expressions().emailVerifiedMessage()::evaluate, DEFAULTS.emailVerifiedMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#emailNotVerifiedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#emailNotVerifiedMessage()}.
+     */
+    public String getEmailNotVerifiedMessage() {
+        return message("emailNotVerifiedMessage", expressions().emailNotVerifiedMessage()::evaluate, DEFAULTS.emailNotVerifiedMessage());
     }
 
     /**
@@ -458,20 +541,15 @@ public final class SecuritySettings {
 
     // Helpers ---------------------------------------------------------------------------------------------------------
 
-    private static String orDefault(String attribute, AtomicBoolean failureLogged, Supplier<String> evaluation, String defaultValue) {
-        try {
-            return evaluation.get();
-        }
-        catch (RuntimeException e) {
-            if (failureLogged.compareAndSet(false, true)) {
-                logger.log(WARNING, e, () -> "Evaluating " + attribute + " failed; showing the default.");
-            }
-            else {
-                logger.fine(() -> "Evaluating " + attribute + " failed again; showing the default: " + e);
-            }
-
-            return defaultValue;
-        }
+    /**
+     * Returns the URL of the given page of the settings of the application of the given request: the context path, and the page.
+     *
+     * @param request The request.
+     * @param page The page of the settings, e.g. {@code SecuritySettings::getLoginPage}.
+     * @return The URL of the given page.
+     */
+    public static String urlOf(HttpServletRequest request, Function<SecuritySettings, String> page) {
+        return request.getContextPath() + page.apply(of(request.getServletContext()));
     }
 
     private static Duration parseMaxAge(String attribute, String example, String value, Duration min, Duration max) {
@@ -492,17 +570,34 @@ public final class SecuritySettings {
         return maxAge;
     }
 
-    private static boolean hasMagicLinkPageEL(Expressions resolved) {
-        return resolved.magicLinkPage().hasEL() || resolved.magicLinkPage().evaluate().isEmpty() && resolved.loginPage().hasEL();
+    private static boolean parseBoolean(String attribute, String value) {
+        if (!Boolean.TRUE.toString().equalsIgnoreCase(value) && !Boolean.FALSE.toString().equalsIgnoreCase(value)) {
+            throw new IllegalStateException(String.format(INVALID_BOOLEAN, attribute, value));
+        }
+
+        return Boolean.parseBoolean(value);
+    }
+
+    private static LinkExpressions linkExpressions(Expressions resolved, LinkKind kind) {
+        return switch (kind) {
+            case MAGIC_LINK -> new LinkExpressions(resolved.magicLinkPage(), resolved.magicLinkMaxAge(), DEFAULTS.magicLinkMaxAge());
+            case EMAIL_VERIFICATION ->
+                new LinkExpressions(resolved.emailVerificationPage(), resolved.emailVerificationMaxAge(), DEFAULTS.emailVerificationMaxAge());
+        };
+    }
+
+    private static boolean hasLinkPageEL(Expressions resolved, LinkKind kind) {
+        var page = linkExpressions(resolved, kind).page();
+        return page.hasEL() || page.evaluate().isEmpty() && resolved.loginPage().hasEL();
     }
 
     /**
-     * Parses the given magic link page, with {@code ?} or {@code &} appended for the token parameter, as URI: its string starts a magic link, and its path is
-     * the path of a request of the page.
+     * Parses the given page of the given attribute, with {@code ?} or {@code &} appended for the token parameter, as URI: its string starts a link, and its
+     * path is the path of a request of the page.
      *
      * @throws IllegalStateException When the page does not start with one {@code /}, is not normalized, has a fragment, or is no valid URI.
      */
-    private static URI parseMagicLinkPage(String page) {
+    private static URI parsePage(String attribute, String page) {
         try {
             var uri = new URI(page + (page.contains(QUERY) ? NEXT_PARAMETER : QUERY));
 
@@ -511,10 +606,10 @@ public final class SecuritySettings {
             }
         }
         catch (URISyntaxException e) {
-            throw new IllegalStateException(String.format(INVALID_MAGIC_LINK_PAGE, page), e);
+            throw new IllegalStateException(String.format(INVALID_PAGE, attribute, page), e);
         }
 
-        throw new IllegalStateException(String.format(INVALID_MAGIC_LINK_PAGE, page));
+        throw new IllegalStateException(String.format(INVALID_PAGE, attribute, page));
     }
 
 }

@@ -70,7 +70,7 @@ public class SecurityInitializer implements ServletContainerInitializer {
             settings.resolve();
             requireNoOwnRememberMeIdentityStore(beanManager);
 
-            if (settings.hasMagicLinks()) {
+            if (settings.hasLinks()) {
                 CDI.current().select(TokenStores.class).get().require();
             }
         }

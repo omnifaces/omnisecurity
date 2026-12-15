@@ -14,6 +14,8 @@ package org.omnifaces.security;
 
 import java.io.IOException;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Function;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.RequestScoped;
@@ -24,6 +26,7 @@ import jakarta.inject.Named;
 import jakarta.servlet.ServletContext;
 
 import org.omnifaces.security.internal.SecuritySettings;
+import org.omnifaces.security.internal.UnverifiedLogin;
 
 /**
  * The {@code security} bean, for Faces pages, e.g.:
@@ -44,8 +47,27 @@ public class SecurityFacade {
     private SecurityAuthenticator authenticator;
 
     private SecurityUser user;
-    private String magicLinkToken;
-    private SecurityUser magicLinkUser;
+    private final LinkUser magicLinkUser = new LinkUser();
+    private final LinkUser emailVerificationUser = new LinkUser();
+
+    /**
+     * The user of the last token which was looked up, so that a page looks a token up once per request.
+     */
+    private static final class LinkUser {
+
+        private String token;
+        private SecurityUser user;
+
+        SecurityUser find(String token, Function<String, Optional<SecurityUser>> finder) {
+            if (!Objects.equals(token, this.token)) {
+                this.token = token;
+                user = finder.apply(token).orElse(null);
+            }
+
+            return user;
+        }
+
+    }
 
     /**
      * Creates the bean. CDI creates it: inject it rather than create it.
@@ -60,8 +82,9 @@ public class SecurityFacade {
 
     /**
      * Logs in by email and password. On success, it redirects to the page which needed login, else to the configured {@link SecurityConfig#landingPage()}. On
-     * failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message. When a mechanism of the application wrote the
-     * response already, it completes the Faces response.
+     * failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message, or the
+     * {@link SecurityConfig#emailNotVerifiedMessage()} when only the email is not verified, see {@link SecurityConfig#emailVerificationRequired()}. When a
+     * mechanism of the application wrote the response already, it completes the Faces response.
      *
      * @param email The email.
      * @param password The password as the user typed it.
@@ -71,7 +94,12 @@ public class SecurityFacade {
      */
     public void login(String email, String password, boolean rememberMe) throws IOException {
         if (!authenticator.loginAndRedirect(email, password, rememberMe)) {
-            addLoginFailedMessage();
+            if (UnverifiedLogin.isMarked()) {
+                addGlobalMessage(true, settings().getEmailNotVerifiedMessage());
+            }
+            else {
+                addLoginFailedMessage();
+            }
         }
     }
 
@@ -94,38 +122,76 @@ public class SecurityFacade {
      */
     public void sendMagicLink(String email) {
         authenticator.sendMagicLink(email);
-        addMagicLinkSentMessage();
+        addGlobalMessage(false, settings().getMagicLinkSentMessage());
     }
 
     /**
      * Returns the user whom the given magic link token logs in, when it is valid, without using it up, see
      * {@link SecurityAuthenticator#getMagicLinkUser(String)}. It looks the token up once per request.
      *
-     * @param token The token of the magic link: the request parameter {@link SecurityConfig#magicLinkParameter()} of the
-     * {@link SecurityConfig#magicLinkPage()}.
+     * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @return The user whom the given token logs in, or {@code null} when the token is unknown, used or expired.
      */
     public SecurityUser getMagicLinkUser(String token) {
-        if (!Objects.equals(token, magicLinkToken)) {
-            magicLinkToken = token;
-            magicLinkUser = authenticator.getMagicLinkUser(token).orElse(null);
-        }
-
-        return magicLinkUser;
+        return magicLinkUser.find(token, authenticator::getMagicLinkUser);
     }
 
     /**
-     * Logs in by the token of a magic link, see {@link SecurityAuthenticator#createMagicLink(String)}. On success, it redirects as
-     * {@link #login(String, String)} does. On failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message.
+     * Logs in by the token of a magic link, see {@link SecurityAuthenticator#sendMagicLink(String)}. On success, it redirects as {@link #login(String, String)}
+     * does. On failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message.
      *
-     * @param token The token of the magic link: the request parameter {@link SecurityConfig#magicLinkParameter()} of the
-     * {@link SecurityConfig#magicLinkPage()}.
+     * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @throws IOException When the redirect fails.
      */
     public void loginByMagicLink(String token) throws IOException {
         if (!authenticator.loginByMagicLinkAndRedirect(token)) {
             addLoginFailedMessage();
         }
+    }
+
+    /**
+     * Sends an email verification link to the user with the given email, see {@link SecurityAuthenticator#sendEmailVerification(String)}, and adds the
+     * configured {@link SecurityConfig#emailVerificationSentMessage()} as a global info message, whether the email is registered and not verified yet or not.
+     *
+     * @param email The email, in any case and with any surrounding whitespace.
+     */
+    public void sendEmailVerification(String email) {
+        authenticator.sendEmailVerification(email);
+        addGlobalMessage(false, settings().getEmailVerificationSentMessage());
+    }
+
+    /**
+     * Returns the user whose email the given email verification token verifies, when it is valid, without using it up, see
+     * {@link SecurityAuthenticator#getEmailVerificationUser(String)}. It looks the token up once per request.
+     *
+     * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#emailVerificationPage()}.
+     * @return The user whose email the given token verifies, or {@code null} when the token is unknown, used or expired.
+     */
+    public SecurityUser getEmailVerificationUser(String token) {
+        return emailVerificationUser.find(token, authenticator::getEmailVerificationUser);
+    }
+
+    /**
+     * Verifies the email by the token of an email verification link, see {@link SecurityAuthenticator#verifyEmail(String)}. It neither logs in nor logs out. On
+     * success, it adds the configured {@link SecurityConfig#emailVerifiedMessage()} as a global info message, keeps it in the flash, and redirects to the
+     * {@link SecurityConfig#loginPage()}, or to the {@link SecurityConfig#landingPage()} when logged in. On failure, it does nothing more: the page tells by
+     * {@link #getEmailVerificationUser(String)} that the link is used or expired.
+     *
+     * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#emailVerificationPage()}.
+     * @throws IOException When the redirect fails.
+     */
+    public void verifyEmail(String token) throws IOException {
+        if (!authenticator.verifyEmail(token)) {
+            return;
+        }
+
+        addGlobalMessage(false, settings().getEmailVerifiedMessage());
+        var flash = FacesContext.getCurrentInstance().getExternalContext().getFlash();
+        flash.setKeepMessages(true);
+        flash.setRedirect(true);
+        SecurityAuthenticator.redirectAfterEmailVerification();
     }
 
     /**
@@ -150,10 +216,6 @@ public class SecurityFacade {
 
     private static void addLoginFailedMessage() {
         addGlobalMessage(true, settings().getLoginFailedMessage());
-    }
-
-    private static void addMagicLinkSentMessage() {
-        addGlobalMessage(false, settings().getMagicLinkSentMessage());
     }
 
     private static void addGlobalMessage(boolean error, String text) {

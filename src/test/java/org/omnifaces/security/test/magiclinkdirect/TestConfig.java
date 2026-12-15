@@ -15,12 +15,12 @@ package org.omnifaces.security.test.magiclinkdirect;
 import org.omnifaces.security.SecurityConfig;
 
 @SecurityConfig(
-    baseURL = TestConfig.BASE_URL, magicLinkDirect = "true", magicLinkParameter = TestConfig.MAGIC_LINK_PARAMETER, landingPage = "#{request.isUserInRole('USER') ? '/user/landing' : '/'}"
+    baseURL = TestConfig.BASE_URL, magicLinkDirect = "true", tokenParameter = TestConfig.TOKEN_PARAMETER, landingPage = "#{request.isUserInRole('USER') ? '/user/landing' : '/'}"
 )
 public class TestConfig {
 
     static final String BASE_URL = "https://example.com/app";
-    static final String MAGIC_LINK_PARAMETER = "code";
+    static final String TOKEN_PARAMETER = "code";
     static final String ROLE_LANDING_PAGE = "/user/landing";
 
 }

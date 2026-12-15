@@ -16,8 +16,8 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * Stores tokens. Must be a CDI bean, when the application uses a feature which needs tokens: remember me and magic links. OmniSecurity generates the tokens:
- * the store only ever sees their hashes.
+ * Stores tokens. Must be a CDI bean, when the application uses a feature which needs tokens: remember me, magic links and email verification links.
+ * OmniSecurity generates the tokens: the store only ever sees their hashes.
  * <p>
  * OmniSecurity takes it once and keeps it for the lifetime of the application, as an {@code @Inject} into an {@code @ApplicationScoped} bean would: a
  * {@code @Dependent} one must therefore keep no state per request or per user. A {@code @Stateless} EJB, or an {@code @ApplicationScoped} bean, fits.
@@ -118,8 +118,8 @@ public interface SecurityTokenStore<U extends SecurityUser> {
     boolean update(String hash, SecurityTokenType type, Instant expires);
 
     /**
-     * Deletes the token with the given hash, e.g. on logout, or when a magic link is used. A magic link logs in only when this deleted it, so a link which is
-     * used twice at the same time logs in once.
+     * Deletes the token with the given hash, e.g. on logout, or when a link is used. A link works only when this deleted its token, so a link which is used
+     * twice at the same time works once.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *
@@ -130,8 +130,9 @@ public interface SecurityTokenStore<U extends SecurityUser> {
 
     /**
      * Deletes the expired tokens of the given user, and all its tokens of the given type. OmniSecurity calls this before it persists a new token, and with a
-     * type by {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}, by {@link SecurityAuthenticator#createMagicLink(String)}, and when a
-     * {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace period.
+     * type by {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}, by {@link SecurityAuthenticator#sendMagicLink(String)}, by
+     * {@link SecurityAuthenticator#sendEmailVerification(String)}, and when a {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace
+     * period.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *

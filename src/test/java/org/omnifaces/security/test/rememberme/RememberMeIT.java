@@ -54,7 +54,6 @@ public class RememberMeIT extends OmniSecurityIT {
     private static final String TOKENS = "tokens";
     private static final long MAX_AGE_TOLERANCE_SECONDS = 60;
     private static final String PAST_GRACE = "PT1H";
-    private static final String LIBERTY_SSO_COOKIE = "LtpaToken2";
     private static final int PARALLEL_REQUESTS = 5;
     private static final Pattern PATH = Pattern.compile("path=([^;]+)");
 
@@ -310,15 +309,6 @@ public class RememberMeIT extends OmniSecurityIT {
 
     private HttpResponse<String> login(boolean rememberMe) {
         return post("login", Map.of("email", ALICE, "password", PASSWORD, "rememberMe", String.valueOf(rememberMe)));
-    }
-
-    /**
-     * Forgets the login of the session, as a browser does when the session expires: the session cookie, and the single sign-on cookie of Liberty, which logs in
-     * as well.
-     */
-    private void expireSession() {
-        removeCookie(SESSION_COOKIE);
-        removeCookie(LIBERTY_SSO_COOKIE);
     }
 
     private void assertNotLoggedInBy(String token) {

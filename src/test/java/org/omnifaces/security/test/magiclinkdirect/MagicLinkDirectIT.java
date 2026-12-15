@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.magiclink.TestUsers.ALICE;
 import static org.omnifaces.security.test.magiclink.TestUsers.BOB;
+import static org.omnifaces.security.test.magiclink.TestUsers.DAVE;
 import static org.omnifaces.security.test.magiclink.TestUsers.PASSWORD;
 
 import java.net.URI;
@@ -43,7 +44,7 @@ import org.omnifaces.security.test.magiclink.WhoAmIServlet;
 public class MagicLinkDirectIT extends OmniSecurityIT {
 
     private static final String LOGIN_PAGE = "login.xhtml";
-    private static final String TOKEN_PARAMETER = TestConfig.MAGIC_LINK_PARAMETER + "=";
+    private static final String TOKEN_PARAMETER = TestConfig.TOKEN_PARAMETER + "=";
     private static final String ANONYMOUS = "anonymous";
     private static final String WHOAMI = "user/whoami";
 
@@ -162,7 +163,7 @@ public class MagicLinkDirectIT extends OmniSecurityIT {
     void postOfLinkDoesNotLogIn() {
         var link = createLink();
         var uri = URI.create(link);
-        post(pathOf(uri), Map.of(TestConfig.MAGIC_LINK_PARAMETER, uri.getRawQuery().substring(TOKEN_PARAMETER.length())));
+        post(pathOf(uri), Map.of(TestConfig.TOKEN_PARAMETER, uri.getRawQuery().substring(TOKEN_PARAMETER.length())));
         assertEquals(302, get(WHOAMI).statusCode());
         assertEquals(302, open(link).statusCode());
     }
@@ -171,6 +172,15 @@ public class MagicLinkDirectIT extends OmniSecurityIT {
     void linkLogsInBeforeDeclaredFilterWhichHandlesRequest() {
         var response = open(createLink() + "&" + FrameworkFilter.PARAMETER);
         assertEquals(302, response.statusCode(), response.body());
+        assertEquals(ALICE + " " + true, get(WHOAMI).body());
+    }
+
+    @Test
+    void linkOfUserWhoseEmailIsNoLongerVerifiedKeepsLogin() {
+        var link = post("link", Map.of("email", DAVE)).body();
+        post("unverify", Map.of("email", DAVE));
+        assertEquals(AuthenticationStatus.SUCCESS.name(), post("login", Map.of("email", ALICE, "password", PASSWORD)).body());
+        assertEquals(200, open(link).statusCode());
         assertEquals(ALICE + " " + true, get(WHOAMI).body());
     }
 

@@ -37,6 +37,11 @@ public record NamedUser(String id, String email, String passwordHash) implements
     }
 
     @Override
+    public boolean isEmailVerified() {
+        return true;
+    }
+
+    @Override
     public String getPasswordHash() {
         return passwordHash;
     }

@@ -19,6 +19,7 @@ import java.util.logging.Logger;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.omnifaces.security.SecurityUser;
 import org.omnifaces.security.SecurityUserStore;
@@ -38,14 +39,17 @@ class PasswordVerifier {
     private PasswordHashing passwordHashing;
 
     /**
-     * Returns the user with the given email when the given password matches. Whether the email is known does not show in the response time, see
-     * {@link PasswordHashing#verify(String, String)}. An outdated hash of a matching password is replaced; when that fails, the login still succeeds.
+     * Returns the user with the given email when the given password matches, and the email is verified or need not be, see
+     * {@link SecuritySettings#isEmailVerificationRequired()}. Whether the email is known does not show in the response time, see
+     * {@link PasswordHashing#verify(String, String)}. An outdated hash of a matching password is replaced; when that fails, the login still succeeds. When only
+     * the email is not verified, it marks the given request, see {@link UnverifiedLogin}.
      *
+     * @param request The request which logs in.
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password.
-     * @return The user, if the email is known and the password matches.
+     * @return The user, if the email is known, the password matches, and the email is verified or need not be.
      */
-    Optional<SecurityUser> verify(String email, String password) {
+    Optional<SecurityUser> verify(HttpServletRequest request, String email, String password) {
         var user = userStores.findByEmail(email).orElse(null);
         var hash = user == null ? null : user.getPasswordHash();
 
@@ -57,6 +61,11 @@ class PasswordVerifier {
 
         if (verification == PasswordHashing.Verification.MATCH_OUTDATED) {
             rehash(userStores.get(), user, password);
+        }
+
+        if (UnverifiedLogin.refuses(request, user)) {
+            UnverifiedLogin.mark(request);
+            return Optional.empty();
         }
 
         return Optional.of(user);

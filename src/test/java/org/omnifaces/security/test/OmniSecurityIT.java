@@ -74,6 +74,7 @@ public abstract class OmniSecurityIT {
     protected static final String ACCEPT = "Accept";
     protected static final String SESSION_COOKIE = "JSESSIONID";
     protected static final String REMEMBER_ME_COOKIE = "JREMEMBERMEID";
+    private static final String LIBERTY_SSO_COOKIE = "LtpaToken2";
     private static final String SET_COOKIE = "Set-Cookie";
     private static final Pattern MAX_AGE = Pattern.compile("max-age=(-?\\d+)");
     private static final Pattern EXPIRES = Pattern.compile("expires=([^;]+)");
@@ -271,6 +272,15 @@ public abstract class OmniSecurityIT {
      */
     protected Map<String, String> cookies() {
         return cookies.getCookieStore().getCookies().stream().collect(Collectors.toMap(HttpCookie::getName, HttpCookie::getValue, (a, b) -> b));
+    }
+
+    /**
+     * Forgets the login of the session, as a browser does when the session expires: the session cookie, and the single sign-on cookie of Liberty, which logs in
+     * as well.
+     */
+    protected void expireSession() {
+        removeCookie(SESSION_COOKIE);
+        removeCookie(LIBERTY_SSO_COOKIE);
     }
 
     /**
