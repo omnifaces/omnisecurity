@@ -91,8 +91,9 @@ public interface SecurityUserStore<U extends SecurityUser> {
     Optional<U> findByEmail(String email);
 
     /**
-     * Changes the password hash of the given user, e.g. after a password reset. OmniSecurity also calls it during login, to replace an outdated hash; it then
-     * logs a failure and lets the login succeed. It may run in the transaction of the code which logs in: give it its own transaction, e.g.
+     * Changes the password hash of the given user, e.g. after a password reset, or a password change by
+     * {@link SecurityAuthenticator#changePassword(String, String)}. OmniSecurity also calls it during login, to replace an outdated hash; it then logs a
+     * failure and lets the login succeed. It may run in the transaction of the code which logs in: give it its own transaction, e.g.
      * {@code @Transactional(REQUIRES_NEW)}, when its failure must not roll back that transaction.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
@@ -104,8 +105,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
 
     /**
      * Records that the given user proved to control its email, so that {@link SecurityUser#isEmailVerified()} returns {@code true} from now on. OmniSecurity
-     * calls it when an email verification link of {@link SecurityAuthenticator#sendEmailVerification(String)} is used by a user whose email is not verified
-     * yet.
+     * calls it when an email verification link of {@link SecurityAuthenticator#sendEmailVerification(String)} or a password reset link of
+     * {@link SecurityAuthenticator#sendPasswordReset(String)} is used by a user whose email is not verified yet.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *

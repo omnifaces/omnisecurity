@@ -5,9 +5,9 @@
 Utilities which take the boilerplate out of [Jakarta Security](https://jakarta.ee/specifications/security/).
 
 OmniSecurity builds on Jakarta Security and does not replace it.
-The application keeps its own user entity and its own user service.
+Your application keeps its own user entity and its own user service.
 It lets them implement at least two interfaces, and OmniSecurity does the rest of the login by password or by magic link: the redirect to the login page, the return to the page which asked for login, and the hashing of passwords.
-So the application needs no `HttpAuthenticationMechanism` and no `IdentityStore` of its own.
+So your application needs no `HttpAuthenticationMechanism` and no `IdentityStore` of its own.
 
 **Status: under development.**
 Nothing has been released yet.
@@ -31,8 +31,8 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash |
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | hash and verify passwords by another algorithm than the built-in PBKDF2; optional |
-| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me and links by mail |
-| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me and links by mail |
+| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me, email verification, password reset and magic links |
+| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset and magic links |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
 | Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
 | Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links; for servlets, REST and filters |
@@ -66,17 +66,17 @@ Every string attribute takes these expressions:
 - `${config:some.key}`: MicroProfile Config, when the server provides it
 - `${env:SOME_VARIABLE}`: an environment variable
 - `${sys:some.property}`: a system property
-- `${bean.property}`: EL by the CDI beans of the application
+- `${bean.property}`: EL by the CDI beans of your application
 - `#{bean.property}`: EL, evaluated on every use, so it can follow the request; within a Faces request it can name a resource bundle, e.g. `#{i18n.loginFailed}`
 
-A `${...}` expression is resolved once, at the latest when the application starts, and cached in application scope, so a missing value fails the deployment.
+A `${...}` expression is resolved once, at the latest when your application starts, and cached in application scope, so a missing value fails the deployment.
 Use `#{...}` to evaluate it on every access instead.
 
 Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended table and JPA entity.
 Let your user service implement [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) so OmniSecurity can find users, change their password hashes, and mark their emails verified; its javadoc shows the recommended JPA service.
 
 Note: when using JPA, do not use `merge` to manage the user entity.
-The user which OmniSecurity passes to these methods may be stale: the application may change it beyond the control of OmniSecurity, and a password reset changes the password hash and then marks the email verified, with the same instance.
+The user which OmniSecurity passes to these methods may be stale: your application may change it beyond the control of OmniSecurity, and a password reset changes the password hash and then marks the email verified, with the same instance.
 `merge` would write the stale state back, and undo those changes.
 Find the entity by its ID instead, and change only the asked column.
 In the token service, refer to the user by `getReference`.
@@ -123,7 +123,7 @@ The `loginForm` is a `@Named @RequestScoped` bean of your application with `emai
 <p>#{security.user.email}</p>
 ```
 
-To give the bean another name, e.g. because the application has a `#{security}` bean of its own, set `beanName`.
+To give the bean another name, e.g. because your application has a `#{security}` bean of its own, set `beanName`.
 
 ```java
 @SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/", beanName = "sec")
@@ -206,7 +206,7 @@ public class LoginResource {
 }
 ```
 
-A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless the application adds a mechanism which writes the response itself.
+A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless your application adds a mechanism which writes the response itself.
 
 ### Password change
 
@@ -276,11 +276,11 @@ Let your token entity implement [`SecurityToken`](src/main/java/org/omnifaces/se
 Let your token service implement [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java); its javadoc shows the recommended JPA service.
 
 To make every remember me of a user stop working, e.g. when the user asks to forget all devices, call `forgetRememberMe(user)` of `SecurityAuthenticator`.
-A session which is logged in already stays logged in; to log out every session as well, change the password.
+A session which is logged in already stays logged in; to log out every session as well, change the password: with `refreshLoginOnUserChange`, the default, that logs them out on their next request, see [Logged-in sessions](#logged-in-sessions).
 A password reset forgets every remember me by itself, and a password change by `changePassword` every one except the one of the current device.
 When your application changes the password hash by itself, call `forgetRememberMe(user)` as well: a session which is logged out because of the new password hash would else log in again by its remember me cookie.
 
-OmniSecurity does this by the `@RememberMe` of Jakarta Security, and provides its `RememberMeIdentityStore`: the application must not have its own.
+OmniSecurity does this by the `@RememberMe` of Jakarta Security, and provides its `RememberMeIdentityStore`: your application must not have its own.
 The cookie is `JREMEMBERMEID`, `HttpOnly`, and `Secure` on a secure request.
 Behind a proxy which terminates TLS, configure the server to take the forwarded protocol, else the cookie goes out without `Secure`.
 Jakarta Security offers no `SameSite` for it, so the default of the browser applies.
@@ -288,7 +288,7 @@ Jakarta Security offers no `SameSite` for it, so the default of the browser appl
 ### Links by mail
 
 Email verification, password reset and magic links are links with a one-time token, which OmniSecurity mails to the user.
-Configure the absolute URL of the application by `baseURL`.
+Configure the absolute URL of your application by `baseURL`.
 OmniSecurity builds the links from it, never from the request.
 Use `https` in production, because a link proves control of the email, and a magic link logs in; `http` on a host which is not local logs a warning.
 
@@ -298,7 +298,7 @@ public class ApplicationConfig {
 }
 ```
 
-The links need a `SecurityTokenStore`, as remember me does: with a `baseURL` but no token store, the application fails to start.
+The links need a `SecurityTokenStore`, as remember me does: with a `baseURL` but no token store, your application fails to start.
 Implement [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) to mail them.
 
 ```java
@@ -306,7 +306,7 @@ Implement [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer
 public class Mailer implements SecurityMailer<User> {
 
     @Inject
-    private MailService mailService; // Of the application.
+    private MailService mailService; // Of your application.
 
     @Override
     public void sendEmailVerification(User user, URI link) {
@@ -330,12 +330,12 @@ The `#{security}` bean shows the same message in every case.
 When creating or mailing fails, it logs a warning.
 In the background there is no request scope, so the mailer and the user and token stores must not need a `@RequestScoped` bean.
 The background work runs in a transaction of its own, so send a link only after the user is committed, e.g. not in the same transaction as a sign-up.
-Each call mails the user and replaces the earlier link of that kind: throttle the calls per client and per email in the application.
+Each call mails the user and replaces the earlier link of that kind: throttle the calls per client and per email in your application.
 
 A link opens its page, by default the login page, with the token as request parameter `token`.
 When the page has a request parameter `token` of its own, configure another name by `tokenParameter`, e.g. `code`, and read `param.code` on the page.
 The page gets `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
-It also forbids any page, also of the application itself, to show it in a frame, so that its button cannot be clicked through a disguise.
+It also forbids any page, also of your application itself, to show it in a frame, so that its button cannot be clicked through a disguise.
 A link works once, and only for the email it was sent to, so a link which was sent to an earlier email no longer works.
 The page examples below use `c` for the namespace `jakarta.tags.core`.
 
@@ -346,7 +346,7 @@ Someone who signs up with the email of another person thus cannot log in, as lon
 On the verification page, ask therefore only whoever signed up to verify, e.g. "Did you sign up? Then verify your email. Else ignore this link."
 Only when the password matches, the `#{security}` bean shows `emailNotVerifiedMessage` instead of `loginFailedMessage`, so the message tells nothing to whoever does not know the password.
 Without Faces, `login` returns `SEND_FAILURE` in both cases.
-With `emailVerificationRequired = "false"`, the logins do not check it, and the application decides what such a user may do, e.g. by `#{security.user.emailVerified}`.
+With `emailVerificationRequired = "false"`, the logins do not check it, and your application decides what such a user may do, e.g. by `#{security.user.emailVerified}`.
 
 Store the user unverified on sign-up, commit, and then send the link by `sendEmailVerification(email)` of the `#{security}` bean or of the injected `SecurityAuthenticator`.
 It sends nothing for an unknown email, or one which is verified already, and shows the same message, `emailVerificationSentMessage`, in every case.
@@ -375,7 +375,7 @@ On success, `verifyEmail(token)` redirects to the login page, or, when the calle
 </c:if>
 <c:if test="#{not empty verificationUser}">
     <h:form>
-        <p>Verify the email #{verificationUser.email}?</p>
+        <p>Did you sign up with #{verificationUser.email}? Then verify your email. Else ignore this link.</p>
         <input type="hidden" name="token" value="#{param.token}" />
         <h:commandButton value="Verify" action="#{security.verifyEmail(param.token)}" />
     </h:form>
@@ -494,12 +494,12 @@ And one click on a link which an attacker sends, to the account of the attacker,
 
 A link works for 15 minutes by default: configure it by `magicLinkMaxAge`, from one minute to one day.
 It logs in without remember me.
-A user whose email is not verified gets no magic link, and cannot log in by one, see [Email verification](#email-verification).
+With `emailVerificationRequired`, the default, a user whose email is not verified gets no magic link, and cannot log in by one, see [Email verification](#email-verification).
 
 ## Server configuration
 
 GlassFish, Payara and TomEE need no server change.
-Open Liberty needs the feature `concurrent` for `sendMagicLink`, next to the features of your application.
+Open Liberty needs the feature `concurrent` for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink`, next to the features of your application.
 
 WildFly checks the caller of a Jakarta Security login against its own Elytron security domain as well, which knows nothing about the users of your application.
 The login then fails with `ELY01177: Authorization failed`.

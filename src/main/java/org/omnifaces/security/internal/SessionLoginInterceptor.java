@@ -44,7 +44,7 @@ import org.omnifaces.security.SecurityUser;
 @Priority(SessionLoginInterceptor.PRIORITY)
 class SessionLoginInterceptor implements Serializable {
 
-    /** The priority of {@code AutoApplySession}: it must stay below the one of {@code RememberMe}, {@code PLATFORM_BEFORE + 210}. */
+    /** The priority of this interceptor: it must stay below the one of {@code RememberMe}, {@code PLATFORM_BEFORE + 210}. */
     static final int PRIORITY = PLATFORM_BEFORE + 200;
 
     private static final long serialVersionUID = 1L;

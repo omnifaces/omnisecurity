@@ -165,9 +165,10 @@ public @interface SecurityConfig {
     String rememberMeMaxAge() default "P30D";
 
     /**
-     * Returns the absolute URL of the application, e.g. {@code https://example.com/app}, which the links of {@link SecurityAuthenticator#sendMagicLink(String)}
-     * and {@link SecurityAuthenticator#sendEmailVerification(String)} start with. OmniSecurity never takes it from the request, whose {@code Host} header the
-     * client chooses. A {@code #{...}} in it is evaluated on the thread which calls them, which may handle no request. It must be an absolute {@code http} or
+     * Returns the absolute URL of the application, e.g. {@code https://example.com/app}, which the links of
+     * {@link SecurityAuthenticator#sendEmailVerification(String)}, {@link SecurityAuthenticator#sendPasswordReset(String)} and
+     * {@link SecurityAuthenticator#sendMagicLink(String)} start with. OmniSecurity never takes it from the request, whose {@code Host} header the client
+     * chooses. A {@code #{...}} in it is evaluated on the thread which calls them, which may handle no request. It must be an absolute {@code http} or
      * {@code https} URL without query, fragment or user info; trailing slashes are dropped. A value without {@code #{...}} is checked when the application
      * starts. Without it, no link can be created. With it, the application must have a {@link SecurityTokenStore}, which is checked when the application
      * starts. Use {@code https} in production: a magic link logs in, so it must not travel in clear text. An {@code http} URL on a host which is not local,
@@ -192,8 +193,9 @@ public @interface SecurityConfig {
      * starts unless it has {@code #{...}}. When {@code true}, the default, a user whose email is not verified cannot log in: a password login fails, also when
      * the password matches, and only then the {@code security} bean shows the {@link #emailNotVerifiedMessage()} instead of the {@link #loginFailedMessage()};
      * such a user gets no magic link, and a login by magic link or by remember me fails. Someone who signs up with the email of another person thus cannot log
-     * in, as long as that person does not verify the email. When {@code false}, the application decides what a user whose email is not verified may do. A
-     * {@code #{...}} in it is evaluated on the thread which logs in, and on the thread which calls {@link SecurityAuthenticator#sendMagicLink(String)}.
+     * in, as long as that person does not verify the email. With {@link #refreshLoginOnUserChange()}, a logged-in session of a user whose email is no longer
+     * verified is logged out on its next request. When {@code false}, the application decides what a user whose email is not verified may do. A {@code #{...}}
+     * in it is evaluated on the thread which logs in, and on the thread which calls {@link SecurityAuthenticator#sendMagicLink(String)}.
      *
      * @return Whether a login needs a verified email.
      */

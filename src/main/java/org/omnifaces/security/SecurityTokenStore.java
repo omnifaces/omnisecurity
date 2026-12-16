@@ -84,7 +84,8 @@ import java.util.Optional;
 public interface SecurityTokenStore<U extends SecurityUser> {
 
     /**
-     * Persists a new token. OmniSecurity also calls it to store the token of a link again, when the use of the link failed, so that the link stays usable.
+     * Persists a new token. OmniSecurity also calls it to store the token of a link again, when the use of the link failed, so that the link stays usable, and
+     * by {@link SecurityAuthenticator#changePassword(String, String)} to keep the remember me of the current device.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *
@@ -135,7 +136,8 @@ public interface SecurityTokenStore<U extends SecurityUser> {
      * Deletes the expired tokens of the given user, and all its tokens of the given type. OmniSecurity calls this before it persists a new token, and with a
      * type by {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}, by {@link SecurityAuthenticator#sendEmailVerification(String)}, by
      * {@link SecurityAuthenticator#sendPasswordReset(String)}, by {@link SecurityAuthenticator#resetPassword(String, String)}, by
-     * {@link SecurityAuthenticator#sendMagicLink(String)}, and when a {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace period.
+     * {@link SecurityAuthenticator#changePassword(String, String)}, by {@link SecurityAuthenticator#sendMagicLink(String)}, and when a
+     * {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace period.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *

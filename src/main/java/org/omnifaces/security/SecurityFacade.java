@@ -257,8 +257,8 @@ public class SecurityFacade {
     }
 
     /**
-     * Logs in by the token of a magic link, see {@link SecurityAuthenticator#sendMagicLink(String)}. On success, it redirects as {@link #login(String, String)}
-     * does. On failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message.
+     * Logs in by the token of a magic link, see {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}. On success, it redirects as
+     * {@link #login(String, String)} does. On failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message.
      *
      * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @throws IOException When the redirect fails.
