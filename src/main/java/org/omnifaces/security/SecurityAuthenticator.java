@@ -28,10 +28,12 @@ import jakarta.servlet.ServletException;
 import org.omnifaces.security.internal.CurrentExchange;
 import org.omnifaces.security.internal.LinkCredential;
 import org.omnifaces.security.internal.LinkKind;
+import org.omnifaces.security.internal.PasswordChanger;
 import org.omnifaces.security.internal.Redirects;
 import org.omnifaces.security.internal.RememberMeStore;
 import org.omnifaces.security.internal.SavedRequest;
 import org.omnifaces.security.internal.SecuritySettings;
+import org.omnifaces.security.internal.Sessions;
 import org.omnifaces.security.internal.TokenLinks;
 import org.omnifaces.security.internal.TokenStores;
 import org.omnifaces.security.internal.UserStores;
@@ -49,6 +51,7 @@ import org.omnifaces.security.internal.UserStores;
 public class SecurityAuthenticator {
 
     private static final String MISSING_PASSWORD = "The new password must not be null or empty.";
+    private static final String NOT_LOGGED_IN = "Changing the password needs a logged-in user.";
 
     @Inject
     private SecurityContext securityContext;
@@ -64,6 +67,9 @@ public class SecurityAuthenticator {
 
     @Inject
     private TokenLinks tokenLinks;
+
+    @Inject
+    private PasswordChanger passwordChanger;
 
     /**
      * Creates the bean. CDI creates it: inject it rather than create it.
@@ -107,10 +113,7 @@ public class SecurityAuthenticator {
             return AuthenticationStatus.SEND_FAILURE;
         }
 
-        if (request.getSession(false) != null) {
-            request.changeSessionId();
-        }
-
+        Sessions.changeIdIfAny(request);
         return AuthenticationStatus.SUCCESS;
     }
 
@@ -258,8 +261,33 @@ public class SecurityAuthenticator {
     }
 
     /**
+     * Changes the password of the logged-in user, when the given current password matches. It stores the hash of the new password by
+     * {@link SecurityUserStore#updatePasswordHash(SecurityUser, String)}, forgets every login with remember me of the user, as
+     * {@link #forgetRememberMe(SecurityUser)} does, except the one of the current device, and it also forgets all magic links of the user. The current session
+     * stays logged in, and gets a new session ID; with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on
+     * their next request.
+     * <p>
+     * It checks only that the new password is not empty: let the application check its strength, e.g. by Bean Validation on its form, before calling this. A
+     * user without a password, who logs in only by magic link, gets {@code false}: let such a user set one by {@link #sendPasswordReset(String)}. When a store
+     * throws, the exception propagates. The store must commit the new password hash by itself, so do not call it within a transaction of the application: the
+     * current session gets the new password hash before the store commits it.
+     *
+     * @param currentPassword The current password as the user typed it, not hashed.
+     * @param newPassword The new password as the user typed it, not hashed.
+     * @return Whether the password is changed; {@code false} when the current password does not match.
+     * @throws IllegalArgumentException When the new password is {@code null} or empty.
+     * @throws IllegalStateException When no user is logged in, or when the current thread handles no request.
+     */
+    public boolean changePassword(String currentPassword, String newPassword) {
+        requireNewPassword(newPassword);
+        var user = getUser().orElseThrow(() -> new IllegalStateException(NOT_LOGGED_IN));
+        return currentPassword != null && passwordChanger.change(CurrentExchange.request(), user, currentPassword, newPassword);
+    }
+
+    /**
      * Forgets every login with remember me of the given user, on all devices: deletes all its remember me tokens, so that no cookie logs in again. A session
-     * which is logged in already stays logged in until it is logged out or expires. Call it e.g. after a change of the password.
+     * which is logged in already stays logged in until it is logged out or expires. Call it e.g. when the user asks to forget all devices;
+     * {@link #changePassword(String, String)} and {@link #resetPassword(String, String)} do it by themselves.
      *
      * @param user The user.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}.
@@ -269,13 +297,15 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Uses the given token of a link of the given kind: logs in by it when {@link TokenLinks#logsIn(LinkKind)}, else only verifies it. A token which is not
-     * valid leaves a login alone, unless the same link is used up at the same time. When a mechanism of the application wrote the response, it completes the
-     * Faces response, and returns {@code false}.
+     * Uses the given token of a link of the given kind: logs in by it when {@link TokenLinks#logsIn(LinkKind)}, else only verifies it, and logs out a caller
+     * whose password it reset. A token which is not valid leaves a login alone, unless the same link is used up at the same time. When a mechanism of the
+     * application wrote the response, it completes the Faces response, and returns {@code false}.
      */
     private boolean use(LinkKind kind, String token, String password) {
         if (!tokenLinks.logsIn(kind)) {
-            return tokenLinks.verify(kind, token, password).isPresent();
+            var user = tokenLinks.verify(kind, token, password);
+            user.filter(found -> kind == LinkKind.PASSWORD_RESET && isCaller(found)).ifPresent(found -> logout());
+            return user.isPresent();
         }
 
         if (!tokenLinks.canLogIn(kind, token)) {
@@ -375,12 +405,12 @@ public class SecurityAuthenticator {
      * {@link SecurityUserStore#markEmailVerified(SecurityUser)} unless it is verified already: the link proves that the user controls the email. It forgets
      * every login with remember me of the user, as {@link #forgetRememberMe(SecurityUser)} does, and deletes its magic links. When a store throws, the link
      * stays usable, and the exception propagates; with {@link SecurityConfig#passwordResetAutoLogin()}, it runs within the login, where the server decides
-     * whether the exception propagates, the login fails, or the server answers with status 500. A session which is logged in elsewhere stays logged in until it
-     * is logged out or expires.
+     * whether the exception propagates, the login fails, or the server answers with status 500. With {@link SecurityConfig#refreshLoginOnUserChange()}, every
+     * session of the user is logged out on its next request.
      * <p>
-     * By default, it neither logs in nor logs out: the user logs in by the login form with the new password, as the OWASP Forgot Password Cheat Sheet advises.
-     * With {@link SecurityConfig#passwordResetAutoLogin()}, it also logs in, as {@link #loginByMagicLink(String)} does; that setting explains why it is
-     * discouraged.
+     * By default, it does not log in: the user logs in by the login form with the new password, as the OWASP Forgot Password Cheat Sheet advises. A caller who
+     * is logged in as the user is logged out at once. With {@link SecurityConfig#passwordResetAutoLogin()}, it also logs in, as
+     * {@link #loginByMagicLink(String)} does; that setting explains why it is discouraged.
      * <p>
      * It checks only that the password is not empty: let the application check its strength, e.g. by Bean Validation on its form, before calling this.
      *
@@ -394,10 +424,7 @@ public class SecurityAuthenticator {
      * with {@link SecurityConfig#passwordResetAutoLogin()}, also when the current thread handles no request.
      */
     public boolean resetPassword(String token, String newPassword) {
-        if (newPassword == null || newPassword.isEmpty()) {
-            throw new IllegalArgumentException(MISSING_PASSWORD);
-        }
-
+        requireNewPassword(newPassword);
         return use(LinkKind.PASSWORD_RESET, token, newPassword);
     }
 
@@ -474,6 +501,19 @@ public class SecurityAuthenticator {
 
     private static void redirect(String url) throws IOException {
         Redirects.redirect(CurrentExchange.request(), CurrentExchange.response(), url);
+    }
+
+    /**
+     * Returns whether the given user is the caller of the current request, if any.
+     */
+    private static boolean isCaller(SecurityUser user) {
+        return CurrentExchange.findRequest().map(request -> user.getCallerName().equals(request.getRemoteUser())).orElse(false);
+    }
+
+    private static void requireNewPassword(String newPassword) {
+        if (newPassword == null || newPassword.isEmpty()) {
+            throw new IllegalArgumentException(MISSING_PASSWORD);
+        }
     }
 
 }

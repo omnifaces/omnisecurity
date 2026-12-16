@@ -22,7 +22,6 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.security.enterprise.CallerPrincipal;
-import jakarta.security.enterprise.authentication.mechanism.http.AutoApplySession;
 import jakarta.security.enterprise.authentication.mechanism.http.HttpAuthenticationMechanism;
 import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageContext;
 import jakarta.security.enterprise.authentication.mechanism.http.RememberMe;
@@ -42,7 +41,7 @@ import org.omnifaces.security.SecurityUser;
  * It is public because the expressions of {@link RememberMe} read {@link #getRememberMeMaxAgeSeconds()} and {@link #isRotating(HttpMessageContext)} by EL.
  */
 @ApplicationScoped
-@AutoApplySession
+@SessionLogin
 @RememberMe(
     cookieMaxAgeSecondsExpression = "#{self.rememberMeMaxAgeSeconds}", cookieSecureOnlyExpression = "#{httpMessageContext.request.secure}", isRememberMeExpression = "#{httpMessageContext.authParameters.rememberMe or self.isRotating(httpMessageContext)}"
 )

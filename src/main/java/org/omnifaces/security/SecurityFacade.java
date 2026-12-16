@@ -134,6 +134,25 @@ public class SecurityFacade {
     }
 
     /**
+     * Changes the password of the logged-in user, see {@link SecurityAuthenticator#changePassword(String, String)}, and adds the configured
+     * {@link SecurityConfig#passwordChangedMessage()} as a global info message, or the {@link SecurityConfig#passwordChangeFailedMessage()} as a global error
+     * message when the current password does not match.
+     *
+     * @param currentPassword The current password as the user typed it.
+     * @param newPassword The new password as the user typed it; let the form require it and check its strength.
+     * @throws IllegalArgumentException When the new password is {@code null} or empty.
+     * @throws IllegalStateException When no user is logged in.
+     */
+    public void changePassword(String currentPassword, String newPassword) {
+        if (authenticator.changePassword(currentPassword, newPassword)) {
+            addGlobalMessage(false, settings().getPasswordChangedMessage());
+        }
+        else {
+            addGlobalMessage(true, settings().getPasswordChangeFailedMessage());
+        }
+    }
+
+    /**
      * Sends an email verification link to the user with the given email, see {@link SecurityAuthenticator#sendEmailVerification(String)}, and adds the
      * configured {@link SecurityConfig#emailVerificationSentMessage()} as a global info message, whether the email is registered and not verified yet or not.
      *
@@ -197,11 +216,11 @@ public class SecurityFacade {
     }
 
     /**
-     * Sets the new password by the token of a password reset link, see {@link SecurityAuthenticator#resetPassword(String, String)}. By default, it neither logs
-     * in nor logs out; with {@link SecurityConfig#passwordResetAutoLogin()}, which is discouraged, it also logs in. On success, it adds the configured
-     * {@link SecurityConfig#passwordResetMessage()} as a global info message, keeps it in the flash, and redirects to the {@link SecurityConfig#loginPage()},
-     * or as {@link #login(String, String)} does when logged in. On failure, it does nothing more: the page tells by {@link #getPasswordResetUser(String)} that
-     * the link is used or expired.
+     * Sets the new password by the token of a password reset link, see {@link SecurityAuthenticator#resetPassword(String, String)}. By default, it does not log
+     * in, and logs out a caller who is logged in as the user; with {@link SecurityConfig#passwordResetAutoLogin()}, which is discouraged, it logs in. On
+     * success, it adds the configured {@link SecurityConfig#passwordResetMessage()} as a global info message, keeps it in the flash, and redirects to the
+     * {@link SecurityConfig#loginPage()}, or as {@link #login(String, String)} does when logged in. On failure, it does nothing more: the page tells by
+     * {@link #getPasswordResetUser(String)} that the link is used or expired.
      *
      * @param token The token of the password reset link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#passwordResetPage()}.
@@ -254,7 +273,9 @@ public class SecurityFacade {
 
     private static void redirectAfterLink(String message) throws IOException {
         addGlobalMessage(false, message);
-        var flash = FacesContext.getCurrentInstance().getExternalContext().getFlash();
+        var externalContext = FacesContext.getCurrentInstance().getExternalContext();
+        externalContext.getSession(true); // MyFaces stores the flash in the session after the redirect is committed, and the link may have logged out.
+        var flash = externalContext.getFlash();
         flash.setKeepMessages(true);
         flash.setRedirect(true);
         SecurityAuthenticator.redirectAfterLink();

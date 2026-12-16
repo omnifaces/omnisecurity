@@ -163,6 +163,14 @@ class SecuritySettingsTest {
     private static final class InvalidPasswordResetAutoLogin {
     }
 
+    @SecurityConfig(refreshLoginOnUserChange = "false")
+    private static final class NoRefreshLoginOnUserChange {
+    }
+
+    @SecurityConfig(refreshLoginOnUserChange = "yes")
+    private static final class InvalidRefreshLoginOnUserChange {
+    }
+
     @SecurityConfig(emailVerificationRequired = "false")
     private static final class EmailVerificationNotRequired {
     }
@@ -387,6 +395,30 @@ class SecuritySettingsTest {
         assertNotNull(records.get(0).getThrown());
         assertEquals(Level.FINE, records.get(1).getLevel());
         assertNull(records.get(1).getThrown());
+    }
+
+    @Test
+    void loginIsRefreshedByDefault() {
+        assertTrue(register(servletContext(), null).isRefreshLoginOnUserChange());
+    }
+
+    @Test
+    void loginRefreshCanBeTurnedOff() {
+        assertFalse(register(servletContext(), NoRefreshLoginOnUserChange.class.getAnnotation(SecurityConfig.class)).isRefreshLoginOnUserChange());
+    }
+
+    @Test
+    void invalidRefreshLoginOnUserChangeFailsAtStartup() {
+        var settings = register(servletContext(), InvalidRefreshLoginOnUserChange.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains("refreshLoginOnUserChange"), exception.getMessage());
+    }
+
+    @Test
+    void passwordChangeMessagesHaveDefaults() {
+        var settings = register(servletContext(), null);
+        assertEquals("Your password is changed.", settings.getPasswordChangedMessage());
+        assertEquals("The current password is wrong.", settings.getPasswordChangeFailedMessage());
     }
 
     @Test

@@ -86,6 +86,7 @@ public final class SecuritySettings {
      */
     private record Expressions(
         Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage,
+        Expression refreshLoginOnUserChange, Expression passwordChangedMessage, Expression passwordChangeFailedMessage,
         Expression rememberMeMaxAge,
         Expression baseURL, Expression tokenParameter,
         Expression emailVerificationRequired, Expression emailVerificationPage, Expression emailVerificationMaxAge, Expression emailVerificationSentMessage,
@@ -172,6 +173,9 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.landingPage(), el),
             ExpressionResolver.parse(config.logoutPage(), el),
             ExpressionResolver.parse(config.loginFailedMessage(), el),
+            ExpressionResolver.parse(config.refreshLoginOnUserChange(), el),
+            ExpressionResolver.parse(config.passwordChangedMessage(), el),
+            ExpressionResolver.parse(config.passwordChangeFailedMessage(), el),
             ExpressionResolver.parse(config.rememberMeMaxAge(), el),
             ExpressionResolver.parse(config.baseURL(), el),
             ExpressionResolver.parse(config.tokenParameter(), el),
@@ -241,6 +245,10 @@ public final class SecuritySettings {
      */
     void resolve() {
         var resolved = expressions();
+
+        if (!resolved.refreshLoginOnUserChange().hasEL()) {
+            isRefreshLoginOnUserChange();
+        }
 
         if (!resolved.rememberMeMaxAge().hasEL()) {
             getRememberMeMaxAge();
@@ -360,6 +368,34 @@ public final class SecuritySettings {
      */
     int getPasswordHashIterations() {
         return config.passwordHashIterations();
+    }
+
+    /**
+     * Returns whether every request of a logged-in session finds the user again, see {@link SecurityConfig#refreshLoginOnUserChange()}.
+     *
+     * @return Whether every request of a logged-in session finds the user again.
+     */
+    boolean isRefreshLoginOnUserChange() {
+        return parseBoolean("refreshLoginOnUserChange", expressions().refreshLoginOnUserChange().evaluate());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#passwordChangedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#passwordChangedMessage()}.
+     */
+    public String getPasswordChangedMessage() {
+        return message("passwordChangedMessage", expressions().passwordChangedMessage()::evaluate, DEFAULTS.passwordChangedMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#passwordChangeFailedMessage()}. When evaluating fails, it returns the default, and logs a warning the first
+     * time.
+     *
+     * @return The evaluated {@link SecurityConfig#passwordChangeFailedMessage()}.
+     */
+    public String getPasswordChangeFailedMessage() {
+        return message("passwordChangeFailedMessage", expressions().passwordChangeFailedMessage()::evaluate, DEFAULTS.passwordChangeFailedMessage());
     }
 
     /**

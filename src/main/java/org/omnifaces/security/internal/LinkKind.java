@@ -68,8 +68,7 @@ public enum LinkKind {
         void onVerify(Use use, SecurityUser user) {
             use.userStore().updatePasswordHash(user, use.passwordHash().get());
             markEmailVerified(use, user);
-            RememberMeStore.forget(use.tokenStore(), user);
-            use.tokenStore().deleteStale(user, SecurityTokenType.MAGIC_LINK);
+            PasswordChanger.forgetLogins(use.tokenStore(), user);
         }
 
         @Override

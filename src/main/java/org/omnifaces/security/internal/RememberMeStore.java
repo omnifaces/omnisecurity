@@ -23,6 +23,7 @@ import java.util.logging.Logger;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.security.enterprise.CallerPrincipal;
+import jakarta.security.enterprise.authentication.mechanism.http.RememberMe;
 import jakarta.security.enterprise.credential.RememberMeCredential;
 import jakarta.security.enterprise.identitystore.CredentialValidationResult;
 import jakarta.security.enterprise.identitystore.RememberMeIdentityStore;
@@ -50,6 +51,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
     private static final Duration ROTATION_GRACE = Duration.ofMinutes(1);
     private static final String ROTATING = RememberMeStore.class.getName() + ".ROTATING";
     private static final String GENERATED = RememberMeStore.class.getName() + ".GENERATED";
+    private static final String COOKIE_NAME = LocalAuthenticationMechanism.class.getAnnotation(RememberMe.class).cookieName();
     private static final String ROTATED_TOKEN_USED = "A remember me token of caller %s was used again after it was rotated: deleted all its remember me tokens.";
 
     @Inject
@@ -75,9 +77,9 @@ public class RememberMeStore implements RememberMeIdentityStore {
     }
 
     /**
-     * Validates the token of the cookie, and rotates it. When valid, it changes the session ID, so that an ID which leaked before login is of no use: not every
-     * server does that on a login by {@code RememberMe}. A rotated token is reported invalid, see {@link #getRotating(HttpServletRequest)}. A user whose email
-     * is not verified is refused, and the token is deleted, see {@link UnverifiedLogin#refuses(HttpServletRequest, SecurityUser)}.
+     * Validates the token of the cookie, and rotates it. The session ID changes on the login which follows, see {@link SessionLoginInterceptor}. A rotated
+     * token is reported invalid, see {@link #getRotating(HttpServletRequest)}. A user whose email is not verified is refused, and the token is deleted, see
+     * {@link UnverifiedLogin#refuses(HttpServletRequest, SecurityUser)}.
      */
     @Override
     public CredentialValidationResult validate(RememberMeCredential credential) {
@@ -94,10 +96,6 @@ public class RememberMeStore implements RememberMeIdentityStore {
             request.removeAttribute(ROTATING);
             tokenStores.get().delete(hash);
             return INVALID_RESULT;
-        }
-
-        if (request.getSession(false) != null) {
-            request.changeSessionId();
         }
 
         if (getRotating(request).isPresent()) {
@@ -127,6 +125,49 @@ public class RememberMeStore implements RememberMeIdentityStore {
     public void removeLoginToken(String token) {
         tokenStores.find().ifPresent(tokenStore -> tokenStore.delete(Tokens.hash(token)));
         removeGeneratedLoginToken();
+    }
+
+    /**
+     * The remember me token of the current request: its hash and expiry.
+     *
+     * @param hash The hash of the token.
+     * @param expires When the token expires.
+     */
+    record OwnToken(String hash, Instant expires) {
+    }
+
+    /**
+     * Returns the remember me token of the current request, when it is a valid remember me token of the given user: the token which the request generated, else
+     * the token of its cookie.
+     *
+     * @param tokenStore The token store.
+     * @param user The user.
+     * @return The remember me token of the current request, if any.
+     */
+    Optional<OwnToken> findOwn(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
+        var hash = request.getAttribute(GENERATED) instanceof String generated ? generated : cookieHash();
+
+        if (hash == null) {
+            return Optional.empty();
+        }
+
+        return tokenStore.find(hash, SecurityTokenType.REMEMBER_ME)
+            .filter(token -> user.getCallerName().equals(token.getUser().getCallerName()))
+            .map(token -> new OwnToken(hash, token.getExpires()));
+    }
+
+    private String cookieHash() {
+        var cookies = request.getCookies();
+
+        if (cookies != null) {
+            for (var cookie : cookies) {
+                if (COOKIE_NAME.equals(cookie.getName())) {
+                    return Tokens.hash(cookie.getValue());
+                }
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -115,6 +115,37 @@ public @interface SecurityConfig {
     int passwordHashIterations() default 600_000;
 
     /**
+     * Returns whether every request of a logged-in session finds the user again, by {@link SecurityUserStore#findByCallerName(String)}: {@code true} or
+     * {@code false}, checked when the application starts unless it has {@code #{...}}. When {@code true}, the default, a change of the groups of a user applies
+     * from the next request of each of its sessions, and a session is logged out on its next request when its user is gone, has another password hash, or has
+     * an email which is no longer verified while {@link #emailVerificationRequired()}. So a password change or reset logs out the other sessions of the user.
+     * That costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap; in a cluster, use a cache which every
+     * node sees changed, else a session on another node sees a change only once its cache entry expires. The password hash changes also when a login replaces
+     * an outdated one, see {@link #passwordHashIterations()}: the other sessions of the user are then logged out as well. The caller name changes with the
+     * email by default, see {@link SecurityUser#getCallerName()}: every session of the user, its own included, is then logged out. When {@code false}, a
+     * session keeps the groups of its login until it is logged out or expires. A {@code #{...}} in it is evaluated on every request of a logged-in session.
+     *
+     * @return Whether every request of a logged-in session finds the user again.
+     */
+    String refreshLoginOnUserChange() default "true";
+
+    /**
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#changePassword(String, String)} changed the password. When
+     * evaluating it fails, the default is shown, and a warning is logged the first time.
+     *
+     * @return The message which the {@code security} bean shows after the password is changed.
+     */
+    String passwordChangedMessage() default "Your password is changed.";
+
+    /**
+     * Returns the message which the {@code security} bean shows when {@link SecurityFacade#changePassword(String, String)} failed, because the current password
+     * is wrong. When evaluating it fails, the default is shown, and a warning is logged the first time.
+     *
+     * @return The message which the {@code security} bean shows when the password change failed.
+     */
+    String passwordChangeFailedMessage() default "The current password is wrong.";
+
+    /**
      * Returns how long a login with remember me lasts, as {@link Duration#parse(CharSequence)} takes it: in days, hours, minutes and seconds, without months or
      * years, e.g. {@code P30D} for 30 days. It must be at least one day, longer than a usual session, and at most one year, {@code P365D}. A value without
      * {@code #{...}} is checked when the application starts. A login with remember me, e.g. by {@link SecurityAuthenticator#login(String, String, boolean)},

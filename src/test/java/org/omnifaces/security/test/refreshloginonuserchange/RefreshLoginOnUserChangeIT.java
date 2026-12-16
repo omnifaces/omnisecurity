@@ -1,0 +1,214 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.test.refreshloginonuserchange;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.omnifaces.security.test.refreshloginonuserchange.AccountServlet.PASSWORD;
+import static org.omnifaces.security.test.refreshloginonuserchange.AccountServlet.REFUSED;
+
+import java.util.Map;
+import java.util.UUID;
+
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.spec.WebArchive;
+import org.junit.jupiter.api.Test;
+import org.omnifaces.security.test.OmniSecurityIT;
+
+/**
+ * Every request of a logged-in session finds the user again: a change of its groups applies from the next request, and a session is logged out when its user is
+ * gone, has another password hash, or has an email which is no longer verified. A password change by OmniSecurity keeps the own session logged in.
+ */
+public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
+
+    private static final String WHOAMI = "whoami";
+    private static final String NOT_LOGGED_IN = "null false";
+    private static final String NEW_PASSWORD = "other";
+    private static final String CHANGE_PAGE = "change.xhtml";
+
+    @Deployment(testable = false)
+    public static WebArchive createDeployment() {
+        return createWebArchiveWithApp(RefreshLoginOnUserChangeIT.class);
+    }
+
+    @Test
+    void addedGroupAppliesFromNextRequest() {
+        var email = newUser();
+        login(email, PASSWORD);
+        assertEquals(email + " false", whoami());
+        post("addadmin", Map.of("email", email));
+        assertEquals(email + " true", whoami());
+    }
+
+    @Test
+    void removedGroupAppliesFromNextRequest() {
+        var email = newUser();
+        post("addadmin", Map.of("email", email));
+        login(email, PASSWORD);
+        assertEquals(email + " true", whoami());
+        post("removeadmin", Map.of("email", email));
+        assertEquals(email + " false", whoami());
+    }
+
+    @Test
+    void passwordHashChangedByApplicationLogsOutEverySession() {
+        var email = newUser();
+        login(email, PASSWORD);
+        var first = browser();
+        newBrowser();
+        login(email, PASSWORD);
+        post("sethash", Map.of("email", email, "password", NEW_PASSWORD));
+        assertEquals(NOT_LOGGED_IN, whoami());
+        switchTo(first);
+        assertEquals(NOT_LOGGED_IN, whoami());
+    }
+
+    @Test
+    void passwordChangeKeepsOwnSessionAndLogsOutOtherSessions() {
+        var email = newUser();
+        login(email, PASSWORD);
+        var other = browser();
+        newBrowser();
+        login(email, PASSWORD);
+        var sessionId = cookies().get(SESSION_COOKIE);
+        assertEquals("true", post("changepassword", Map.of("current", PASSWORD, "password", NEW_PASSWORD)).body());
+        assertNotEquals(sessionId, cookies().get(SESSION_COOKIE));
+        assertEquals(email + " false", whoami());
+        switchTo(other);
+        assertEquals(NOT_LOGGED_IN, whoami());
+        newBrowser();
+        assertEquals("SEND_FAILURE", post("login", Map.of("email", email, "password", PASSWORD)).body());
+        login(email, NEW_PASSWORD);
+    }
+
+    @Test
+    void wrongCurrentPasswordChangesNothing() {
+        var email = newUser();
+        login(email, PASSWORD);
+        var other = browser();
+        newBrowser();
+        login(email, PASSWORD);
+        assertEquals("false", post("changepassword", Map.of("current", "wrong", "password", NEW_PASSWORD)).body());
+        assertEquals(email + " false", whoami());
+        switchTo(other);
+        assertEquals(email + " false", whoami());
+        newBrowser();
+        login(email, PASSWORD);
+    }
+
+    @Test
+    void passwordChangeForgetsRememberMeOfOtherDevices() {
+        var email = newUser();
+        assertEquals("SUCCESS", post("login", Map.of("email", email, "password", PASSWORD, "rememberMe", "true")).body());
+        var other = browser();
+        newBrowser();
+        login(email, PASSWORD);
+        assertEquals("true", post("changepassword", Map.of("current", PASSWORD, "password", NEW_PASSWORD)).body());
+        switchTo(other);
+        assertEquals(NOT_LOGGED_IN, whoami());
+        expireSession();
+        assertEquals(NOT_LOGGED_IN, whoami());
+    }
+
+    @Test
+    void sessionLoggedOutByNewPasswordHashLogsInAgainByRememberMe() {
+        var email = newUser();
+        assertEquals("SUCCESS", post("login", Map.of("email", email, "password", PASSWORD, "rememberMe", "true")).body());
+        var sessionId = cookies().get(SESSION_COOKIE);
+        post("sethash", Map.of("email", email, "password", NEW_PASSWORD));
+        assertEquals(email + " false", whoami());
+        assertNotEquals(sessionId, cookies().get(SESSION_COOKIE));
+        assertEquals(email + " false", whoami());
+    }
+
+    @Test
+    void passwordChangeKeepsRememberMeOfOwnDevice() {
+        var email = newUser();
+        assertEquals("SUCCESS", post("login", Map.of("email", email, "password", PASSWORD, "rememberMe", "true")).body());
+        assertEquals("true", post("changepassword", Map.of("current", PASSWORD, "password", NEW_PASSWORD)).body());
+        expireSession();
+        assertEquals(email + " false", whoami());
+    }
+
+    @Test
+    void requestLogoutEndsLogin() {
+        var email = newUser();
+        login(email, PASSWORD);
+        post("requestlogout", Map.of());
+        assertEquals(NOT_LOGGED_IN, whoami());
+    }
+
+    @Test
+    void passwordChangeNeedsLogin() {
+        assertEquals(REFUSED, post("changepassword", Map.of("current", PASSWORD, "password", NEW_PASSWORD)).body());
+    }
+
+    @Test
+    void emailWhichIsNoLongerVerifiedLogsOut() {
+        var email = newUser();
+        login(email, PASSWORD);
+        post("unverify", Map.of("email", email));
+        assertEquals(NOT_LOGGED_IN, whoami());
+    }
+
+    @Test
+    void deletedUserLogsOut() {
+        var email = newUser();
+        login(email, PASSWORD);
+        post("delete", Map.of("email", email));
+        assertEquals(NOT_LOGGED_IN, whoami());
+    }
+
+    @Test
+    void withoutRefreshSessionKeepsLoginOfLogin() {
+        post("refresh", Map.of("on", "false"));
+
+        try {
+            var email = newUser();
+            login(email, PASSWORD);
+            post("addadmin", Map.of("email", email));
+            post("sethash", Map.of("email", email, "password", NEW_PASSWORD));
+            assertEquals(email + " false", whoami());
+        }
+        finally {
+            post("refresh", Map.of("on", "true"));
+        }
+    }
+
+    @Test
+    void facesPasswordChangeShowsMessages() {
+        var email = newUser();
+        login(email, PASSWORD);
+        var body = submit(CHANGE_PAGE, Map.of("currentPassword", "wrong", "newPassword", NEW_PASSWORD), "change").body();
+        assertTrue(body.contains("The current password is wrong."), body);
+        body = submit(CHANGE_PAGE, Map.of("currentPassword", PASSWORD, "newPassword", NEW_PASSWORD), "change").body();
+        assertTrue(body.contains("Your password is changed."), body);
+        assertEquals(email + " false", whoami());
+    }
+
+    private String newUser() {
+        var email = UUID.randomUUID() + "@example.com";
+        post("create", Map.of("email", email));
+        return email;
+    }
+
+    private void login(String email, String password) {
+        assertEquals("SUCCESS", post("login", Map.of("email", email, "password", password)).body());
+    }
+
+    private String whoami() {
+        return get(WHOAMI).body();
+    }
+
+}

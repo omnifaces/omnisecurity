@@ -104,10 +104,31 @@ public abstract class OmniSecurityIT {
     private CookieManager cookies;
     private HttpClient client;
 
+    /**
+     * A browser: its cookies, and its client which sends them.
+     */
+    protected record Browser(CookieManager cookies, HttpClient client) {
+    }
+
     @BeforeEach
     public void newBrowser() {
         cookies = new CookieManager();
         client = HttpClient.newBuilder().version(Version.HTTP_1_1).cookieHandler(cookies).followRedirects(NEVER).build();
+    }
+
+    /**
+     * Returns the current browser, so that a test can switch back to it after {@link #newBrowser()}.
+     */
+    protected Browser browser() {
+        return new Browser(cookies, client);
+    }
+
+    /**
+     * Switches to the given browser.
+     */
+    protected void switchTo(Browser browser) {
+        cookies = browser.cookies();
+        client = browser.client();
     }
 
     /**

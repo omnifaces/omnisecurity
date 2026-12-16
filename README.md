@@ -4,7 +4,7 @@ Utilities which take the boilerplate out of [Jakarta Security](https://jakarta.e
 
 OmniSecurity builds on Jakarta Security and does not replace it.
 The application keeps its own user entity and its own user service.
-It lets them implement two interfaces, and OmniSecurity does the rest of the login by password or by magic link: the redirect to the login page, the return to the page which asked for login, and the hashing of passwords.
+It lets them implement at least two interfaces, and OmniSecurity does the rest of the login by password or by magic link: the redirect to the login page, the return to the page which asked for login, and the hashing of passwords.
 So the application needs no `HttpAuthenticationMechanism` and no `IdentityStore` of its own.
 
 **Status: under development.**
@@ -25,16 +25,16 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 
 | Application | Uses | Purpose |
 |---|---|---|
-| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, remember me, email verification, password reset and magic link settings; optional |
+| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, remember me, email verification, password reset and magic link settings; optional |
 | User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash |
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | hash and verify passwords by another algorithm than the built-in PBKDF2; optional |
 | Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me and links by mail |
 | Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me and links by mail |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
-| Sign-up and password change | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
-| Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, remember me, email verification, password reset, magic links; for servlets, REST and filters |
-| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, email verification, password reset, magic links, current user, messages; renamed by `beanName` |
+| Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
+| Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links; for servlets, REST and filters |
+| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, current user, messages; renamed by `beanName` |
 
 To store a password, e.g. on sign-up, inject [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) and store `hash(password)` as the password hash.
 
@@ -206,6 +206,41 @@ public class LoginResource {
 
 A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless the application adds a mechanism which writes the response itself.
 
+### Password change
+
+A logged-in user changes the password by `changePassword(currentPassword, newPassword)`.
+`changePassword` of the `#{security}` bean shows `passwordChangedMessage`, or `passwordChangeFailedMessage` when the current password is wrong.
+`changePassword` of `SecurityAuthenticator` returns whether it changed the password.
+Your user service must commit the new password hash by itself, so do not call it within a transaction of your own.
+Check the strength of the new password in the form, e.g. by Bean Validation; OmniSecurity refuses only an empty one.
+The form below lets the user type the new password twice, and checks that both are equal by `<o:validateEqual>` of [OmniFaces](https://omnifaces.org).
+
+```xml
+<h:form>
+    <h:inputSecret id="currentPassword" value="#{changeForm.currentPassword}" required="true" />
+    <h:inputSecret id="newPassword" value="#{changeForm.newPassword}" required="true" />
+    <h:inputSecret id="confirmPassword" required="true" />
+    <o:validateEqual components="newPassword confirmPassword" showMessageFor="confirmPassword" message="The new passwords are not equal." />
+    <h:message for="confirmPassword" />
+    <h:commandButton value="Change password" action="#{security.changePassword(changeForm.currentPassword, changeForm.newPassword)}" />
+</h:form>
+<h:messages globalOnly="true" />
+```
+
+It forgets every login with remember me of the user, except the one of the current device, and it also forgets all magic links of the user.
+The current session stays logged in, with a new session ID, and the other sessions of the user are logged out, see below.
+
+### Logged-in sessions
+
+Every request of a logged-in session finds the user again by `findByCallerName` of your user service.
+So a change of the groups of a user applies from the next request of each of its sessions, on every device.
+And a session is logged out on its next request when its user is gone, has another password hash, or has an email which is no longer verified while that is required.
+A password change or reset thus logs out the other sessions of the user.
+A change of the email logs out every session of the user, its own included, because the email is the caller name by default: override `getCallerName` of the user entity, and `findByCallerName`, to keep the sessions.
+This costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap.
+In a cluster, use a cache which every node sees changed, else a session on another node sees a change only once its cache entry expires.
+With `refreshLoginOnUserChange = "false"`, a session keeps the groups of its login until it is logged out or expires.
+
 ### Remember me
 
 A login with remember me lasts beyond the session.
@@ -238,8 +273,10 @@ public class ApplicationConfig {
 Let your token entity implement [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java); its javadoc shows the recommended table and JPA entity.
 Let your token service implement [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java); its javadoc shows the recommended JPA service.
 
-To make every remember me of a user stop working, e.g. after a password change, call `forgetRememberMe(user)` of `SecurityAuthenticator`.
-A session which is logged in already stays logged in.
+To make every remember me of a user stop working, e.g. when the user asks to forget all devices, call `forgetRememberMe(user)` of `SecurityAuthenticator`.
+A session which is logged in already stays logged in; to log out every session as well, change the password.
+A password reset forgets every remember me by itself, and a password change by `changePassword` every one except the one of the current device.
+When your application changes the password hash by itself, call `forgetRememberMe(user)` as well: a session which is logged out because of the new password hash would else log in again by its remember me cookie.
 
 OmniSecurity does this by the `@RememberMe` of Jakarta Security, and provides its `RememberMeIdentityStore`: the application must not have its own.
 The cookie is `JREMEMBERMEID`, `HttpOnly`, and `Secure` on a secure request.
@@ -390,10 +427,11 @@ Check the strength of the password in the form, e.g. by Bean Validation; OmniSec
 
 On success, `resetPassword` stores the hash of the new password by `updatePasswordHash`, and marks the email verified, because the link proves that the user controls it.
 It forgets every login with remember me of the user, and its magic links.
-It neither logs in nor logs out, as the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) advises: it redirects to the login page, or, when the caller is logged in, to the page which needed login, else the landing page, and shows `passwordResetMessage` there.
+It does not log in, as the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) advises: it redirects to the login page, or, when the caller is logged in, to the page which needed login, else the landing page, and shows `passwordResetMessage` there.
+A caller who is logged in as the user is logged out at once, and so goes to the login page.
 The user then logs in with the new password, which also lets the browser offer to save it.
 `passwordResetAutoLogin = "true"` lets it log in as well, but that is discouraged: the login would skip the login form, with any second factor there, so whoever can read the mail could take over the account.
-A session which is logged in on another device stays logged in until it is logged out or expires.
+Every session of the user is logged out on its next request, see [Logged-in sessions](#logged-in-sessions).
 
 Without Faces, `resetPassword(token, newPassword)` of `SecurityAuthenticator` returns whether it reset the password, and `getPasswordResetUser(token)` returns an `Optional`.
 

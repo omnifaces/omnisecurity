@@ -71,4 +71,16 @@ public class UserService implements SecurityUserStore<User> {
         findByEmail(email).orElseThrow().setEmail(newEmail);
     }
 
+    public void addGroup(String email, String group) {
+        findByEmail(email).orElseThrow().getCallerGroups().add(group);
+    }
+
+    public void removeGroup(String email, String group) {
+        findByEmail(email).orElseThrow().getCallerGroups().remove(group);
+    }
+
+    public void delete(String email) {
+        entityManager.remove(findByEmail(email).orElseThrow());
+    }
+
 }

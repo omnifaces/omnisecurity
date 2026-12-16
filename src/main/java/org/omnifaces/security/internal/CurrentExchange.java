@@ -14,6 +14,7 @@ package org.omnifaces.security.internal;
 
 import java.io.IOException;
 import java.util.EnumSet;
+import java.util.Optional;
 import java.util.Set;
 
 import jakarta.servlet.DispatcherType;
@@ -88,6 +89,15 @@ public final class CurrentExchange extends HttpFilter {
      */
     public static HttpServletRequest request() {
         return current().request();
+    }
+
+    /**
+     * Returns the request of the current thread, if it handles one.
+     *
+     * @return The request of the current thread, if any.
+     */
+    public static Optional<HttpServletRequest> findRequest() {
+        return Optional.ofNullable(CURRENT.get()).map(Exchange::request);
     }
 
     /**

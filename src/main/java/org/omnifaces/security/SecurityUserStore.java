@@ -67,8 +67,9 @@ public interface SecurityUserStore<U extends SecurityUser> {
 
     /**
      * Returns the user with the given caller name. OmniSecurity calls this to obtain the logged-in user, see {@link SecurityAuthenticator#getUser()}, with the
-     * name which {@link SecurityUser#getCallerName()} returned at login. The default returns {@link #findByEmail(String)}, matching the default of
-     * {@link SecurityUser#getCallerName()}. Override both or neither.
+     * name which {@link SecurityUser#getCallerName()} returned at login, and with {@link SecurityConfig#refreshLoginOnUserChange()} on every request of a
+     * logged-in session: keep it fast, e.g. by a second-level cache of the user entity, which in a cluster every node must see changed. The default returns
+     * {@link #findByEmail(String)}, matching the default of {@link SecurityUser#getCallerName()}. Override both or neither.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *

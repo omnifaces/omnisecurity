@@ -196,6 +196,19 @@ public class PasswordResetIT extends OmniSecurityIT {
     }
 
     @Test
+    void resetByCallerLoggedInAsUserLogsOutAndRedirectsToLoginPageWithMessage() {
+        var email = signUp(true);
+        assertEquals(SUCCESS, login(email, PASSWORD));
+        var page = RESET_PAGE + "?" + TOKEN_PARAMETER + tokenOf(createLink(LinkKind.PASSWORD_RESET, email));
+        var response = submit(page, Map.of("password", NEW_PASSWORD), "reset");
+        assertEquals(302, response.statusCode(), response.body());
+        assertEquals("/" + LOGIN_PAGE, redirectPath(response));
+        var body = get(LOGIN_PAGE).body();
+        assertTrue(body.contains(RESET_MESSAGE), body);
+        assertEquals(302, get(WHOAMI).statusCode());
+    }
+
+    @Test
     void ajaxButtonOnResetPageResetsAndRedirectsToLoginPageWithMessage() {
         var email = signUp(true);
         var page = RESET_PAGE + "?" + TOKEN_PARAMETER + tokenOf(createLink(LinkKind.PASSWORD_RESET, email));

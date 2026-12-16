@@ -34,9 +34,10 @@ public class SecurityPasswords {
     }
 
     /**
-     * Returns a new hash of the given password. Use it to store a password, e.g. on sign-up or on a change of password: store the hash, so that
-     * {@link SecurityUser#getPasswordHash()} returns it. Never pass the hash to {@link SecurityAuthenticator#login(String, String)}: that takes the password as
-     * the user typed it.
+     * Returns a new hash of the given password. Use it to store a password, e.g. on sign-up: store the hash, so that {@link SecurityUser#getPasswordHash()}
+     * returns it. A logged-in user changes the password by {@link SecurityAuthenticator#changePassword(String, String)}; when the application changes the hash
+     * by itself, it also calls {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}. Never pass the hash to
+     * {@link SecurityAuthenticator#login(String, String)}: that takes the password as the user typed it.
      *
      * @param password The password as the user typed it.
      * @return A new hash of the given password.
