@@ -22,10 +22,10 @@ import org.omnifaces.security.SecurityAuthenticator;
 
 /**
  * Handles a request which opens a link with a token, see {@link TokenLinks#kindOf(HttpServletRequest)}. It keeps the token out of the {@code Referer} of other
- * sites, and forbids any page, also of the application, to show the page in a frame, so that its button cannot be clicked through a disguise. With a direct
- * magic link and a valid token, it logs in by {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}. With an invalid token, the page renders, and a
- * caller who is logged in stays logged in, unless the same link is used up at the same time. {@link CurrentExchange} calls it on every request, before the
- * declared filters, so it runs also when the caller is logged in already.
+ * sites, and forbids any page, also of the application, to show the page in a frame, so that its button cannot be clicked through a disguise. With
+ * {@code magicLinkAutoLogin} and a valid magic link token, it logs in by {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}. With an invalid
+ * token, the page renders, and a caller who is logged in stays logged in, unless the same link is used up at the same time. {@link CurrentExchange} calls it on
+ * every request, before the declared filters, so it runs also when the caller is logged in already.
  */
 final class LinkOpener {
 
@@ -47,7 +47,7 @@ final class LinkOpener {
      *
      * @param request The request.
      * @param response The response.
-     * @return Whether the response is handled: logged in by a direct magic link, and redirected.
+     * @return Whether the response is handled: logged in by a magic link with {@code magicLinkAutoLogin}, and redirected.
      * @throws IOException When the redirect fails.
      */
     static boolean open(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -64,14 +64,12 @@ final class LinkOpener {
 
         var settings = SecuritySettings.of(request.getServletContext());
 
-        if (kind.get() != LinkKind.MAGIC_LINK || !settings.isMagicLinkDirect()) {
+        if (kind.get() != LinkKind.MAGIC_LINK || !settings.isMagicLinkAutoLogin()) {
             return false;
         }
 
         var token = request.getParameter(settings.getTokenParameter());
-        var cdi = CDI.current();
-        return cdi.select(TokenLinks.class).get().find(LinkKind.MAGIC_LINK, token).filter(user -> !UnverifiedLogin.refuses(request, user)).isPresent()
-            && cdi.select(SecurityAuthenticator.class).get().loginByMagicLinkAndRedirect(token);
+        return CDI.current().select(SecurityAuthenticator.class).get().loginByMagicLinkAndRedirect(token);
     }
 
 }

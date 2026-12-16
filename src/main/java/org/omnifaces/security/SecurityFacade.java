@@ -47,8 +47,9 @@ public class SecurityFacade {
     private SecurityAuthenticator authenticator;
 
     private SecurityUser user;
-    private final LinkUser magicLinkUser = new LinkUser();
     private final LinkUser emailVerificationUser = new LinkUser();
+    private final LinkUser passwordResetUser = new LinkUser();
+    private final LinkUser magicLinkUser = new LinkUser();
 
     /**
      * The user of the last token which was looked up, so that a page looks a token up once per request.
@@ -115,6 +116,106 @@ public class SecurityFacade {
     }
 
     /**
+     * Returns the user who was logged in when this bean was first used in this request.
+     *
+     * @return The logged-in user, or {@code null} when not logged in.
+     */
+    public SecurityUser getUser() {
+        return user;
+    }
+
+    /**
+     * Logs out, invalidates the session, and redirects to the configured {@link SecurityConfig#logoutPage()}.
+     *
+     * @throws IOException When the redirect fails.
+     */
+    public void logout() throws IOException {
+        authenticator.logoutAndRedirect();
+    }
+
+    /**
+     * Sends an email verification link to the user with the given email, see {@link SecurityAuthenticator#sendEmailVerification(String)}, and adds the
+     * configured {@link SecurityConfig#emailVerificationSentMessage()} as a global info message, whether the email is registered and not verified yet or not.
+     *
+     * @param email The email, in any case and with any surrounding whitespace.
+     */
+    public void sendEmailVerification(String email) {
+        authenticator.sendEmailVerification(email);
+        addGlobalMessage(false, settings().getEmailVerificationSentMessage());
+    }
+
+    /**
+     * Returns the user whose email the given email verification token verifies, when it is valid, without using it up, see
+     * {@link SecurityAuthenticator#getEmailVerificationUser(String)}. It looks the token up once per request.
+     *
+     * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#emailVerificationPage()}.
+     * @return The user whose email the given token verifies, or {@code null} when the token is unknown, used or expired.
+     */
+    public SecurityUser getEmailVerificationUser(String token) {
+        return emailVerificationUser.find(token, authenticator::getEmailVerificationUser);
+    }
+
+    /**
+     * Verifies the email by the token of an email verification link, see {@link SecurityAuthenticator#verifyEmail(String)}. By default, it neither logs in nor
+     * logs out; with {@link SecurityConfig#emailVerificationAutoLogin()}, which is discouraged, it also logs in. On success, it adds the configured
+     * {@link SecurityConfig#emailVerifiedMessage()} as a global info message, keeps it in the flash, and redirects to the {@link SecurityConfig#loginPage()},
+     * or as {@link #login(String, String)} does when logged in. On failure, it does nothing more: the page tells by {@link #getEmailVerificationUser(String)}
+     * that the link is used or expired.
+     *
+     * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#emailVerificationPage()}.
+     * @throws IOException When the redirect fails.
+     */
+    public void verifyEmail(String token) throws IOException {
+        if (authenticator.verifyEmail(token)) {
+            redirectAfterLink(settings().getEmailVerifiedMessage());
+        }
+    }
+
+    /**
+     * Sends a password reset link to the user with the given email, see {@link SecurityAuthenticator#sendPasswordReset(String)}, and adds the configured
+     * {@link SecurityConfig#passwordResetSentMessage()} as a global info message, whether the email is registered or not.
+     *
+     * @param email The email, in any case and with any surrounding whitespace.
+     */
+    public void sendPasswordReset(String email) {
+        authenticator.sendPasswordReset(email);
+        addGlobalMessage(false, settings().getPasswordResetSentMessage());
+    }
+
+    /**
+     * Returns the user whose password the given password reset token resets, when it is valid, without using it up, see
+     * {@link SecurityAuthenticator#getPasswordResetUser(String)}. It looks the token up once per request.
+     *
+     * @param token The token of the password reset link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#passwordResetPage()}.
+     * @return The user whose password the given token resets, or {@code null} when the token is unknown, used or expired.
+     */
+    public SecurityUser getPasswordResetUser(String token) {
+        return passwordResetUser.find(token, authenticator::getPasswordResetUser);
+    }
+
+    /**
+     * Sets the new password by the token of a password reset link, see {@link SecurityAuthenticator#resetPassword(String, String)}. By default, it neither logs
+     * in nor logs out; with {@link SecurityConfig#passwordResetAutoLogin()}, which is discouraged, it also logs in. On success, it adds the configured
+     * {@link SecurityConfig#passwordResetMessage()} as a global info message, keeps it in the flash, and redirects to the {@link SecurityConfig#loginPage()},
+     * or as {@link #login(String, String)} does when logged in. On failure, it does nothing more: the page tells by {@link #getPasswordResetUser(String)} that
+     * the link is used or expired.
+     *
+     * @param token The token of the password reset link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#passwordResetPage()}.
+     * @param newPassword The new password as the user typed it; let the form require it and check its strength.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalArgumentException When the password is {@code null} or empty.
+     */
+    public void resetPassword(String token, String newPassword) throws IOException {
+        if (authenticator.resetPassword(token, newPassword)) {
+            redirectAfterLink(settings().getPasswordResetMessage());
+        }
+    }
+
+    /**
      * Sends a magic link to the user with the given email, see {@link SecurityAuthenticator#sendMagicLink(String)}, and adds the configured
      * {@link SecurityConfig#magicLinkSentMessage()} as a global info message, whether the email is registered or not.
      *
@@ -149,70 +250,15 @@ public class SecurityFacade {
         }
     }
 
-    /**
-     * Sends an email verification link to the user with the given email, see {@link SecurityAuthenticator#sendEmailVerification(String)}, and adds the
-     * configured {@link SecurityConfig#emailVerificationSentMessage()} as a global info message, whether the email is registered and not verified yet or not.
-     *
-     * @param email The email, in any case and with any surrounding whitespace.
-     */
-    public void sendEmailVerification(String email) {
-        authenticator.sendEmailVerification(email);
-        addGlobalMessage(false, settings().getEmailVerificationSentMessage());
-    }
+    // Helpers ---------------------------------------------------------------------------------------------------------
 
-    /**
-     * Returns the user whose email the given email verification token verifies, when it is valid, without using it up, see
-     * {@link SecurityAuthenticator#getEmailVerificationUser(String)}. It looks the token up once per request.
-     *
-     * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
-     * {@link SecurityConfig#emailVerificationPage()}.
-     * @return The user whose email the given token verifies, or {@code null} when the token is unknown, used or expired.
-     */
-    public SecurityUser getEmailVerificationUser(String token) {
-        return emailVerificationUser.find(token, authenticator::getEmailVerificationUser);
-    }
-
-    /**
-     * Verifies the email by the token of an email verification link, see {@link SecurityAuthenticator#verifyEmail(String)}. It neither logs in nor logs out. On
-     * success, it adds the configured {@link SecurityConfig#emailVerifiedMessage()} as a global info message, keeps it in the flash, and redirects to the
-     * {@link SecurityConfig#loginPage()}, or to the {@link SecurityConfig#landingPage()} when logged in. On failure, it does nothing more: the page tells by
-     * {@link #getEmailVerificationUser(String)} that the link is used or expired.
-     *
-     * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
-     * {@link SecurityConfig#emailVerificationPage()}.
-     * @throws IOException When the redirect fails.
-     */
-    public void verifyEmail(String token) throws IOException {
-        if (!authenticator.verifyEmail(token)) {
-            return;
-        }
-
-        addGlobalMessage(false, settings().getEmailVerifiedMessage());
+    private static void redirectAfterLink(String message) throws IOException {
+        addGlobalMessage(false, message);
         var flash = FacesContext.getCurrentInstance().getExternalContext().getFlash();
         flash.setKeepMessages(true);
         flash.setRedirect(true);
-        SecurityAuthenticator.redirectAfterEmailVerification();
+        SecurityAuthenticator.redirectAfterLink();
     }
-
-    /**
-     * Returns the user who was logged in when this bean was first used in this request.
-     *
-     * @return The logged-in user, or {@code null} when not logged in.
-     */
-    public SecurityUser getUser() {
-        return user;
-    }
-
-    /**
-     * Logs out, invalidates the session, and redirects to the configured {@link SecurityConfig#logoutPage()}.
-     *
-     * @throws IOException When the redirect fails.
-     */
-    public void logout() throws IOException {
-        authenticator.logoutAndRedirect();
-    }
-
-    // Helpers ---------------------------------------------------------------------------------------------------------
 
     private static void addLoginFailedMessage() {
         addGlobalMessage(true, settings().getLoginFailedMessage());

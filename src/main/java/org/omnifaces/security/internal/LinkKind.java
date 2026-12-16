@@ -14,41 +14,24 @@ package org.omnifaces.security.internal;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.function.Supplier;
 
 import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityMailer;
+import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityTokenType;
 import org.omnifaces.security.SecurityUser;
 import org.omnifaces.security.SecurityUserStore;
 
 /**
- * A kind of link with a one-time token, which OmniSecurity mails: its token type, the attributes of its page and max age, and how it is mailed.
+ * A kind of link with a one-time token, which OmniSecurity mails: its token type, the attributes of its page, max age and login, and how it is mailed.
  */
 public enum LinkKind {
 
-    /** A magic link, which logs in, and therefore goes only to a user whose email is verified, or need not be. */
-    MAGIC_LINK(SecurityTokenType.MAGIC_LINK, true, "magicLinkPage", "magicLinkMaxAge", Duration.ofMinutes(1), Duration.ofDays(1)) {
-
-        @Override
-        boolean isFor(SecurityUser user, boolean emailVerificationRequired) {
-            return user.isEmailVerified() || !emailVerificationRequired;
-        }
-
-        @Override
-        void onVerify(SecurityUserStore<SecurityUser> userStore, SecurityUser user) {
-            // A magic link only logs in.
-        }
-
-        @Override
-        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link) {
-            mailer.sendMagicLink(user, link);
-        }
-
-    },
-
     /** An email verification link, which verifies the email, and therefore goes only to a user whose email is not verified yet. */
     EMAIL_VERIFICATION(
-        SecurityTokenType.EMAIL_VERIFICATION, false, "emailVerificationPage", "emailVerificationMaxAge", Duration.ofMinutes(1), Duration.ofDays(7)
+        SecurityTokenType.EMAIL_VERIFICATION, false, "emailVerificationPage", "emailVerificationMaxAge", "emailVerificationAutoLogin", Duration.ofMinutes(1),
+        Duration.ofDays(7)
     ) {
 
         @Override
@@ -57,10 +40,8 @@ public enum LinkKind {
         }
 
         @Override
-        void onVerify(SecurityUserStore<SecurityUser> userStore, SecurityUser user) {
-            if (!user.isEmailVerified()) {
-                userStore.markEmailVerified(user);
-            }
+        void onVerify(Use use, SecurityUser user) {
+            markEmailVerified(use, user);
         }
 
         @Override
@@ -68,20 +49,85 @@ public enum LinkKind {
             mailer.sendEmailVerification(user, link);
         }
 
+    },
+
+    /**
+     * A password reset link, which sets a new password, and therefore goes to every user: it is also how a user whose email is not verified recovers. Its use
+     * proves that the user controls the email, so it verifies the email too. It forgets every login with remember me and every magic link of the user.
+     */
+    PASSWORD_RESET(
+        SecurityTokenType.PASSWORD_RESET, false, "passwordResetPage", "passwordResetMaxAge", "passwordResetAutoLogin", Duration.ofMinutes(1), Duration.ofDays(1)
+    ) {
+
+        @Override
+        boolean isFor(SecurityUser user, boolean emailVerificationRequired) {
+            return true;
+        }
+
+        @Override
+        void onVerify(Use use, SecurityUser user) {
+            use.userStore().updatePasswordHash(user, use.passwordHash().get());
+            markEmailVerified(use, user);
+            RememberMeStore.forget(use.tokenStore(), user);
+            use.tokenStore().deleteStale(user, SecurityTokenType.MAGIC_LINK);
+        }
+
+        @Override
+        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link) {
+            mailer.sendPasswordReset(user, link);
+        }
+
+    },
+
+    /** A magic link, which logs in, and therefore goes only to a user whose email is verified, or need not be. */
+    MAGIC_LINK(SecurityTokenType.MAGIC_LINK, true, "magicLinkPage", "magicLinkMaxAge", null, Duration.ofMinutes(1), Duration.ofDays(1)) {
+
+        @Override
+        boolean isFor(SecurityUser user, boolean emailVerificationRequired) {
+            return user.isEmailVerified() || !emailVerificationRequired;
+        }
+
+        @Override
+        void onVerify(Use use, SecurityUser user) {
+            // A magic link only logs in.
+        }
+
+        @Override
+        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link) {
+            mailer.sendMagicLink(user, link);
+        }
+
     };
 
+    /**
+     * What {@link LinkKind#onVerify(Use, SecurityUser)} works with: the stores of the application, and the hash of the new password, which is computed only
+     * when needed.
+     *
+     * @param userStore The user store of the application.
+     * @param tokenStore The token store of the application.
+     * @param passwordHash The hash of the new password, for {@link LinkKind#PASSWORD_RESET}.
+     */
+    record Use(SecurityUserStore<SecurityUser> userStore, SecurityTokenStore<SecurityUser> tokenStore, Supplier<String> passwordHash) {
+    }
+
     private final SecurityTokenType tokenType;
-    private final boolean logsIn;
+    private final boolean needsVerifiedEmail;
     private final String pageAttribute;
     private final String maxAgeAttribute;
+    private final String loginAttribute;
     private final Duration minMaxAge;
     private final Duration maxMaxAge;
 
-    LinkKind(SecurityTokenType tokenType, boolean logsIn, String pageAttribute, String maxAgeAttribute, Duration minMaxAge, Duration maxMaxAge) {
+    LinkKind(
+        SecurityTokenType tokenType, boolean needsVerifiedEmail, String pageAttribute, String maxAgeAttribute, String loginAttribute, Duration minMaxAge,
+        Duration maxMaxAge
+    )
+    {
         this.tokenType = tokenType;
-        this.logsIn = logsIn;
+        this.needsVerifiedEmail = needsVerifiedEmail;
         this.pageAttribute = pageAttribute;
         this.maxAgeAttribute = maxAgeAttribute;
+        this.loginAttribute = loginAttribute;
         this.minMaxAge = minMaxAge;
         this.maxMaxAge = maxMaxAge;
     }
@@ -91,10 +137,11 @@ public enum LinkKind {
     }
 
     /**
-     * Returns whether a link of this kind logs in, so that {@link SecurityConfig#emailVerificationRequired()} applies to it.
+     * Returns whether a link of this kind needs a verified email, so that {@link SecurityConfig#emailVerificationRequired()} applies to it. A link of another
+     * kind verifies the email itself.
      */
-    boolean logsIn() {
-        return logsIn;
+    boolean needsVerifiedEmail() {
+        return needsVerifiedEmail;
     }
 
     String pageAttribute() {
@@ -103,6 +150,13 @@ public enum LinkKind {
 
     String maxAgeAttribute() {
         return maxAgeAttribute;
+    }
+
+    /**
+     * Returns the attribute which tells whether a link of this kind logs in, or {@code null} when it always logs in.
+     */
+    String loginAttribute() {
+        return loginAttribute;
     }
 
     Duration minMaxAge() {
@@ -119,13 +173,21 @@ public enum LinkKind {
     abstract boolean isFor(SecurityUser user, boolean emailVerificationRequired);
 
     /**
-     * Acts on the use of a valid token of this kind of the given user, before the token is deleted.
+     * Acts on the use of a valid token of this kind of the given user, after the token is claimed by its deletion; when it throws, the token is stored again.
      */
-    abstract void onVerify(SecurityUserStore<SecurityUser> userStore, SecurityUser user);
+    abstract void onVerify(Use use, SecurityUser user);
 
     /**
      * Mails the given link of this kind to the given user by the given mailer.
      */
     abstract void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link);
+
+    // Helpers ---------------------------------------------------------------------------------------------------------
+
+    private static void markEmailVerified(Use use, SecurityUser user) {
+        if (!user.isEmailVerified()) {
+            use.userStore().markEmailVerified(user);
+        }
+    }
 
 }

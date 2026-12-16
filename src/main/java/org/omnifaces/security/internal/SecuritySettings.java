@@ -54,12 +54,13 @@ public final class SecuritySettings {
     private static final String INVALID_MAX_AGE = "@SecurityConfig(%s) must be a duration in days, hours, minutes and seconds, such as %s, of at least %d"
         + " and at most %d seconds: %s";
     private static final String EXAMPLE_BASE_URL = "https://example.com/app";
-    private static final String MISSING_BASE_URL = "Magic links and email verification links need @SecurityConfig(baseURL): "
+    private static final String MISSING_BASE_URL = "Email verification links, password reset links and magic links need @SecurityConfig(baseURL): "
         + "the absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
     private static final String INVALID_BASE_URL = "@SecurityConfig(baseURL) must be an absolute http or https URL without query, fragment or user info, such as "
         + EXAMPLE_BASE_URL + ": %s";
-    private static final String NO_BASE_URL = "@SecurityConfig(baseURL) is not set, so no magic link and no email verification link can be created, and a user"
-        + " whose email is not verified cannot log in unless emailVerificationRequired is false. Set it to the absolute URL of the application, such as "
+    private static final String NO_BASE_URL = "@SecurityConfig(baseURL) is not set, so no email verification link, no password reset link and no magic link"
+        + " can be created, and a user whose email is not verified cannot log in unless emailVerificationRequired is false. Set it to the absolute URL of the"
+        + " application, such as "
         + EXAMPLE_BASE_URL + ".";
     private static final String HTTP_BASE_URL = "@SecurityConfig(baseURL) is http on a host which is not local, so links go out without TLS: %s";
     private static final String INVALID_PAGE = "@SecurityConfig(%s) must be a normalized path which starts with one slash, without fragment: %s";
@@ -85,18 +86,20 @@ public final class SecuritySettings {
      */
     private record Expressions(
         Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage,
-        Expression rememberMeMaxAge, Expression baseURL,
-        Expression tokenParameter,
-        Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkDirect,
+        Expression rememberMeMaxAge,
+        Expression baseURL, Expression tokenParameter,
         Expression emailVerificationRequired, Expression emailVerificationPage, Expression emailVerificationMaxAge, Expression emailVerificationSentMessage,
-        Expression emailVerifiedMessage, Expression emailNotVerifiedMessage
+        Expression emailVerifiedMessage, Expression emailNotVerifiedMessage, Expression emailVerificationAutoLogin,
+        Expression passwordResetPage, Expression passwordResetMaxAge, Expression passwordResetSentMessage, Expression passwordResetMessage,
+        Expression passwordResetAutoLogin,
+        Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkAutoLogin
     ) {
     }
 
     /**
      * The attributes of {@link SecurityConfig} of a {@link LinkKind}.
      */
-    private record LinkExpressions(Expression page, Expression maxAge, String defaultMaxAge) {
+    private record LinkExpressions(Expression page, Expression maxAge, String defaultMaxAge, Expression login) {
     }
 
     private final ClassLoader classLoader;
@@ -172,16 +175,22 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.rememberMeMaxAge(), el),
             ExpressionResolver.parse(config.baseURL(), el),
             ExpressionResolver.parse(config.tokenParameter(), el),
-            ExpressionResolver.parse(config.magicLinkPage(), el),
-            ExpressionResolver.parse(config.magicLinkMaxAge(), el),
-            ExpressionResolver.parse(config.magicLinkSentMessage(), el),
-            ExpressionResolver.parse(config.magicLinkDirect(), el),
             ExpressionResolver.parse(config.emailVerificationRequired(), el),
             ExpressionResolver.parse(config.emailVerificationPage(), el),
             ExpressionResolver.parse(config.emailVerificationMaxAge(), el),
             ExpressionResolver.parse(config.emailVerificationSentMessage(), el),
             ExpressionResolver.parse(config.emailVerifiedMessage(), el),
-            ExpressionResolver.parse(config.emailNotVerifiedMessage(), el)
+            ExpressionResolver.parse(config.emailNotVerifiedMessage(), el),
+            ExpressionResolver.parse(config.emailVerificationAutoLogin(), el),
+            ExpressionResolver.parse(config.passwordResetPage(), el),
+            ExpressionResolver.parse(config.passwordResetMaxAge(), el),
+            ExpressionResolver.parse(config.passwordResetSentMessage(), el),
+            ExpressionResolver.parse(config.passwordResetMessage(), el),
+            ExpressionResolver.parse(config.passwordResetAutoLogin(), el),
+            ExpressionResolver.parse(config.magicLinkPage(), el),
+            ExpressionResolver.parse(config.magicLinkMaxAge(), el),
+            ExpressionResolver.parse(config.magicLinkSentMessage(), el),
+            ExpressionResolver.parse(config.magicLinkAutoLogin(), el)
         );
     }
 
@@ -238,8 +247,14 @@ public final class SecuritySettings {
         }
 
         for (var kind : LinkKind.values()) {
-            if (!linkExpressions(resolved, kind).maxAge().hasEL()) {
+            var expressions = linkExpressions(resolved, kind);
+
+            if (!expressions.maxAge().hasEL()) {
                 getLinkMaxAge(kind);
+            }
+
+            if (expressions.login() != null && !expressions.login().hasEL()) {
+                isLinkAutoLogin(kind);
             }
         }
 
@@ -260,12 +275,12 @@ public final class SecuritySettings {
 
         checkTokenParameter();
 
-        if (!resolved.magicLinkDirect().hasEL()) {
-            isMagicLinkDirect();
-        }
-
         if (!resolved.emailVerificationRequired().hasEL()) {
             isEmailVerificationRequired();
+        }
+
+        if (!resolved.magicLinkAutoLogin().hasEL()) {
+            isMagicLinkAutoLogin();
         }
     }
 
@@ -336,6 +351,15 @@ public final class SecuritySettings {
     String getLoginFailedMessage(Function<String, Object> el) {
         var message = expressions().loginFailedMessage();
         return loginFailedMessage(() -> message.evaluate(el));
+    }
+
+    /**
+     * Returns the {@link SecurityConfig#passwordHashIterations()}.
+     *
+     * @return The {@link SecurityConfig#passwordHashIterations()}.
+     */
+    int getPasswordHashIterations() {
+        return config.passwordHashIterations();
     }
 
     /**
@@ -417,8 +441,8 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns the evaluated page which a link of the given kind opens: {@link SecurityConfig#magicLinkPage()} or
-     * {@link SecurityConfig#emailVerificationPage()}, else the {@link SecurityConfig#loginPage()}.
+     * Returns the evaluated page which a link of the given kind opens: {@link SecurityConfig#emailVerificationPage()},
+     * {@link SecurityConfig#passwordResetPage()} or {@link SecurityConfig#magicLinkPage()}, else the {@link SecurityConfig#loginPage()}.
      *
      * @param kind The kind of link.
      * @return The evaluated page which a link of the given kind opens.
@@ -429,7 +453,8 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns how long a link of the given kind works: {@link SecurityConfig#magicLinkMaxAge()} or {@link SecurityConfig#emailVerificationMaxAge()}.
+     * Returns how long a link of the given kind works: {@link SecurityConfig#emailVerificationMaxAge()}, {@link SecurityConfig#passwordResetMaxAge()} or
+     * {@link SecurityConfig#magicLinkMaxAge()}.
      *
      * @param kind The kind of link.
      * @return How long a link of the given kind works.
@@ -438,6 +463,19 @@ public final class SecuritySettings {
     Duration getLinkMaxAge(LinkKind kind) {
         var expressions = linkExpressions(expressions(), kind);
         return parseMaxAge(kind.maxAgeAttribute(), expressions.defaultMaxAge(), expressions.maxAge().evaluate(), kind.minMaxAge(), kind.maxMaxAge());
+    }
+
+    /**
+     * Returns whether the use of a link of the given kind logs in: always for a magic link, else by {@link SecurityConfig#emailVerificationAutoLogin()} or
+     * {@link SecurityConfig#passwordResetAutoLogin()}.
+     *
+     * @param kind The kind of link.
+     * @return Whether the use of a link of the given kind logs in.
+     * @throws IllegalStateException When the configured value is not {@code true} or {@code false}.
+     */
+    boolean isLinkAutoLogin(LinkKind kind) {
+        var login = linkExpressions(expressions(), kind).login();
+        return login == null || parseBoolean(kind.loginAttribute(), login.evaluate());
     }
 
     /**
@@ -466,24 +504,6 @@ public final class SecuritySettings {
 
     private URI getLinkPageURI(LinkKind kind) {
         return parsePage(kind.pageAttribute(), getLinkPage(kind));
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#magicLinkSentMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#magicLinkSentMessage()}.
-     */
-    public String getMagicLinkSentMessage() {
-        return message("magicLinkSentMessage", expressions().magicLinkSentMessage()::evaluate, DEFAULTS.magicLinkSentMessage());
-    }
-
-    /**
-     * Returns whether opening a magic link logs in by itself, see {@link SecurityConfig#magicLinkDirect()}.
-     *
-     * @return Whether opening a magic link logs in by itself.
-     */
-    boolean isMagicLinkDirect() {
-        return parseBoolean("magicLinkDirect", expressions().magicLinkDirect().evaluate());
     }
 
     /**
@@ -524,12 +544,40 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns the {@link SecurityConfig#passwordHashIterations()}.
+     * Returns the evaluated {@link SecurityConfig#passwordResetSentMessage()}. When evaluating fails, it returns the default, and logs a warning the first
+     * time.
      *
-     * @return The {@link SecurityConfig#passwordHashIterations()}.
+     * @return The evaluated {@link SecurityConfig#passwordResetSentMessage()}.
      */
-    int getPasswordHashIterations() {
-        return config.passwordHashIterations();
+    public String getPasswordResetSentMessage() {
+        return message("passwordResetSentMessage", expressions().passwordResetSentMessage()::evaluate, DEFAULTS.passwordResetSentMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#passwordResetMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#passwordResetMessage()}.
+     */
+    public String getPasswordResetMessage() {
+        return message("passwordResetMessage", expressions().passwordResetMessage()::evaluate, DEFAULTS.passwordResetMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#magicLinkSentMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#magicLinkSentMessage()}.
+     */
+    public String getMagicLinkSentMessage() {
+        return message("magicLinkSentMessage", expressions().magicLinkSentMessage()::evaluate, DEFAULTS.magicLinkSentMessage());
+    }
+
+    /**
+     * Returns whether opening a magic link logs in by itself, see {@link SecurityConfig#magicLinkAutoLogin()}.
+     *
+     * @return Whether opening a magic link logs in by itself.
+     */
+    boolean isMagicLinkAutoLogin() {
+        return parseBoolean("magicLinkAutoLogin", expressions().magicLinkAutoLogin().evaluate());
     }
 
     /**
@@ -580,9 +628,13 @@ public final class SecuritySettings {
 
     private static LinkExpressions linkExpressions(Expressions resolved, LinkKind kind) {
         return switch (kind) {
-            case MAGIC_LINK -> new LinkExpressions(resolved.magicLinkPage(), resolved.magicLinkMaxAge(), DEFAULTS.magicLinkMaxAge());
-            case EMAIL_VERIFICATION ->
-                new LinkExpressions(resolved.emailVerificationPage(), resolved.emailVerificationMaxAge(), DEFAULTS.emailVerificationMaxAge());
+            case EMAIL_VERIFICATION -> new LinkExpressions(
+                resolved.emailVerificationPage(), resolved.emailVerificationMaxAge(), DEFAULTS.emailVerificationMaxAge(), resolved.emailVerificationAutoLogin()
+            );
+            case PASSWORD_RESET -> new LinkExpressions(
+                resolved.passwordResetPage(), resolved.passwordResetMaxAge(), DEFAULTS.passwordResetMaxAge(), resolved.passwordResetAutoLogin()
+            );
+            case MAGIC_LINK -> new LinkExpressions(resolved.magicLinkPage(), resolved.magicLinkMaxAge(), DEFAULTS.magicLinkMaxAge(), null);
         };
     }
 

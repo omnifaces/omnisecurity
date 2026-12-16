@@ -31,7 +31,7 @@ public class HandlerIT extends OmniSecurityIT {
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        return createWebArchive(HandlerIT.class);
+        return createWebArchiveWithApp(HandlerIT.class);
     }
 
     @Test
@@ -54,6 +54,12 @@ public class HandlerIT extends OmniSecurityIT {
     @Test
     void facesLoginWhichMechanismContinuesRendersNothing() {
         assertContinuedElsewhere(submit("login.xhtml", Map.of("email", TestMechanism.CONTINUE), "login"));
+    }
+
+    @Test
+    void facesPasswordResetWithLoginWhichMechanismContinuesRendersNothing() {
+        var token = tokenOf(post("resetlink", Map.of("email", "reset@example.com")).body());
+        assertContinuedElsewhere(submit("reset.xhtml?" + TOKEN_PARAMETER + token, Map.of(), "reset"));
     }
 
     private void assertContinuedElsewhere(HttpResponse<String> response) {

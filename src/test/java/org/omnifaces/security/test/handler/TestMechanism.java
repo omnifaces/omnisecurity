@@ -23,6 +23,8 @@ import jakarta.security.enterprise.credential.UsernamePasswordCredential;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.omnifaces.security.internal.LinkCredential;
+
 /**
  * Lets the container activate Jakarta Security, which it does only when the application has a mechanism. It redirects a login by {@link #CONTINUE} elsewhere,
  * by a committed response which still shows what the caller writes after it; else it does nothing.
@@ -36,7 +38,9 @@ public class TestMechanism implements HttpAuthenticationMechanism {
 
     @Override
     public AuthenticationStatus validateRequest(HttpServletRequest request, HttpServletResponse response, HttpMessageContext context) {
-        if (context.getAuthParameters().getCredential() instanceof UsernamePasswordCredential credential && CONTINUE.equals(credential.getCaller())) {
+        var credential = context.getAuthParameters().getCredential();
+
+        if (credential instanceof LinkCredential || credential instanceof UsernamePasswordCredential password && CONTINUE.equals(password.getCaller())) {
             response.setStatus(HttpServletResponse.SC_FOUND);
             response.setHeader(LOCATION, request.getContextPath() + ELSEWHERE);
             flush(response);

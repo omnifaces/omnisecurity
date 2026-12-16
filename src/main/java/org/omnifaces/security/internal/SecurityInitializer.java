@@ -12,8 +12,11 @@
  */
 package org.omnifaces.security.internal;
 
+import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
@@ -39,6 +42,7 @@ public class SecurityInitializer implements ServletContainerInitializer {
         + " On TomEE, leave metadata-complete out of web.xml.";
     private static final String OWN_REMEMBER_ME_STORE = "OmniSecurity provides the RememberMeIdentityStore for remember me."
         + " Remove the one of the application: %s";
+    private static final String MULTIPLE_CONFIGS = "There must be at most one class annotated with @SecurityConfig, found: ";
     private static final String ALL_URLS = "/*";
     private static final boolean BEFORE_DECLARED_FILTERS = false;
     private static final boolean AFTER_DECLARED_FILTERS = true;
@@ -95,26 +99,32 @@ public class SecurityInitializer implements ServletContainerInitializer {
 
     @Override
     public void onStartup(Set<Class<?>> classes, ServletContext servletContext) {
-        SecurityConfig config = null;
-
-        for (var type : classes == null ? Set.<Class<?>>of() : classes) {
-            var annotation = type.getAnnotation(SecurityConfig.class);
-
-            if (annotation != null && type != SecuritySettings.Defaults.class) {
-                if (config != null) {
-                    throw new IllegalStateException("There must be at most one class annotated with @SecurityConfig, found another one on " + type.getName());
-                }
-
-                config = annotation;
-            }
-        }
-
-        servletContext.addListener(new Lifecycle(SecuritySettings.register(servletContext, config)));
+        servletContext.addListener(new Lifecycle(SecuritySettings.register(servletContext, findConfig(classes))));
         addCurrentExchange(servletContext, BEFORE_DECLARED_FILTERS);
         addCurrentExchange(servletContext, AFTER_DECLARED_FILTERS);
     }
 
     // Helpers -----------------------------------------------------------------------------------------------------------
+
+    /**
+     * Returns the {@link SecurityConfig} of the given classes, or {@code null} when none has it.
+     *
+     * @throws IllegalStateException When more than one class has it; the message names them all.
+     */
+    static SecurityConfig findConfig(Set<Class<?>> classes) {
+        var configured = classes == null
+            ? List.<Class<?>>of()
+            : classes.stream()
+                .filter(type -> type.isAnnotationPresent(SecurityConfig.class) && type != SecuritySettings.Defaults.class)
+                .sorted(Comparator.comparing(Class::getName))
+                .toList();
+
+        if (configured.size() > 1) {
+            throw new IllegalStateException(MULTIPLE_CONFIGS + configured.stream().map(Class::getName).collect(Collectors.joining(", ")));
+        }
+
+        return configured.isEmpty() ? null : configured.get(0).getAnnotation(SecurityConfig.class);
+    }
 
     /**
      * Maps {@link CurrentExchange} on all dispatches, before or after the declared filters.

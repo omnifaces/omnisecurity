@@ -187,7 +187,10 @@ public class RememberMeStore implements RememberMeIdentityStore {
         return rotated.map(SecurityToken::getUser);
     }
 
-    private static void forget(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
+    /**
+     * Forgets every login with remember me of the given user by the given token store: deletes all its remember me tokens, also the rotated ones.
+     */
+    static void forget(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
         tokenStore.deleteStale(user, SecurityTokenType.REMEMBER_ME);
         tokenStore.deleteStale(user, SecurityTokenType.REMEMBER_ME_ROTATED);
     }

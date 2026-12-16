@@ -21,7 +21,7 @@ import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
-import org.omnifaces.security.test.magiclinkdirect.SendServlet;
+import org.omnifaces.security.test.magiclinkautologin.SendServlet;
 
 /**
  * Tests that sending a magic link fails in the calling thread when the application has more than one {@code SecurityMailer}.

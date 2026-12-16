@@ -20,9 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.magiclink.TestUsers.ALICE;
 import static org.omnifaces.security.test.magiclink.TestUsers.PASSWORD;
 
-import java.net.URI;
 import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.Map;
 
@@ -40,17 +38,13 @@ import org.omnifaces.security.test.app.TokensServlet;
  */
 public class MagicLinkIT extends OmniSecurityIT {
 
-    private static final String TOKEN_PARAMETER = "token=";
     private static final String MAGIC_LINK_PAGE = TestConfig.MAGIC_LINK_PAGE.substring(1);
     private static final String WHOAMI = "user/whoami";
     private static final String ALICE_IN_ROLE = ALICE + " " + true;
     private static final String TOKENS = "tokens";
     private static final String SEND_LINK_PAGE = "sendlink.xhtml";
-    private static final String MAILBOX = "mailbox?email=";
     private static final String SENT_MESSAGE = "When the email is registered, a login link is on its way.";
     private static final String UNKNOWN = "nobody@example.com";
-    private static final Duration MAIL_TIMEOUT = Duration.ofSeconds(10);
-    private static final Duration MAIL_POLL = Duration.ofMillis(100);
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
@@ -144,10 +138,10 @@ public class MagicLinkIT extends OmniSecurityIT {
     }
 
     @Test
-    void unknownTokenLogsOutWhenLoggedIn() {
+    void unknownTokenKeepsLoggedInCaller() {
         confirm(tokenOf(createLink(ALICE)));
         assertEquals(AuthenticationStatus.SEND_FAILURE.name(), status("unknown"));
-        assertEquals(302, get(WHOAMI).statusCode());
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
     }
 
     @Test
@@ -292,42 +286,8 @@ public class MagicLinkIT extends OmniSecurityIT {
         return post("status", Map.of("token", token)).body();
     }
 
-    private String awaitMail(String email) {
-        var deadline = System.nanoTime() + MAIL_TIMEOUT.toNanos();
-
-        while (System.nanoTime() < deadline) {
-            var link = get(MAILBOX + email).body();
-
-            if (!link.isEmpty()) {
-                return link;
-            }
-
-            pause();
-        }
-
-        throw new AssertionError("No mail for " + email + " within " + MAIL_TIMEOUT);
-    }
-
     private long tokens() {
         return Long.parseLong(get(TOKENS).body());
-    }
-
-    // Helpers ---------------------------------------------------------------------------------------------------------
-
-    private static void pause() {
-        try {
-            Thread.sleep(MAIL_POLL.toMillis());
-        }
-        catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new AssertionError(e);
-        }
-    }
-
-    private static String tokenOf(String link) {
-        var query = URI.create(link).getRawQuery();
-        assertTrue(query.startsWith(TOKEN_PARAMETER), link);
-        return query.substring(TOKEN_PARAMETER.length());
     }
 
 }

@@ -23,12 +23,17 @@ import org.omnifaces.security.test.app.User;
 public class SecondMailer implements SecurityMailer<User> {
 
     @Override
-    public void sendMagicLink(User user, URI link) {
+    public void sendEmailVerification(User user, URI link) {
         throw new UnsupportedOperationException();
     }
 
     @Override
-    public void sendEmailVerification(User user, URI link) {
+    public void sendPasswordReset(User user, URI link) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void sendMagicLink(User user, URI link) {
         throw new UnsupportedOperationException();
     }
 

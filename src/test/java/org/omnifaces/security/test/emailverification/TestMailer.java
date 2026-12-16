@@ -27,12 +27,17 @@ public class TestMailer implements SecurityMailer<User> {
     private final Map<String, URI> links = new ConcurrentHashMap<>();
 
     @Override
-    public void sendMagicLink(User user, URI link) {
+    public void sendEmailVerification(User user, URI link) {
         links.put(user.getEmail(), link);
     }
 
     @Override
-    public void sendEmailVerification(User user, URI link) {
+    public void sendPasswordReset(User user, URI link) {
+        links.put(user.getEmail(), link);
+    }
+
+    @Override
+    public void sendMagicLink(User user, URI link) {
         links.put(user.getEmail(), link);
     }
 

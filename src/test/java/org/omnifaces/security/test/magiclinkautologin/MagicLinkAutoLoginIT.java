@@ -10,7 +10,7 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.test.magiclinkdirect;
+package org.omnifaces.security.test.magiclinkautologin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -41,7 +41,7 @@ import org.omnifaces.security.test.magiclink.WhoAmIServlet;
  * A direct magic link: a GET of the link logs in, changes the session ID, and redirects to the page which needed login, else to the landing page, evaluated
  * after login. The link points to the login page by default. A used or unknown token renders the page without login.
  */
-public class MagicLinkDirectIT extends OmniSecurityIT {
+public class MagicLinkAutoLoginIT extends OmniSecurityIT {
 
     private static final String LOGIN_PAGE = "login.xhtml";
     private static final String TOKEN_PARAMETER = TestConfig.TOKEN_PARAMETER + "=";
@@ -52,7 +52,7 @@ public class MagicLinkDirectIT extends OmniSecurityIT {
     private static final String FRAMEWORK_FILTER = """
         <filter>
             <filter-name>framework</filter-name>
-            <filter-class>org.omnifaces.security.test.magiclinkdirect.FrameworkFilter</filter-class>
+            <filter-class>org.omnifaces.security.test.magiclinkautologin.FrameworkFilter</filter-class>
         </filter>
         <filter-mapping>
             <filter-name>framework</filter-name>
@@ -62,7 +62,7 @@ public class MagicLinkDirectIT extends OmniSecurityIT {
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        var archive = createWebArchiveWithApp(MagicLinkDirectIT.class).addClasses(
+        var archive = createWebArchiveWithApp(MagicLinkAutoLoginIT.class).addClasses(
             LinkServlet.class, WhoAmIServlet.class, TestUsers.class,
             ConfirmServlet.class
         );

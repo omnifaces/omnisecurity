@@ -39,7 +39,7 @@ public class TokenService implements SecurityTokenStore<User> {
 
     @Override
     public void persist(User user, String hash, SecurityTokenType type, Instant expires) {
-        entityManager.persist(new LoginToken(entityManager.merge(user), hash, type, expires));
+        entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type, expires));
     }
 
     @Override
@@ -69,7 +69,7 @@ public class TokenService implements SecurityTokenStore<User> {
     @Override
     public void deleteStale(User user, SecurityTokenType type) {
         entityManager.createQuery("DELETE FROM LoginToken t WHERE t.user = :user AND (t.expires <= :now OR t.type = :type)")
-            .setParameter("user", entityManager.merge(user))
+            .setParameter("user", entityManager.getReference(User.class, user.getId()))
             .setParameter("now", now())
             .setParameter("type", type)
             .executeUpdate();

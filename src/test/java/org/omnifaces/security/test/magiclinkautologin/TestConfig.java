@@ -10,12 +10,12 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.test.magiclinkdirect;
+package org.omnifaces.security.test.magiclinkautologin;
 
 import org.omnifaces.security.SecurityConfig;
 
 @SecurityConfig(
-    baseURL = TestConfig.BASE_URL, magicLinkDirect = "true", tokenParameter = TestConfig.TOKEN_PARAMETER, landingPage = "#{request.isUserInRole('USER') ? '/user/landing' : '/'}"
+    baseURL = TestConfig.BASE_URL, magicLinkAutoLogin = "true", tokenParameter = TestConfig.TOKEN_PARAMETER, landingPage = "#{request.isUserInRole('USER') ? '/user/landing' : '/'}"
 )
 public class TestConfig {
 

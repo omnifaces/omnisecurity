@@ -74,6 +74,11 @@ public abstract class OmniSecurityIT {
     protected static final String ACCEPT = "Accept";
     protected static final String SESSION_COOKIE = "JSESSIONID";
     protected static final String REMEMBER_ME_COOKIE = "JREMEMBERMEID";
+    protected static final String TOKEN_PARAMETER = "token=";
+    protected static final String MAILBOX = "mailbox?email=";
+    private static final Duration MAIL_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration MAIL_POLL = Duration.ofMillis(100);
+    private static final Duration NO_MAIL_WAIT = Duration.ofSeconds(1);
     private static final String LIBERTY_SSO_COOKIE = "LtpaToken2";
     private static final String SET_COOKIE = "Set-Cookie";
     private static final Pattern MAX_AGE = Pattern.compile("max-age=(-?\\d+)");
@@ -337,6 +342,64 @@ public abstract class OmniSecurityIT {
         }
         catch (URISyntaxException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Returns the link of the first mail for the given email, by the servlet {@code mailbox} of the test package, which must print and forget the last link
+     * mailed to the request parameter {@code email}, or nothing.
+     *
+     * @throws AssertionError When no mail arrives within 10 seconds.
+     */
+    protected String awaitMail(String email) {
+        var link = pollMail(email, MAIL_TIMEOUT);
+
+        if (link.isEmpty()) {
+            throw new AssertionError("No mail for " + email + " within " + MAIL_TIMEOUT);
+        }
+
+        return link;
+    }
+
+    /**
+     * Returns the link of a mail for the given email which arrives within a second, or empty when none arrives, see {@link #awaitMail(String)}.
+     */
+    protected String awaitNoMail(String email) {
+        return pollMail(email, NO_MAIL_WAIT);
+    }
+
+    private String pollMail(String email, Duration duration) {
+        var deadline = System.nanoTime() + duration.toNanos();
+
+        while (System.nanoTime() < deadline) {
+            var link = get(MAILBOX + email).body();
+
+            if (!link.isEmpty()) {
+                return link;
+            }
+
+            pause(MAIL_POLL);
+        }
+
+        return "";
+    }
+
+    /**
+     * Returns the token of the given link, whose query must be only the token parameter {@code token}.
+     */
+    protected static String tokenOf(String link) {
+        var query = URI.create(link).getRawQuery();
+        assertTrue(query.startsWith(TOKEN_PARAMETER), link);
+        return query.substring(TOKEN_PARAMETER.length());
+    }
+
+    private static void pause(Duration duration) {
+        try {
+            Thread.sleep(duration.toMillis());
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
         }
     }
 

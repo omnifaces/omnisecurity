@@ -21,6 +21,7 @@ import static org.omnifaces.security.internal.Stubs.stub;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -43,6 +44,8 @@ class TokenLinksTest {
 
     private static final String EMAIL = "alice@example.com";
     private static final String TOKEN = Tokens.generateFor(EMAIL);
+    private static final String HASH = "newhash";
+    private static final Instant EXPIRES = Instant.parse("2030-01-01T00:00:00Z");
 
     private boolean emailVerified;
     private String email = EMAIL;
@@ -52,46 +55,54 @@ class TokenLinksTest {
         default -> throw new UnsupportedOperationException(method);
     });
     private final List<String> calls = new ArrayList<>();
+    private boolean failingDeleteStale;
+    private boolean failingPersist;
 
     @Test
     void validTokenGivesUserAndIsDeleted() {
-        assertSame(user, TokenLinks.verify(store(true), userStore(), LinkKind.MAGIC_LINK, TOKEN).orElseThrow());
+        assertSame(user, TokenLinks.verify(use(store(true), userStore()), LinkKind.MAGIC_LINK, TOKEN).orElseThrow());
         assertEquals(List.of("find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.MAGIC_LINK, "delete " + Tokens.hash(TOKEN)), calls);
     }
 
     @Test
     void tokenWhichAnotherCallDeletedGivesNoUser() {
-        assertTrue(TokenLinks.verify(store(false), userStore(), LinkKind.MAGIC_LINK, TOKEN).isEmpty());
+        assertTrue(TokenLinks.verify(use(store(false), userStore()), LinkKind.MAGIC_LINK, TOKEN).isEmpty());
     }
 
     @Test
     void emptyOrNullTokenGivesNoUserWithoutStore() {
-        assertTrue(TokenLinks.verify(store(true), userStore(), LinkKind.MAGIC_LINK, "").isEmpty());
-        assertTrue(TokenLinks.verify(store(true), userStore(), LinkKind.MAGIC_LINK, null).isEmpty());
+        assertTrue(TokenLinks.verify(use(store(true), userStore()), LinkKind.MAGIC_LINK, "").isEmpty());
+        assertTrue(TokenLinks.verify(use(store(true), userStore()), LinkKind.MAGIC_LINK, null).isEmpty());
         assertTrue(calls.isEmpty(), calls::toString);
     }
 
     @Test
     void tokenForEarlierEmailGivesNoUserAndIsNotUsed() {
         email = "changed@example.com";
-        assertTrue(TokenLinks.verify(store(true), userStore(), LinkKind.EMAIL_VERIFICATION, TOKEN).isEmpty());
+        assertTrue(TokenLinks.verify(use(store(true), userStore()), LinkKind.EMAIL_VERIFICATION, TOKEN).isEmpty());
         assertEquals(List.of("find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.EMAIL_VERIFICATION), calls);
     }
 
     @Test
-    void emailVerificationTokenMarksUnverifiedEmailVerifiedBeforeDeletingToken() {
-        assertSame(user, TokenLinks.verify(store(true), userStore(), LinkKind.EMAIL_VERIFICATION, TOKEN).orElseThrow());
+    void emailVerificationTokenMarksUnverifiedEmailVerifiedAfterDeletingToken() {
+        assertSame(user, TokenLinks.verify(use(store(true), userStore()), LinkKind.EMAIL_VERIFICATION, TOKEN).orElseThrow());
         assertEquals(
-            List.of("find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.EMAIL_VERIFICATION, "markEmailVerified", "delete " + Tokens.hash(TOKEN)), calls
+            List.of("find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.EMAIL_VERIFICATION, "delete " + Tokens.hash(TOKEN), "markEmailVerified"), calls
         );
     }
 
     @Test
+    void tokenWhichAnotherCallDeletedChangesNothing() {
+        assertTrue(TokenLinks.verify(use(store(false), userStore()), LinkKind.PASSWORD_RESET, TOKEN).isEmpty());
+        assertEquals(List.of("find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET, "delete " + Tokens.hash(TOKEN)), calls);
+    }
+
+    @Test
     void emailVerificationTokenDoesNotMarkVerifiedEmailAgain() {
-        TokenLinks.verify(store(true), userStore(), LinkKind.EMAIL_VERIFICATION, TOKEN);
+        TokenLinks.verify(use(store(true), userStore()), LinkKind.EMAIL_VERIFICATION, TOKEN);
         emailVerified = true;
         calls.clear();
-        TokenLinks.verify(store(true), userStore(), LinkKind.EMAIL_VERIFICATION, TOKEN);
+        TokenLinks.verify(use(store(true), userStore()), LinkKind.EMAIL_VERIFICATION, TOKEN);
         assertFalse(calls.contains("markEmailVerified"), calls::toString);
     }
 
@@ -101,14 +112,64 @@ class TokenLinksTest {
         SecurityUserStore<SecurityUser> failing = stub(SecurityUserStore.class, (method, args) -> {
             throw new IllegalStateException(method);
         });
-        assertThrows(IllegalStateException.class, () -> TokenLinks.verify(store(true), failing, LinkKind.EMAIL_VERIFICATION, TOKEN));
-        assertFalse(calls.stream().anyMatch(call -> call.startsWith("delete")), calls::toString);
+        assertThrows(IllegalStateException.class, () -> TokenLinks.verify(use(store(true), failing), LinkKind.EMAIL_VERIFICATION, TOKEN));
+        assertEquals("persist " + Tokens.hash(TOKEN) + " " + SecurityTokenType.EMAIL_VERIFICATION + " " + EXPIRES, calls.get(calls.size() - 1));
+    }
+
+    @Test
+    void failingStoreLeavesPasswordResetTokenUsable() {
+        failingDeleteStale = true;
+        assertThrows(IllegalStateException.class, () -> TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN));
+        assertEquals("persist " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET + " " + EXPIRES, calls.get(calls.size() - 1));
+    }
+
+    @Test
+    void failingRestoreIsSuppressedByFailureOfUse() {
+        failingDeleteStale = true;
+        failingPersist = true;
+        var exception = assertThrows(IllegalStateException.class, () -> TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN));
+        assertEquals("deleteStale", exception.getMessage());
+        assertEquals("persist", exception.getSuppressed()[0].getMessage());
     }
 
     @Test
     void magicLinkTokenDoesNotMarkEmailVerified() {
-        TokenLinks.verify(store(true), userStore(), LinkKind.MAGIC_LINK, TOKEN);
+        TokenLinks.verify(use(store(true), userStore()), LinkKind.MAGIC_LINK, TOKEN);
         assertFalse(calls.contains("markEmailVerified"), calls::toString);
+    }
+
+    @Test
+    void passwordResetTokenSetsHashVerifiesEmailAndForgetsRememberMeAndMagicLinksAfterDeletingToken() {
+        assertSame(user, TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN).orElseThrow());
+        assertEquals(
+            List.of(
+                "find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET, "delete " + Tokens.hash(TOKEN), "hash", "updatePasswordHash " + HASH,
+                "markEmailVerified", "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
+                "deleteStale " + SecurityTokenType.MAGIC_LINK
+            ),
+            calls
+        );
+    }
+
+    @Test
+    void passwordResetTokenDoesNotMarkVerifiedEmailAgain() {
+        emailVerified = true;
+        TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN);
+        assertFalse(calls.contains("markEmailVerified"), calls::toString);
+    }
+
+    @Test
+    void invalidPasswordResetTokenDoesNotHashPassword() {
+        email = "changed@example.com";
+        assertTrue(TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN).isEmpty());
+        assertEquals(List.of("find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET), calls);
+    }
+
+    @Test
+    void passwordResetLinkIsForEveryUser() {
+        assertTrue(LinkKind.PASSWORD_RESET.isFor(user, true));
+        emailVerified = true;
+        assertTrue(LinkKind.PASSWORD_RESET.isFor(user, true));
     }
 
     @Test
@@ -168,7 +229,7 @@ class TokenLinksTest {
     }
 
     @Test
-    void linkOfPageOfBothTypesIsMagicLink() {
+    void linkOfPageOfAllKindsIsMagicLink() {
         withSettings(
             context -> assertEquals(
                 Optional.of(LinkKind.MAGIC_LINK), TokenLinks.kindOf(request(context, "GET", "/login.xhtml", "token=x", "x"))
@@ -236,7 +297,18 @@ class TokenLinksTest {
                 calls.add(method);
                 yield null;
             }
+            case "updatePasswordHash" -> {
+                calls.add(method + " " + args[1]);
+                yield null;
+            }
             default -> throw new UnsupportedOperationException(method);
+        });
+    }
+
+    private LinkKind.Use use(SecurityTokenStore<SecurityUser> tokenStore, SecurityUserStore<SecurityUser> userStore) {
+        return new LinkKind.Use(userStore, tokenStore, () -> {
+            calls.add("hash");
+            return HASH;
         });
     }
 
@@ -244,6 +316,7 @@ class TokenLinksTest {
     private SecurityTokenStore<SecurityUser> store(boolean deletes) {
         SecurityToken<SecurityUser> token = stub(SecurityToken.class, (method, args) -> switch (method) {
             case "getUser" -> user;
+            case "getExpires" -> EXPIRES;
             default -> throw new UnsupportedOperationException(method);
         });
         return stub(SecurityTokenStore.class, (method, args) -> switch (method) {
@@ -255,6 +328,24 @@ class TokenLinksTest {
                 calls.add("delete " + args[0]);
                 yield deletes;
             }
+            case "deleteStale" -> {
+                calls.add("deleteStale " + args[1]);
+
+                if (failingDeleteStale) {
+                    throw new IllegalStateException(method);
+                }
+
+                yield null;
+            }
+            case "persist" -> {
+                calls.add("persist " + args[1] + " " + args[2] + " " + args[3]);
+
+                if (failingPersist) {
+                    throw new IllegalStateException(method);
+                }
+
+                yield null;
+            }
             default -> throw new UnsupportedOperationException(method);
         });
     }
@@ -265,7 +356,7 @@ class TokenLinksTest {
     private static final class PageWithQuery {
     }
 
-    @SecurityConfig(baseURL = "https://example.com/app", magicLinkDirect = "true", emailVerificationPage = "/verify.xhtml")
+    @SecurityConfig(baseURL = "https://example.com/app", magicLinkAutoLogin = "true", emailVerificationPage = "/verify.xhtml")
     private static final class OwnEmailVerificationPage {
     }
 

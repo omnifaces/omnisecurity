@@ -27,12 +27,17 @@ public class DependentMailer implements SecurityMailer<User> {
     static final CountDownLatch DESTROYED = new CountDownLatch(1);
 
     @Override
-    public void sendMagicLink(User user, URI link) {
+    public void sendEmailVerification(User user, URI link) {
         // Nothing to send: the test is about the lifecycle of the mailer.
     }
 
     @Override
-    public void sendEmailVerification(User user, URI link) {
+    public void sendPasswordReset(User user, URI link) {
+        // Nothing to send: the test is about the lifecycle of the mailer.
+    }
+
+    @Override
+    public void sendMagicLink(User user, URI link) {
         // Nothing to send: the test is about the lifecycle of the mailer.
     }
 

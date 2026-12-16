@@ -1,3 +1,4 @@
+
 /*
  * Copyright OmniFaces
  *
@@ -10,37 +11,30 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.test.magiclinkdirect;
+package org.omnifaces.security.test.magiclinkautologin;
 
 import java.io.IOException;
 
-import jakarta.inject.Inject;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-import org.omnifaces.security.SecurityAuthenticator;
-
 /**
- * Sends a magic link to the request parameter {@code email}, and prints the message of the {@link IllegalStateException}, if any.
+ * Prints the caller name on an unprotected path, or {@link #ANONYMOUS}.
  */
-@WebServlet("/send")
-public class SendServlet extends HttpServlet {
+@WebServlet("/public")
+public class PublicServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
 
-    @Inject
-    private SecurityAuthenticator authenticator;
+    /** What it prints when nobody is logged in. */
+    public static final String ANONYMOUS = "anonymous";
 
     @Override
-    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        try {
-            authenticator.sendMagicLink(request.getParameter("email"));
-        }
-        catch (IllegalStateException e) {
-            response.getWriter().print(e.getMessage());
-        }
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        var name = request.getRemoteUser();
+        response.getWriter().print(name == null ? ANONYMOUS : name);
     }
 
 }

@@ -139,11 +139,35 @@ class SecuritySettingsTest {
     private static final class InvalidEmailVerificationRequired {
     }
 
+    @SecurityConfig(passwordResetMaxAge = "PT59S")
+    private static final class TooSmallPasswordResetMaxAge {
+    }
+
+    @SecurityConfig(passwordResetMaxAge = "P1DT1S")
+    private static final class TooLargePasswordResetMaxAge {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com/app", passwordResetPage = "/reset.xhtml")
+    private static final class OwnPasswordResetPage {
+    }
+
+    @SecurityConfig(emailVerificationAutoLogin = "true", passwordResetAutoLogin = "true")
+    private static final class LinkAutoLogin {
+    }
+
+    @SecurityConfig(emailVerificationAutoLogin = "ture")
+    private static final class InvalidEmailVerificationAutoLogin {
+    }
+
+    @SecurityConfig(passwordResetAutoLogin = "ture")
+    private static final class InvalidPasswordResetAutoLogin {
+    }
+
     @SecurityConfig(emailVerificationRequired = "false")
     private static final class EmailVerificationNotRequired {
     }
 
-    @SecurityConfig(magicLinkDirect = "true")
+    @SecurityConfig(magicLinkAutoLogin = "true")
     private static final class DirectMagicLink {
     }
 
@@ -167,8 +191,8 @@ class SecuritySettingsTest {
     private static final class InvalidMagicLinkPage {
     }
 
-    @SecurityConfig(magicLinkDirect = "ture")
-    private static final class InvalidMagicLinkDirect {
+    @SecurityConfig(magicLinkAutoLogin = "ture")
+    private static final class InvalidMagicLinkAutoLogin {
     }
 
     @SecurityConfig(baseURL = "http://example.com")
@@ -451,12 +475,12 @@ class SecuritySettingsTest {
 
     @Test
     void magicLinkIsConfirmedByDefault() {
-        assertFalse(register(servletContext(), null).isMagicLinkDirect());
+        assertFalse(register(servletContext(), null).isMagicLinkAutoLogin());
     }
 
     @Test
     void magicLinkCanBeDirect() {
-        assertTrue(register(servletContext(), DirectMagicLink.class.getAnnotation(SecurityConfig.class)).isMagicLinkDirect());
+        assertTrue(register(servletContext(), DirectMagicLink.class.getAnnotation(SecurityConfig.class)).isMagicLinkAutoLogin());
     }
 
     @Test
@@ -483,10 +507,10 @@ class SecuritySettingsTest {
     }
 
     @Test
-    void invalidMagicLinkDirectFailsAtStartup() {
-        var settings = register(servletContext(), InvalidMagicLinkDirect.class.getAnnotation(SecurityConfig.class));
+    void invalidMagicLinkAutoLoginFailsAtStartup() {
+        var settings = register(servletContext(), InvalidMagicLinkAutoLogin.class.getAnnotation(SecurityConfig.class));
         var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
-        assertTrue(exception.getMessage().contains("magicLinkDirect"), exception.getMessage());
+        assertTrue(exception.getMessage().contains("magicLinkAutoLogin"), exception.getMessage());
     }
 
     @Test
@@ -547,6 +571,59 @@ class SecuritySettingsTest {
         var settings = register(servletContext(), InvalidEmailVerificationRequired.class.getAnnotation(SecurityConfig.class));
         var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
         assertTrue(exception.getMessage().contains("emailVerificationRequired"), exception.getMessage());
+    }
+
+    @Test
+    void passwordResetPageDefaultsToLoginPage() {
+        var settings = register(servletContext(), OwnLoginPage.class.getAnnotation(SecurityConfig.class));
+        assertEquals("/signin.xhtml", settings.getLinkPage(LinkKind.PASSWORD_RESET));
+    }
+
+    @Test
+    void passwordResetLinkStartsWithItsOwnPage() {
+        var settings = register(servletContext(), OwnPasswordResetPage.class.getAnnotation(SecurityConfig.class));
+        assertEquals("https://example.com/app/reset.xhtml?token=", settings.getLinkPrefix(LinkKind.PASSWORD_RESET));
+    }
+
+    @Test
+    void passwordResetMaxAgeDefaultsToOneHour() {
+        assertEquals(Duration.ofHours(1), register(servletContext(), null).getLinkMaxAge(LinkKind.PASSWORD_RESET));
+    }
+
+    @Test
+    void invalidPasswordResetMaxAgeFailsAtStartup() {
+        for (var type : List.of(TooSmallPasswordResetMaxAge.class, TooLargePasswordResetMaxAge.class)) {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+            assertTrue(exception.getMessage().contains("passwordResetMaxAge"), exception.getMessage());
+            settings.unregister();
+        }
+    }
+
+    @Test
+    void onlyMagicLinkLogsInByDefault() {
+        var settings = register(servletContext(), null);
+        assertTrue(settings.isLinkAutoLogin(LinkKind.MAGIC_LINK));
+        assertFalse(settings.isLinkAutoLogin(LinkKind.EMAIL_VERIFICATION));
+        assertFalse(settings.isLinkAutoLogin(LinkKind.PASSWORD_RESET));
+    }
+
+    @Test
+    void emailVerificationAndPasswordResetCanLogIn() {
+        var settings = register(servletContext(), LinkAutoLogin.class.getAnnotation(SecurityConfig.class));
+        assertTrue(settings.isLinkAutoLogin(LinkKind.EMAIL_VERIFICATION));
+        assertTrue(settings.isLinkAutoLogin(LinkKind.PASSWORD_RESET));
+    }
+
+    @Test
+    void invalidLinkAutoLoginFailsAtStartup() {
+        for (var type : List.of(InvalidEmailVerificationAutoLogin.class, InvalidPasswordResetAutoLogin.class)) {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+            var attribute = type == InvalidEmailVerificationAutoLogin.class ? "emailVerificationAutoLogin" : "passwordResetAutoLogin";
+            assertTrue(exception.getMessage().contains(attribute), exception.getMessage());
+            settings.unregister();
+        }
     }
 
     @Test

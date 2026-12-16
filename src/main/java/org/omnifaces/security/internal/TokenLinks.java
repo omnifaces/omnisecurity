@@ -18,10 +18,13 @@ import static java.util.logging.Level.WARNING;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.logging.Logger;
+import java.util.stream.Stream;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
@@ -33,7 +36,6 @@ import org.omnifaces.security.SecurityMailer;
 import org.omnifaces.security.SecurityToken;
 import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityUser;
-import org.omnifaces.security.SecurityUserStore;
 
 /**
  * Creates, sends and verifies links with a one-time token by the {@link SecurityTokenStore} of the application, of each {@link LinkKind}. The link holds the
@@ -49,6 +51,9 @@ public class TokenLinks {
     private static final String AMBIGUOUS_MAILER = "Sending links needs one CDI bean which implements SecurityMailer, not more.";
     private static final String SEND_FAILED = "Sending a link failed: ";
     private static final char ENCODED = '%';
+    private static final List<LinkKind> MAGIC_LINK_FIRST = Stream
+        .concat(Stream.of(LinkKind.MAGIC_LINK), Arrays.stream(LinkKind.values()).filter(kind -> kind != LinkKind.MAGIC_LINK))
+        .toList();
 
     @Inject
     private TokenStores tokenStores;
@@ -62,6 +67,9 @@ public class TokenLinks {
     @Inject
     private BackgroundExecutor executor;
 
+    @Inject
+    private PasswordHashing passwordHashing;
+
     private record Link(SecurityUser user, URI uri) {
     }
 
@@ -72,7 +80,9 @@ public class TokenLinks {
 
         static Settings of(LinkKind kind) {
             var settings = SecuritySettings.current();
-            return new Settings(settings.getLinkPrefix(kind), settings.getLinkMaxAge(kind), kind.logsIn() && settings.isEmailVerificationRequired());
+            return new Settings(
+                settings.getLinkPrefix(kind), settings.getLinkMaxAge(kind), kind.needsVerifiedEmail() && settings.isEmailVerificationRequired()
+            );
         }
 
     }
@@ -172,24 +182,52 @@ public class TokenLinks {
     }
 
     /**
-     * Returns the user of the given token of a link of the given kind by the {@link SecurityTokenStore} of the application, and deletes the token, when it is
-     * valid, see {@link #verify(SecurityTokenStore, SecurityUserStore, LinkKind, String)}.
+     * Returns whether the given token of a link of the given kind logs in now, without using it up: it is valid, and its user may log in, see
+     * {@link UnverifiedLogin#refuses(HttpServletRequest, LinkKind, SecurityUser)}. A caller checks it before a login by the link, which logs out first.
      *
      * @param kind The kind of link.
      * @param token The token of the link.
+     * @return Whether the given token logs in now.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public boolean canLogIn(LinkKind kind, String token) {
+        var request = CurrentExchange.request();
+        return find(kind, token).filter(user -> !UnverifiedLogin.refuses(request, kind, user)).isPresent();
+    }
+
+    /**
+     * Returns whether the use of a link of the given kind logs in, see {@link SecuritySettings#isLinkAutoLogin(LinkKind)}, by the settings of the application
+     * of the current thread.
+     *
+     * @param kind The kind of link.
+     * @return Whether the use of a link of the given kind logs in.
+     * @throws IllegalStateException When the setting is invalid, or the current thread is no thread of the application.
+     */
+    public boolean logsIn(LinkKind kind) {
+        return SecuritySettings.current().isLinkAutoLogin(kind);
+    }
+
+    /**
+     * Returns the user of the given token of a link of the given kind by the {@link SecurityTokenStore} of the application, and deletes the token, when it is
+     * valid, see {@link #verify(LinkKind.Use, LinkKind, String)}.
+     *
+     * @param kind The kind of link.
+     * @param token The token of the link.
+     * @param password The new password as the user typed it, for {@link LinkKind#PASSWORD_RESET}; it is hashed only when the token is valid.
      * @return The user, if the token is valid.
      */
-    public Optional<SecurityUser> verify(LinkKind kind, String token) {
-        return tokenStores.find().flatMap(tokenStore -> verify(tokenStore, userStores.get(), kind, token));
+    public Optional<SecurityUser> verify(LinkKind kind, String token, String password) {
+        return tokenStores.find()
+            .flatMap(tokenStore -> verify(new LinkKind.Use(userStores.get(), tokenStore, () -> passwordHashing.hash(password)), kind, token));
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     /**
      * Returns the kind of the link which the given request opens: a GET request of the page of a link kind with a token, in an application which
-     * {@link SecuritySettings#hasLinks()}. When both kinds have the same page, it is {@link LinkKind#MAGIC_LINK}. It compares the decoded path, and reads the
-     * decoded parameter. It checks the method and the query string first, so that another request does not evaluate the pages, and only a request of such a
-     * page has its parameters parsed.
+     * {@link SecuritySettings#hasLinks()}. When kinds have the same page, it is {@link LinkKind#MAGIC_LINK}, whose page may log in by itself, else the first of
+     * the others. It compares the decoded path, and reads the decoded parameter. It checks the method and the query string first, so that another request does
+     * not evaluate the pages, and only a request of such a page has its parameters parsed.
      *
      * @param request The request.
      * @return The kind of the link which the given request opens, if any.
@@ -215,7 +253,7 @@ public class TokenLinks {
 
         var path = request.getServletPath() + Objects.toString(request.getPathInfo(), "");
 
-        for (var kind : LinkKind.values()) {
+        for (var kind : MAGIC_LINK_FIRST) {
             if (path.equals(settings.getLinkPath(kind))) {
                 return request.getParameter(parameter) != null ? Optional.of(kind) : Optional.empty();
             }
@@ -225,18 +263,35 @@ public class TokenLinks {
     }
 
     /**
-     * Returns the user of the given token of a link of the given kind by the given token store, and deletes the token, when it is valid. Only the call which
-     * deletes the token gets the user, so a token which is used twice at the same time works once. A token which was generated for an earlier email of the user
-     * is invalid. Before the token is deleted, {@link LinkKind#onVerify(SecurityUserStore, SecurityUser)} runs, so that its failure leaves the token usable.
+     * Returns the user of the given token of a link of the given kind by the given token store, and deletes the token, when it is valid. A token which was
+     * generated for an earlier email of the user is invalid. Only the call which deletes the token uses it, so a token which is used twice at the same time
+     * works once. Then {@link LinkKind#onVerify(LinkKind.Use, SecurityUser)} runs; when it throws, the token is stored again, with its expiry, so that the link
+     * stays usable, and the exception propagates.
      */
-    static Optional<SecurityUser> verify(SecurityTokenStore<SecurityUser> tokenStore, SecurityUserStore<SecurityUser> userStore, LinkKind kind, String token) {
+    static Optional<SecurityUser> verify(LinkKind.Use use, LinkKind kind, String token) {
         if (isEmpty(token)) {
             return Optional.empty();
         }
 
-        var user = find(tokenStore, kind, token);
-        user.ifPresent(found -> kind.onVerify(userStore, found));
-        return user.filter(found -> tokenStore.delete(Tokens.hash(token)));
+        var tokenStore = use.tokenStore();
+        var hash = Tokens.hash(token);
+        var found = findToken(tokenStore, kind, token);
+
+        if (found.isEmpty() || !tokenStore.delete(hash)) {
+            return Optional.empty();
+        }
+
+        var user = found.get().getUser();
+
+        try {
+            kind.onVerify(use, user);
+        }
+        catch (RuntimeException e) {
+            restore(tokenStore, user, hash, kind, found.get().getExpires(), e);
+            throw e;
+        }
+
+        return Optional.of(user);
     }
 
     /**
@@ -244,7 +299,27 @@ public class TokenLinks {
      * of the user, see {@link Tokens#isFor(String, String)}.
      */
     private static Optional<SecurityUser> find(SecurityTokenStore<SecurityUser> tokenStore, LinkKind kind, String token) {
-        return tokenStore.find(Tokens.hash(token), kind.tokenType()).map(SecurityToken::getUser).filter(user -> Tokens.isFor(token, user.getEmail()));
+        return findToken(tokenStore, kind, token).map(SecurityToken::getUser);
+    }
+
+    private static Optional<? extends SecurityToken<SecurityUser>> findToken(SecurityTokenStore<SecurityUser> tokenStore, LinkKind kind, String token) {
+        return tokenStore.find(Tokens.hash(token), kind.tokenType()).filter(found -> Tokens.isFor(token, found.getUser().getEmail()));
+    }
+
+    /**
+     * Stores the given token again after its use failed by the given exception, so that the link stays usable. When that fails too, it adds the failure to the
+     * given exception as suppressed.
+     */
+    private static void restore(
+        SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String hash, LinkKind kind, Instant expires, RuntimeException failure
+    )
+    {
+        try {
+            tokenStore.persist(user, hash, kind.tokenType(), expires);
+        }
+        catch (RuntimeException e) {
+            failure.addSuppressed(e);
+        }
     }
 
     private static void release(Instance.Handle<?> handle) {

@@ -1,4 +1,3 @@
-
 /*
  * Copyright OmniFaces
  *
@@ -11,7 +10,7 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.test.magiclinkdirect;
+package org.omnifaces.security.test.passwordreset;
 
 import java.io.IOException;
 
@@ -20,21 +19,14 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-/**
- * Prints the caller name on an unprotected path, or {@link #ANONYMOUS}.
- */
-@WebServlet("/public")
-public class PublicServlet extends HttpServlet {
+@WebServlet("/user/*")
+public class WhoAmIServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
 
-    /** What it prints when nobody is logged in. */
-    public static final String ANONYMOUS = "anonymous";
-
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        var name = request.getRemoteUser();
-        response.getWriter().print(name == null ? ANONYMOUS : name);
+        response.getWriter().print(request.getRemoteUser());
     }
 
 }

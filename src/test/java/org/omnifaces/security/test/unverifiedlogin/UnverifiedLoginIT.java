@@ -16,7 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.omnifaces.security.test.unverifiedlogin.TestUsers.PASSWORD;
 import static org.omnifaces.security.test.unverifiedlogin.TestUsers.UNVERIFIED;
 
-import java.net.URI;
 import java.util.Map;
 
 import jakarta.security.enterprise.AuthenticationStatus;
@@ -31,7 +30,6 @@ import org.omnifaces.security.test.OmniSecurityIT;
  */
 public class UnverifiedLoginIT extends OmniSecurityIT {
 
-    private static final String TOKEN_PARAMETER = "token=";
     private static final String WHOAMI = "user/whoami";
 
     @Deployment(testable = false)
@@ -46,8 +44,7 @@ public class UnverifiedLoginIT extends OmniSecurityIT {
 
     @Test
     void unverifiedEmailGetsMagicLinkAndLogsInByIt() {
-        var link = URI.create(post("magiclink", Map.of("email", UNVERIFIED)).body());
-        var token = link.getRawQuery().substring(TOKEN_PARAMETER.length());
+        var token = tokenOf(post("magiclink", Map.of("email", UNVERIFIED)).body());
         assertEquals(AuthenticationStatus.SUCCESS.name(), post("status", Map.of("token", token)).body());
     }
 

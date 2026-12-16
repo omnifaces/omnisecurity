@@ -37,6 +37,16 @@ public class TestMailer implements SecurityMailer<User> {
     private final CountDownLatch release = new CountDownLatch(1);
 
     @Override
+    public void sendEmailVerification(User user, URI link) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void sendPasswordReset(User user, URI link) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
     public void sendMagicLink(User user, URI link) {
         if (TestUsers.CAROL.equals(user.getEmail())) {
             throw new IllegalStateException("Mail server is down.");
@@ -47,11 +57,6 @@ public class TestMailer implements SecurityMailer<User> {
         }
 
         links.put(user.getEmail(), link);
-    }
-
-    @Override
-    public void sendEmailVerification(User user, URI link) {
-        throw new UnsupportedOperationException();
     }
 
     /**

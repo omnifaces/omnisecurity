@@ -33,7 +33,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.SecurityUser;
 
 /**
- * Logs in against the users of the application itself: validates an email and password, or a magic link token, which the application passes to
+ * Logs in against the users of the application itself: validates an email and password, or the token of a link which logs in, which the application passes to
  * {@code SecurityContext#authenticate}, and keeps the login in the session. A protected request without login, or a call of
  * {@code HttpServletRequest#authenticate} without login, is redirected to the login page when it is a navigation by a browser, and by a partial response when
  * it is a Faces ajax request, which then returns to its page after login; any other gets status 401. A login with remember me also sets a cookie which logs in
@@ -93,9 +93,11 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
             return notifyContainerAboutLogin(context, passwordVerifier.verify(request, credentials.getCaller(), credentials.getPasswordAsString()));
         }
 
-        if (credential instanceof MagicLinkCredential magicLink) {
+        if (credential instanceof LinkCredential link) {
             return notifyContainerAboutLogin(
-                context, tokenLinks.verify(LinkKind.MAGIC_LINK, magicLink.token()).filter(user -> !UnverifiedLogin.refuses(request, user))
+                context,
+                tokenLinks.verify(link.kind(), link.token(), link.password())
+                    .filter(user -> !UnverifiedLogin.refuses(request, link.kind(), user))
             );
         }
 

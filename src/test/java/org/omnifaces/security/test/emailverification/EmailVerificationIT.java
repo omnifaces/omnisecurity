@@ -18,8 +18,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.emailverification.TestUsers.ALICE;
 import static org.omnifaces.security.test.emailverification.TestUsers.PASSWORD;
 
-import java.net.URI;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -37,22 +35,17 @@ import org.omnifaces.security.test.app.TokensServlet;
  */
 public class EmailVerificationIT extends OmniSecurityIT {
 
-    private static final String TOKEN_PARAMETER = "token=";
     private static final String VERIFY_PAGE = TestConfig.EMAIL_VERIFICATION_PAGE.substring(1);
     private static final String LOGIN_PAGE = "login.xhtml";
     private static final String RESEND_PAGE = "resend.xhtml";
     private static final String WHOAMI = "user/whoami";
     private static final String TOKENS = "tokens";
-    private static final String MAILBOX = "mailbox?email=";
     private static final String VERIFIED = "verified?email=";
     private static final String SENT_MESSAGE = "When the email is registered and not verified yet, a verification link is on its way.";
     private static final String VERIFIED_MESSAGE = "Your email is verified.";
     private static final String NOT_VERIFIED_MESSAGE = "Your email is not verified yet.";
     private static final String LOGIN_FAILED_MESSAGE = "Login failed.";
     private static final String USED = "used or expired";
-    private static final Duration MAIL_TIMEOUT = Duration.ofSeconds(10);
-    private static final Duration MAIL_POLL = Duration.ofMillis(100);
-    private static final Duration NO_MAIL_WAIT = Duration.ofSeconds(1);
     private static final AtomicInteger USERS = new AtomicInteger();
 
     @Deployment(testable = false)
@@ -301,55 +294,6 @@ public class EmailVerificationIT extends OmniSecurityIT {
 
     private String login(String email, String password) {
         return post("login", Map.of("email", email, "password", password)).body();
-    }
-
-    private String awaitMail(String email) {
-        var link = pollMail(email, MAIL_TIMEOUT);
-
-        if (link.isEmpty()) {
-            throw new AssertionError("No mail for " + email + " within " + MAIL_TIMEOUT);
-        }
-
-        return link;
-    }
-
-    private String awaitNoMail(String email) {
-        return pollMail(email, NO_MAIL_WAIT);
-    }
-
-    /**
-     * Returns the link of the first mail for the given email which arrives within the given duration, or empty when none arrives.
-     */
-    private String pollMail(String email, Duration duration) {
-        var deadline = System.nanoTime() + duration.toNanos();
-
-        while (System.nanoTime() < deadline) {
-            var link = get(MAILBOX + email).body();
-
-            if (!link.isEmpty()) {
-                return link;
-            }
-
-            pause();
-        }
-
-        return "";
-    }
-
-    private static void pause() {
-        try {
-            Thread.sleep(MAIL_POLL.toMillis());
-        }
-        catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new AssertionError(e);
-        }
-    }
-
-    private static String tokenOf(String link) {
-        var query = URI.create(link).getRawQuery();
-        assertTrue(query.startsWith(TOKEN_PARAMETER), link);
-        return query.substring(TOKEN_PARAMETER.length());
     }
 
 }

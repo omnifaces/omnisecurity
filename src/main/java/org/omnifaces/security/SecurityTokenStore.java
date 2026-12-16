@@ -16,14 +16,17 @@ import java.time.Instant;
 import java.util.Optional;
 
 /**
- * Stores tokens. Must be a CDI bean, when the application uses a feature which needs tokens: remember me, magic links and email verification links.
- * OmniSecurity generates the tokens: the store only ever sees their hashes.
+ * Stores tokens. Must be a CDI bean, when the application uses a feature which needs tokens: remember me, email verification links, password reset links and
+ * magic links. OmniSecurity generates the tokens: the store only ever sees their hashes.
  * <p>
  * OmniSecurity takes it once and keeps it for the lifetime of the application, as an {@code @Inject} into an {@code @ApplicationScoped} bean would: a
  * {@code @Dependent} one must therefore keep no state per request or per user. A {@code @Stateless} EJB, or an {@code @ApplicationScoped} bean, fits.
  * <p>
  * The recommended token table is documented in {@link SecurityToken}. Each login by remember me cookie keeps the old token as
  * {@link SecurityTokenType#REMEMBER_ME_ROTATED} until it expires, so the table holds a row per such login within {@link SecurityConfig#rememberMeMaxAge()}.
+ * <p>
+ * Note: when using JPA, do not use {@code merge} to manage the user entity. The user which OmniSecurity passes may be stale, see {@link SecurityUserStore}, and
+ * {@code merge} would write its stale state back. Refer to it by its ID instead, e.g. by {@code getReference} as below.
  * <p>
  * The recommended JPA service implementation:
  *
@@ -37,7 +40,7 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     public void persist(User user, String hash, SecurityTokenType type, Instant expires) {
- *         entityManager.persist(new LoginToken(entityManager.merge(user), hash, type, expires));
+ *         entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type, expires));
  *     }
  *
  *     &#64;Override
@@ -67,7 +70,7 @@ import java.util.Optional;
  *     &#64;Override
  *     public void deleteStale(User user, SecurityTokenType type) {
  *         entityManager.createQuery("DELETE FROM LoginToken t WHERE t.user = :user AND (t.expires &lt;= :now OR t.type = :type)")
- *             .setParameter("user", entityManager.merge(user))
+ *             .setParameter("user", entityManager.getReference(User.class, user.getId()))
  *             .setParameter("now", Instant.now())
  *             .setParameter("type", type)
  *             .executeUpdate();
@@ -81,7 +84,7 @@ import java.util.Optional;
 public interface SecurityTokenStore<U extends SecurityUser> {
 
     /**
-     * Persists a new token.
+     * Persists a new token. OmniSecurity also calls it to store the token of a link again, when the use of the link failed, so that the link stays usable.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *
@@ -130,9 +133,9 @@ public interface SecurityTokenStore<U extends SecurityUser> {
 
     /**
      * Deletes the expired tokens of the given user, and all its tokens of the given type. OmniSecurity calls this before it persists a new token, and with a
-     * type by {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}, by {@link SecurityAuthenticator#sendMagicLink(String)}, by
-     * {@link SecurityAuthenticator#sendEmailVerification(String)}, and when a {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace
-     * period.
+     * type by {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}, by {@link SecurityAuthenticator#sendEmailVerification(String)}, by
+     * {@link SecurityAuthenticator#sendPasswordReset(String)}, by {@link SecurityAuthenticator#resetPassword(String, String)}, by
+     * {@link SecurityAuthenticator#sendMagicLink(String)}, and when a {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace period.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *

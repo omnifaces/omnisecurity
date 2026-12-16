@@ -46,7 +46,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * A {@code ${...}} expression is resolved once, at the latest when the application starts, so a missing value fails the deployment. Its value is cached, and
  * never scanned for expressions. A {@code #{...}} expression is evaluated on every use, so it can follow the request.
  * <p>
- * Without this annotation, the defaults of its attributes apply.
+ * Without this annotation, the defaults of its attributes apply. With it on more than one class, the deployment fails.
  */
 @Documented
 @Stereotype
@@ -107,6 +107,14 @@ public @interface SecurityConfig {
     String loginFailedMessage() default "Login failed.";
 
     /**
+     * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default follows
+     * OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login.
+     *
+     * @return The iterations of the PBKDF2 hashes.
+     */
+    int passwordHashIterations() default 600_000;
+
+    /**
      * Returns how long a login with remember me lasts, as {@link Duration#parse(CharSequence)} takes it: in days, hours, minutes and seconds, without months or
      * years, e.g. {@code P30D} for 30 days. It must be at least one day, longer than a usual session, and at most one year, {@code P365D}. A value without
      * {@code #{...}} is checked when the application starts. A login with remember me, e.g. by {@link SecurityAuthenticator#login(String, String, boolean)},
@@ -139,62 +147,10 @@ public @interface SecurityConfig {
     String baseURL() default "";
 
     /**
-     * Returns the path of the page which a magic link opens, relative to the context root, with the token as request parameter {@link #tokenParameter()}.
-     * Defaults to the {@link #loginPage()}. Unless {@link #magicLinkDirect()}, the page logs in by a button, e.g.:
-     *
-     * <pre>
-     * &lt;h:form&gt;
-     *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
-     *     &lt;h:commandButton value="Login" action="#{security.loginByMagicLink(param.token)}" /&gt;
-     * &lt;/h:form&gt;
-     * </pre>
-     * <p>
-     * Its response to a GET request with a token has {@code Referrer-Policy: no-referrer}, so the token does not leak to another site by {@code Referer}, and
-     * forbids any page, also of the application, to show it in a frame, by {@code Content-Security-Policy: frame-ancestors 'none'} and
-     * {@code X-Frame-Options: DENY}, so the button cannot be clicked through a disguise, and has {@code Cache-Control: no-store}, so no cache keeps the token.
-     * It must be a normalized path which starts with one slash, without fragment; a value without {@code #{...}} is checked when the application starts. A
-     * {@code #{...}} in it is evaluated on every such request, and also by {@link SecurityAuthenticator#sendMagicLink(String)}, on the thread which calls it,
-     * which may handle no request.
-     *
-     * @return The path of the page which a magic link opens.
-     */
-    String magicLinkPage() default "";
-
-    /**
-     * Returns how long a magic link works, as {@link Duration#parse(CharSequence)} takes it, e.g. {@code PT15M} for 15 minutes. It must be at least one minute,
-     * and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the thread which calls
-     * {@link SecurityAuthenticator#sendMagicLink(String)}, which may handle no request.
-     *
-     * @return How long a magic link works.
-     */
-    String magicLinkMaxAge() default "PT15M";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendMagicLink(String)}, whether the email is registered or not.
-     *
-     * @return The message which the {@code security} bean shows after it sends a magic link.
-     */
-    String magicLinkSentMessage() default "When the email is registered, a login link is on its way.";
-
-    /**
-     * Returns whether opening a magic link logs in by itself: {@code true} or {@code false}, checked when the application starts unless it has {@code #{...}}.
-     * When {@code true}, a GET of the {@link #magicLinkPage()} with a valid token logs in as {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}
-     * does: a caller who is logged in already is logged out first; the session ID changes, and it redirects. With an invalid token, the page renders, and a
-     * caller who is logged in stays logged in, unless the same link is used up at the same time.
-     * <p>
-     * When {@code false}, the default, the page logs in by a button. Two risks of {@code true} are absent then: a mail scanner which follows the link uses up
-     * the token before the user does, and one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker
-     * (login CSRF).
-     *
-     * @return Whether opening a magic link logs in by itself.
-     */
-    String magicLinkDirect() default "false";
-
-    /**
-     * Returns the name of the request parameter with the token of a link: of a magic link, see {@link #magicLinkPage()}, and of an email verification link, see
-     * {@link #emailVerificationPage()}. It is {@code token} by default. Change it when such a page has a request parameter {@code token} of its own. It must
-     * consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}, and have no {@code #{...}}: it is checked when the application starts. The page
-     * reads the token by this name, e.g. {@code #{param.code}} for {@code code}.
+     * Returns the name of the request parameter with the token of a link: of an email verification link, see {@link #emailVerificationPage()}, of a password
+     * reset link, see {@link #passwordResetPage()}, and of a magic link, see {@link #magicLinkPage()}. It is {@code token} by default. Change it when such a
+     * page has a request parameter {@code token} of its own. It must consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}, and have no
+     * {@code #{...}}: it is checked when the application starts. The page reads the token by this name, e.g. {@code #{param.code}} for {@code code}.
      *
      * @return The name of the request parameter with the token of a link.
      */
@@ -264,11 +220,138 @@ public @interface SecurityConfig {
     String emailNotVerifiedMessage() default "Your email is not verified yet. Open the link in the verification mail.";
 
     /**
-     * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default follows
-     * OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login.
+     * Returns whether verifying the email by a link also logs in: {@code true} or {@code false}, checked when the application starts unless it has
+     * {@code #{...}}. When {@code true}, {@link SecurityAuthenticator#verifyEmail(String)} logs in as {@link SecurityAuthenticator#loginByMagicLink(String)}
+     * does, and the {@code security} bean then redirects as after login. A caller who is logged in already is logged out first; with an invalid token, the
+     * caller stays logged in, unless the same link is used up at the same time. A {@code #{...}} in it is evaluated on the thread which verifies.
+     * <p>
+     * {@code false}, the default, is recommended. With {@code true}, the link becomes a login link of its own, with these risks:
+     * <ul>
+     * <li>Whoever signs up with the email of another person chooses the password. When that person opens the link, they are logged in to an account of which
+     * the other knows the password, and may store data there.</li>
+     * <li>One click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker (login CSRF).</li>
+     * <li>A link works a day by default, and up to seven days, much longer than a magic link, so a leaked link logs in longer.</li>
+     * <li>The login skips the login form, and with it whatever the application adds there, such as a second factor or a captcha.</li>
+     * </ul>
      *
-     * @return The iterations of the PBKDF2 hashes.
+     * @return Whether verifying the email by a link also logs in.
      */
-    int passwordHashIterations() default 600_000;
+    String emailVerificationAutoLogin() default "false";
+
+    /**
+     * Returns the path of the page which a password reset link opens, relative to the context root, with the token as request parameter
+     * {@link #tokenParameter()}. Defaults to the {@link #loginPage()}. The page sets the new password by a form, e.g.:
+     *
+     * <pre>
+     * &lt;h:form&gt;
+     *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
+     *     &lt;h:inputSecret value="#{resetForm.password}" required="true" /&gt;
+     *     &lt;h:commandButton value="Reset" action="#{security.resetPassword(param.token, resetForm.password)}" /&gt;
+     * &lt;/h:form&gt;
+     * </pre>
+     * <p>
+     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
+     * slash, without fragment; a value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on every such
+     * request, and also by {@link SecurityAuthenticator#sendPasswordReset(String)}, on the thread which calls it, which may handle no request.
+     *
+     * @return The path of the page which a password reset link opens.
+     */
+    String passwordResetPage() default "";
+
+    /**
+     * Returns how long a password reset link works, as {@link Duration#parse(CharSequence)} takes it, e.g. {@code PT1H} for one hour. It must be at least one
+     * minute, and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the thread
+     * which calls {@link SecurityAuthenticator#sendPasswordReset(String)}, which may handle no request.
+     *
+     * @return How long a password reset link works.
+     */
+    String passwordResetMaxAge() default "PT1H";
+
+    /**
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendPasswordReset(String)}, whether the email is registered or not.
+     *
+     * @return The message which the {@code security} bean shows after it sends a password reset link.
+     */
+    String passwordResetSentMessage() default "When the email is registered, a password reset link is on its way.";
+
+    /**
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#resetPassword(String, String)} set the new password.
+     *
+     * @return The message which the {@code security} bean shows after it set the new password.
+     */
+    String passwordResetMessage() default "Your password is reset.";
+
+    /**
+     * Returns whether setting a new password by a link also logs in: {@code true} or {@code false}, checked when the application starts unless it has
+     * {@code #{...}}. When {@code true}, {@link SecurityAuthenticator#resetPassword(String, String)} logs in as
+     * {@link SecurityAuthenticator#loginByMagicLink(String)} does, and the {@code security} bean then redirects as after login. A caller who is logged in
+     * already is logged out first; with an invalid token, the caller stays logged in, unless the same link is used up at the same time. A {@code #{...}} in it
+     * is evaluated on the thread which resets.
+     * <p>
+     * {@code false}, the default, is recommended, as the OWASP Forgot Password Cheat Sheet advises. With {@code true}, the link becomes a login link of its
+     * own, with these risks:
+     * <ul>
+     * <li>The login skips the login form, and with it whatever the application adds there, such as a second factor or a captcha. Whoever can read the mail of
+     * the user can then take over the account without the second factor.</li>
+     * <li>A link to the account of an attacker, which the attacker sends, logs the victim in as the attacker once the victim sets a password (login CSRF).</li>
+     * <li>It adds a login path next to the login form, with its own handling of the session.</li>
+     * </ul>
+     * With {@code false}, the user logs in by the login form with the new password, which also lets the browser offer to save it.
+     *
+     * @return Whether setting a new password by a link also logs in.
+     */
+    String passwordResetAutoLogin() default "false";
+
+    /**
+     * Returns the path of the page which a magic link opens, relative to the context root, with the token as request parameter {@link #tokenParameter()}.
+     * Defaults to the {@link #loginPage()}. Unless {@link #magicLinkAutoLogin()}, the page logs in by a button, e.g.:
+     *
+     * <pre>
+     * &lt;h:form&gt;
+     *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
+     *     &lt;h:commandButton value="Login" action="#{security.loginByMagicLink(param.token)}" /&gt;
+     * &lt;/h:form&gt;
+     * </pre>
+     * <p>
+     * Its response to a GET request with a token has {@code Referrer-Policy: no-referrer}, so the token does not leak to another site by {@code Referer}, and
+     * forbids any page, also of the application, to show it in a frame, by {@code Content-Security-Policy: frame-ancestors 'none'} and
+     * {@code X-Frame-Options: DENY}, so the button cannot be clicked through a disguise, and has {@code Cache-Control: no-store}, so no cache keeps the token.
+     * It must be a normalized path which starts with one slash, without fragment; a value without {@code #{...}} is checked when the application starts. A
+     * {@code #{...}} in it is evaluated on every such request, and also by {@link SecurityAuthenticator#sendMagicLink(String)}, on the thread which calls it,
+     * which may handle no request.
+     *
+     * @return The path of the page which a magic link opens.
+     */
+    String magicLinkPage() default "";
+
+    /**
+     * Returns how long a magic link works, as {@link Duration#parse(CharSequence)} takes it, e.g. {@code PT15M} for 15 minutes. It must be at least one minute,
+     * and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the thread which calls
+     * {@link SecurityAuthenticator#sendMagicLink(String)}, which may handle no request.
+     *
+     * @return How long a magic link works.
+     */
+    String magicLinkMaxAge() default "PT15M";
+
+    /**
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendMagicLink(String)}, whether the email is registered or not.
+     *
+     * @return The message which the {@code security} bean shows after it sends a magic link.
+     */
+    String magicLinkSentMessage() default "When the email is registered, a login link is on its way.";
+
+    /**
+     * Returns whether opening a magic link logs in by itself: {@code true} or {@code false}, checked when the application starts unless it has {@code #{...}}.
+     * When {@code true}, a GET of the {@link #magicLinkPage()} with a valid token logs in as {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}
+     * does: a caller who is logged in already is logged out first; the session ID changes, and it redirects. With an invalid token, the page renders, and a
+     * caller who is logged in stays logged in, unless the same link is used up at the same time.
+     * <p>
+     * When {@code false}, the default, the page logs in by a button. Two risks of {@code true} are absent then: a mail scanner which follows the link uses up
+     * the token before the user does, and one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker
+     * (login CSRF).
+     *
+     * @return Whether opening a magic link logs in by itself.
+     */
+    String magicLinkAutoLogin() default "false";
 
 }

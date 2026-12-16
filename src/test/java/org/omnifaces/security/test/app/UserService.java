@@ -55,12 +55,12 @@ public class UserService implements SecurityUserStore<User> {
 
     @Override
     public void updatePasswordHash(User user, String passwordHash) {
-        entityManager.merge(user).setPasswordHash(passwordHash);
+        entityManager.find(User.class, user.getId()).setPasswordHash(passwordHash);
     }
 
     @Override
     public void markEmailVerified(User user) {
-        entityManager.merge(user).setEmailVerified(true);
+        entityManager.find(User.class, user.getId()).setEmailVerified(true);
     }
 
     public void markEmailUnverified(String email) {

@@ -36,6 +36,14 @@ public final class UnverifiedLogin {
     }
 
     /**
+     * Returns whether a login of the given user by a link of the given kind in the given request is refused: the kind needs a verified email, and
+     * {@link #refuses(HttpServletRequest, SecurityUser)}. A link of another kind verifies the email itself.
+     */
+    static boolean refuses(HttpServletRequest request, LinkKind kind, SecurityUser user) {
+        return kind.needsVerifiedEmail() && refuses(request, user);
+    }
+
+    /**
      * Marks the given request: its password login failed only because the email is not verified.
      */
     static void mark(HttpServletRequest request) {

@@ -10,23 +10,32 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.internal;
+package org.omnifaces.security.test.passwordreset;
 
-import jakarta.security.enterprise.credential.Credential;
+import jakarta.enterprise.context.RequestScoped;
+import jakarta.inject.Named;
 
-/**
- * The token of a magic link, which {@code SecurityAuthenticator} passes to {@link LocalAuthenticationMechanism}.
- *
- * @param token The token of the magic link.
- */
-public record MagicLinkCredential(String token) implements Credential {
+@Named
+@RequestScoped
+public class ResetForm {
 
-    /**
-     * Returns the type of this credential, without the token, so that a log of it does not leak a login.
-     */
-    @Override
-    public String toString() {
-        return MagicLinkCredential.class.getSimpleName();
+    private String email;
+    private String password;
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
+    public String getPassword() {
+        return password;
+    }
+
+    public void setPassword(String password) {
+        this.password = password;
     }
 
 }

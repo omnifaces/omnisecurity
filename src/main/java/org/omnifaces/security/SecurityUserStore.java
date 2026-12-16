@@ -22,6 +22,12 @@ import java.util.Optional;
  * OmniSecurity takes it once and keeps it for the lifetime of the application, as an {@code @Inject} into an {@code @ApplicationScoped} bean would: a
  * {@code @Dependent} one must therefore keep no state per request or per user. A {@code @Stateless} EJB, or an {@code @ApplicationScoped} bean, fits.
  * <p>
+ * Note: when using JPA, do not use {@code merge} to manage the user entity. The user which OmniSecurity passes to a method which changes it may be stale: the
+ * instance which it found before, without the changes since: those of the application, which may change it beyond the control of OmniSecurity, and those of the
+ * calls of OmniSecurity itself, e.g. a password reset calls {@link #updatePasswordHash(SecurityUser, String)} and then {@link #markEmailVerified(SecurityUser)}
+ * with the same instance. {@code merge} would write the stale state back, and undo those changes. Find the entity by its ID instead, as below, and change only
+ * what the method asks.
+ * <p>
  * The recommended user table is documented in {@link SecurityUser}.
  * <p>
  * The recommended JPA service implementation:
@@ -44,12 +50,12 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     public void updatePasswordHash(User user, String passwordHash) {
- *         entityManager.merge(user).setPasswordHash(passwordHash);
+ *         entityManager.find(User.class, user.getId()).setPasswordHash(passwordHash);
  *     }
  *
  *     &#64;Override
  *     public void markEmailVerified(User user) {
- *         entityManager.merge(user).setEmailVerified(true);
+ *         entityManager.find(User.class, user.getId()).setEmailVerified(true);
  *     }
  *
  * }

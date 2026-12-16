@@ -15,23 +15,15 @@ package org.omnifaces.security;
 import java.net.URI;
 
 /**
- * Mails a user. Must be a CDI bean, when the application lets OmniSecurity send magic links by {@link SecurityAuthenticator#sendMagicLink(String)}, or
- * verification links by {@link SecurityAuthenticator#sendEmailVerification(String)}. OmniSecurity calls it in the background, on the default
- * {@code ManagedExecutorService}, so the response time of the request does not tell whether an email is registered. When it throws, OmniSecurity logs a
- * warning, and the request does not notice. It runs without request scope, so it must not need a {@code @RequestScoped} bean; make it e.g.
- * {@code @ApplicationScoped}.
+ * Mails a user. Must be a CDI bean, when the application lets OmniSecurity send magic links by {@link SecurityAuthenticator#sendMagicLink(String)},
+ * verification links by {@link SecurityAuthenticator#sendEmailVerification(String)}, or password reset links by
+ * {@link SecurityAuthenticator#sendPasswordReset(String)}. OmniSecurity calls it in the background, on the default {@code ManagedExecutorService}, so the
+ * response time of the request does not tell whether an email is registered. When it throws, OmniSecurity logs a warning, and the request does not notice. It
+ * runs without request scope, so it must not need a {@code @RequestScoped} bean; make it e.g. {@code @ApplicationScoped}.
  *
  * @param <U> The user type.
  */
 public interface SecurityMailer<U extends SecurityUser> {
-
-    /**
-     * Mails the given magic link to the given user.
-     *
-     * @param user The user, whose {@link SecurityUser#getEmail()} the link is for.
-     * @param link The absolute magic link, which logs the user in once, within {@link SecurityConfig#magicLinkMaxAge()}.
-     */
-    void sendMagicLink(U user, URI link);
 
     /**
      * Mails the given email verification link to the given user.
@@ -40,5 +32,21 @@ public interface SecurityMailer<U extends SecurityUser> {
      * @param link The absolute email verification link, which verifies the email once, within {@link SecurityConfig#emailVerificationMaxAge()}.
      */
     void sendEmailVerification(U user, URI link);
+
+    /**
+     * Mails the given password reset link to the given user.
+     *
+     * @param user The user, whose {@link SecurityUser#getEmail()} the link is for.
+     * @param link The absolute password reset link, which lets the user set a new password once, within {@link SecurityConfig#passwordResetMaxAge()}.
+     */
+    void sendPasswordReset(U user, URI link);
+
+    /**
+     * Mails the given magic link to the given user.
+     *
+     * @param user The user, whose {@link SecurityUser#getEmail()} the link is for.
+     * @param link The absolute magic link, which logs the user in once, within {@link SecurityConfig#magicLinkMaxAge()}.
+     */
+    void sendMagicLink(U user, URI link);
 
 }
