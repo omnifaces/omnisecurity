@@ -1,0 +1,11 @@
+<svg id="OmniSecurity_Logo" version="1.1" viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+        <linearGradient id="backgroundGradient" x1="150" y1="0" x2="150" y2="300" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#235bb3"/>
+            <stop offset="1" stop-color="#5293d5"/>
+        </linearGradient>
+    </defs>
+    <path id="shield" fill="url(#backgroundGradient)" stroke="url(#backgroundGradient)" stroke-width="24" stroke-linejoin="round" d="M150,20 L262,60 V146 C262,212 214,258 150,282 C86,258 38,212 38,146 V60 Z"/>
+    <circle id="keyholeHead" cx="150" cy="128" r="30" fill="#a6cff7"/>
+    <path id="keyholeStem" fill="#a6cff7" d="M136,144 H164 L174,214 H126 Z"/>
+</svg>

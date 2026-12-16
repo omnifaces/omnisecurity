@@ -1,3 +1,5 @@
+[![logo](https://raw.githubusercontent.com/omnifaces/omnisecurity/refs/heads/main/logo-96x96.png)](https://github.com/omnifaces/omnisecurity)
+
 # OmniSecurity
 
 Utilities which take the boilerplate out of [Jakarta Security](https://jakarta.ee/specifications/security/).
