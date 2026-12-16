@@ -13,8 +13,11 @@
 package org.omnifaces.security.test.emailverification;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.test.OmniSecurityIT;
 
-@SecurityConfig(baseURL = TestConfig.BASE_URL, emailVerificationPage = TestConfig.EMAIL_VERIFICATION_PAGE, landingPage = TestConfig.LANDING_PAGE)
+@SecurityConfig(
+    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, linkRateLimit = OmniSecurityIT.NO_RATE_LIMIT, baseURL = TestConfig.BASE_URL, emailVerificationPage = TestConfig.EMAIL_VERIFICATION_PAGE, landingPage = TestConfig.LANDING_PAGE
+)
 public class TestConfig {
 
     static final String BASE_URL = "https://example.com/app";

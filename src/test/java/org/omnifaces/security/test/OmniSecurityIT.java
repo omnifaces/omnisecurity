@@ -71,6 +71,8 @@ import org.omnifaces.security.test.app.User;
 @TestInstance(Lifecycle.PER_CLASS)
 public abstract class OmniSecurityIT {
 
+    /** The value which turns a rate limit of {@code @SecurityConfig} off, for a test which makes more attempts than the default limits let through. */
+    public static final String NO_RATE_LIMIT = "0";
     protected static final String ACCEPT = "Accept";
     protected static final String SESSION_COOKIE = "JSESSIONID";
     protected static final String REMEMBER_ME_COOKIE = "JREMEMBERMEID";

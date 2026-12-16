@@ -13,8 +13,11 @@
 package org.omnifaces.security.test.magiclink;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.test.OmniSecurityIT;
 
-@SecurityConfig(baseURL = TestConfig.BASE_URL, magicLinkPage = TestConfig.MAGIC_LINK_PAGE)
+@SecurityConfig(
+    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, linkRateLimit = OmniSecurityIT.NO_RATE_LIMIT, baseURL = TestConfig.BASE_URL, magicLinkPage = TestConfig.MAGIC_LINK_PAGE
+)
 public class TestConfig {
 
     static final String BASE_URL = "https://example.com/app";

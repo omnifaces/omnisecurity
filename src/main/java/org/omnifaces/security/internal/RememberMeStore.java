@@ -49,8 +49,8 @@ public class RememberMeStore implements RememberMeIdentityStore {
     private static final Logger logger = Logger.getLogger(RememberMeStore.class.getName());
 
     private static final Duration ROTATION_GRACE = Duration.ofMinutes(1);
-    private static final String ROTATING = RememberMeStore.class.getName() + ".ROTATING";
-    private static final String GENERATED = RememberMeStore.class.getName() + ".GENERATED";
+    private static final String ROTATING_KEY = RememberMeStore.class.getName() + ".ROTATING";
+    private static final String GENERATED_KEY = RememberMeStore.class.getName() + ".GENERATED";
     private static final String COOKIE_NAME = LocalAuthenticationMechanism.class.getAnnotation(RememberMe.class).cookieName();
     private static final String ROTATED_TOKEN_USED = "A remember me token of caller %s was used again after it was rotated: deleted all its remember me tokens.";
 
@@ -72,7 +72,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
         var hash = Tokens.hash(token);
         tokenStore.deleteStale(user, null);
         tokenStore.persist(user, hash, SecurityTokenType.REMEMBER_ME, expires());
-        request.setAttribute(GENERATED, hash);
+        request.setAttribute(GENERATED_KEY, hash);
         return token;
     }
 
@@ -83,7 +83,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
      */
     @Override
     public CredentialValidationResult validate(RememberMeCredential credential) {
-        request.removeAttribute(ROTATING);
+        request.removeAttribute(ROTATING_KEY);
         var maxAge = SecuritySettings.current().getRememberMeMaxAge();
         var hash = Tokens.hash(credential.getToken());
         var user = tokenStores.find().flatMap(tokenStore -> validate(tokenStore, request, hash, maxAge));
@@ -93,7 +93,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
         }
 
         if (UnverifiedLogin.refuses(request, user.get())) {
-            request.removeAttribute(ROTATING);
+            request.removeAttribute(ROTATING_KEY);
             tokenStores.get().delete(hash);
             return INVALID_RESULT;
         }
@@ -111,8 +111,8 @@ public class RememberMeStore implements RememberMeIdentityStore {
      * that cookie on its next use.
      */
     public void removeGeneratedLoginToken() {
-        if (request.getAttribute(GENERATED) instanceof String generated) {
-            request.removeAttribute(GENERATED);
+        if (request.getAttribute(GENERATED_KEY) instanceof String generated) {
+            request.removeAttribute(GENERATED_KEY);
             tokenStores.find().ifPresent(tokenStore -> tokenStore.delete(generated));
         }
     }
@@ -145,7 +145,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
      * @return The remember me token of the current request, if any.
      */
     Optional<OwnToken> findOwn(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
-        var hash = request.getAttribute(GENERATED) instanceof String generated ? generated : cookieHash();
+        var hash = request.getAttribute(GENERATED_KEY) instanceof String generated ? generated : cookieHash();
 
         if (hash == null) {
             return Optional.empty();
@@ -191,7 +191,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
      * @return The user whose remember me token the given request rotates, if any.
      */
     static Optional<SecurityUser> getRotating(HttpServletRequest request) {
-        return request.getAttribute(ROTATING) instanceof SecurityUser user ? Optional.of(user) : Optional.empty();
+        return request.getAttribute(ROTATING_KEY) instanceof SecurityUser user ? Optional.of(user) : Optional.empty();
     }
 
     /**
@@ -212,7 +212,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
 
         if (token.isPresent() && tokenStore.update(hash, SecurityTokenType.REMEMBER_ME_ROTATED, now.plus(maxAge))) {
             var user = token.get().getUser();
-            request.setAttribute(ROTATING, user);
+            request.setAttribute(ROTATING_KEY, user);
             return Optional.of(user);
         }
 

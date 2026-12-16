@@ -52,7 +52,7 @@ class SessionLoginInterceptor implements Serializable {
     private static final int CONTEXT_PARAMETER = 2;
     private static final String VALIDATE_REQUEST = "validateRequest";
     private static final String CLEAN_SUBJECT = "cleanSubject";
-    private static final String ATTRIBUTE = SessionLoginInterceptor.class.getName();
+    private static final String KEY = SessionLoginInterceptor.class.getName();
     private static final String NO_PASSWORD = "";
     private static final String USER_NOT_FOUND = "No user by caller name %s after login, so the login is not kept in the session."
         + " Override SecurityUser#getCallerName and SecurityUserStore#findByCallerName both or neither.";
@@ -115,7 +115,7 @@ class SessionLoginInterceptor implements Serializable {
             return;
         }
 
-        request.getSession().setAttribute(ATTRIBUTE, new Login(callerName, Set.copyOf(user.getCallerGroups()), stampOf(user.getPasswordHash())));
+        request.getSession().setAttribute(KEY, new Login(callerName, Set.copyOf(user.getCallerGroups()), stampOf(user.getPasswordHash())));
     }
 
     /**
@@ -149,8 +149,8 @@ class SessionLoginInterceptor implements Serializable {
     static void restamp(HttpServletRequest request, String passwordHash) {
         var session = request.getSession(false);
 
-        if (session != null && session.getAttribute(ATTRIBUTE) instanceof Login login) {
-            session.setAttribute(ATTRIBUTE, new Login(login.callerName(), login.groups(), stampOf(passwordHash)));
+        if (session != null && session.getAttribute(KEY) instanceof Login login) {
+            session.setAttribute(KEY, new Login(login.callerName(), login.groups(), stampOf(passwordHash)));
         }
     }
 
@@ -161,7 +161,7 @@ class SessionLoginInterceptor implements Serializable {
         var session = request.getSession(false);
 
         if (session != null) {
-            session.removeAttribute(ATTRIBUTE);
+            session.removeAttribute(KEY);
         }
     }
 
@@ -173,7 +173,7 @@ class SessionLoginInterceptor implements Serializable {
 
     private static Login find(HttpServletRequest request) {
         var session = request.getSession(false);
-        return session != null && session.getAttribute(ATTRIBUTE) instanceof Login login ? login : null;
+        return session != null && session.getAttribute(KEY) instanceof Login login ? login : null;
     }
 
     /**

@@ -22,7 +22,7 @@ import org.omnifaces.security.SecurityUser;
  */
 public final class UnverifiedLogin {
 
-    private static final String ATTRIBUTE = UnverifiedLogin.class.getName();
+    private static final String KEY = UnverifiedLogin.class.getName();
 
     private UnverifiedLogin() {
         throw new AssertionError();
@@ -47,7 +47,7 @@ public final class UnverifiedLogin {
      * Marks the given request: its password login failed only because the email is not verified.
      */
     static void mark(HttpServletRequest request) {
-        request.setAttribute(ATTRIBUTE, Boolean.TRUE);
+        request.setAttribute(KEY, Boolean.TRUE);
     }
 
     /**
@@ -57,7 +57,7 @@ public final class UnverifiedLogin {
      * @throws IllegalStateException When the current thread handles no request.
      */
     public static boolean isMarked() {
-        return CurrentExchange.request().getAttribute(ATTRIBUTE) != null;
+        return CurrentExchange.request().getAttribute(KEY) != null;
     }
 
 }

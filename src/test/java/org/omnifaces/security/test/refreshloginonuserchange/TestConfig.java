@@ -13,7 +13,10 @@
 package org.omnifaces.security.test.refreshloginonuserchange;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.test.OmniSecurityIT;
 
-@SecurityConfig(refreshLoginOnUserChange = "#{refresh.on}")
+@SecurityConfig(
+    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, refreshLoginOnUserChange = "#{refresh.on}"
+)
 public class TestConfig {
 }

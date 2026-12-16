@@ -25,6 +25,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.servlet.ServletContext;
 
+import org.omnifaces.security.internal.RateLimits;
 import org.omnifaces.security.internal.SecuritySettings;
 import org.omnifaces.security.internal.UnverifiedLogin;
 
@@ -84,8 +85,9 @@ public class SecurityFacade {
     /**
      * Logs in by email and password. On success, it redirects to the page which needed login, else to the configured {@link SecurityConfig#landingPage()}. On
      * failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message, or the
-     * {@link SecurityConfig#emailNotVerifiedMessage()} when only the email is not verified, see {@link SecurityConfig#emailVerificationRequired()}. When a
-     * mechanism of the application wrote the response already, it completes the Faces response.
+     * {@link SecurityConfig#emailNotVerifiedMessage()} when only the email is not verified, see {@link SecurityConfig#emailVerificationRequired()}, or the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it. When a mechanism of the application wrote the response already, it
+     * completes the Faces response.
      *
      * @param email The email.
      * @param password The password as the user typed it.
@@ -136,7 +138,7 @@ public class SecurityFacade {
     /**
      * Changes the password of the logged-in user, see {@link SecurityAuthenticator#changePassword(String, String)}, and adds the configured
      * {@link SecurityConfig#passwordChangedMessage()} as a global info message, or the {@link SecurityConfig#passwordChangeFailedMessage()} as a global error
-     * message when the current password does not match.
+     * message when the current password does not match, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
      *
      * @param currentPassword The current password as the user typed it.
      * @param newPassword The new password as the user typed it; let the form require it and check its strength.
@@ -148,19 +150,19 @@ public class SecurityFacade {
             addGlobalMessage(false, settings().getPasswordChangedMessage());
         }
         else {
-            addGlobalMessage(true, settings().getPasswordChangeFailedMessage());
+            addFailureMessage(settings().getPasswordChangeFailedMessage());
         }
     }
 
     /**
      * Sends an email verification link to the user with the given email, see {@link SecurityAuthenticator#sendEmailVerification(String)}, and adds the
-     * configured {@link SecurityConfig#emailVerificationSentMessage()} as a global info message, whether the email is registered and not verified yet or not.
+     * configured {@link SecurityConfig#emailVerificationSentMessage()} as a global info message, whether the email is registered and not verified yet or not,
+     * or the {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message when a rate limit refused it.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      */
     public void sendEmailVerification(String email) {
-        authenticator.sendEmailVerification(email);
-        addGlobalMessage(false, settings().getEmailVerificationSentMessage());
+        addSentMessage(authenticator.sendEmailVerification(email), settings().getEmailVerificationSentMessage());
     }
 
     /**
@@ -179,8 +181,9 @@ public class SecurityFacade {
      * Verifies the email by the token of an email verification link, see {@link SecurityAuthenticator#verifyEmail(String)}. By default, it neither logs in nor
      * logs out; with {@link SecurityConfig#emailVerificationAutoLogin()}, which is discouraged, it also logs in. On success, it adds the configured
      * {@link SecurityConfig#emailVerifiedMessage()} as a global info message, keeps it in the flash, and redirects to the {@link SecurityConfig#loginPage()},
-     * or as {@link #login(String, String)} does when logged in. On failure, it does nothing more: the page tells by {@link #getEmailVerificationUser(String)}
-     * that the link is used or expired.
+     * or as {@link #login(String, String)} does when logged in. When a rate limit refused it, it adds the {@link SecurityConfig#tooManyAttemptsMessage()} as a
+     * global error message. On another failure, it does nothing more: the page tells by {@link #getEmailVerificationUser(String)} that the link is used or
+     * expired.
      *
      * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#emailVerificationPage()}.
@@ -190,17 +193,20 @@ public class SecurityFacade {
         if (authenticator.verifyEmail(token)) {
             redirectAfterLink(settings().getEmailVerifiedMessage());
         }
+        else {
+            addTooManyAttemptsMessageIfMarked();
+        }
     }
 
     /**
      * Sends a password reset link to the user with the given email, see {@link SecurityAuthenticator#sendPasswordReset(String)}, and adds the configured
-     * {@link SecurityConfig#passwordResetSentMessage()} as a global info message, whether the email is registered or not.
+     * {@link SecurityConfig#passwordResetSentMessage()} as a global info message, whether the email is registered or not, or the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message when a rate limit refused it.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      */
     public void sendPasswordReset(String email) {
-        authenticator.sendPasswordReset(email);
-        addGlobalMessage(false, settings().getPasswordResetSentMessage());
+        addSentMessage(authenticator.sendPasswordReset(email), settings().getPasswordResetSentMessage());
     }
 
     /**
@@ -219,7 +225,8 @@ public class SecurityFacade {
      * Sets the new password by the token of a password reset link, see {@link SecurityAuthenticator#resetPassword(String, String)}. By default, it does not log
      * in, and logs out a caller who is logged in as the user; with {@link SecurityConfig#passwordResetAutoLogin()}, which is discouraged, it logs in. On
      * success, it adds the configured {@link SecurityConfig#passwordResetMessage()} as a global info message, keeps it in the flash, and redirects to the
-     * {@link SecurityConfig#loginPage()}, or as {@link #login(String, String)} does when logged in. On failure, it does nothing more: the page tells by
+     * {@link SecurityConfig#loginPage()}, or as {@link #login(String, String)} does when logged in. When a rate limit refused it, it adds the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message. On another failure, it does nothing more: the page tells by
      * {@link #getPasswordResetUser(String)} that the link is used or expired.
      *
      * @param token The token of the password reset link: the request parameter {@link SecurityConfig#tokenParameter()} of the
@@ -232,17 +239,20 @@ public class SecurityFacade {
         if (authenticator.resetPassword(token, newPassword)) {
             redirectAfterLink(settings().getPasswordResetMessage());
         }
+        else {
+            addTooManyAttemptsMessageIfMarked();
+        }
     }
 
     /**
      * Sends a magic link to the user with the given email, see {@link SecurityAuthenticator#sendMagicLink(String)}, and adds the configured
-     * {@link SecurityConfig#magicLinkSentMessage()} as a global info message, whether the email is registered or not.
+     * {@link SecurityConfig#magicLinkSentMessage()} as a global info message, whether the email is registered or not, or the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message when a rate limit refused it.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      */
     public void sendMagicLink(String email) {
-        authenticator.sendMagicLink(email);
-        addGlobalMessage(false, settings().getMagicLinkSentMessage());
+        addSentMessage(authenticator.sendMagicLink(email), settings().getMagicLinkSentMessage());
     }
 
     /**
@@ -258,7 +268,8 @@ public class SecurityFacade {
 
     /**
      * Logs in by the token of a magic link, see {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}. On success, it redirects as
-     * {@link #login(String, String)} does. On failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message.
+     * {@link #login(String, String)} does. On failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message, or the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
      *
      * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @throws IOException When the redirect fails.
@@ -282,7 +293,47 @@ public class SecurityFacade {
     }
 
     private static void addLoginFailedMessage() {
-        addGlobalMessage(true, settings().getLoginFailedMessage());
+        addFailureMessage(settings().getLoginFailedMessage());
+    }
+
+    /**
+     * Adds the given message as a global error message, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused an attempt in the
+     * current request.
+     */
+    private static void addFailureMessage(String message) {
+        if (!addTooManyAttemptsMessageIfMarked()) {
+            addGlobalMessage(true, message);
+        }
+    }
+
+    /**
+     * Adds the given message as a global info message when a link was sent, else the {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message.
+     */
+    private static void addSentMessage(boolean sent, String message) {
+        if (sent) {
+            addGlobalMessage(false, message);
+        }
+        else {
+            addTooManyAttemptsMessage();
+        }
+    }
+
+    private static void addTooManyAttemptsMessage() {
+        addGlobalMessage(true, settings().getTooManyAttemptsMessage());
+    }
+
+    /**
+     * Adds the {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message when a rate limit refused an attempt in the current request, and
+     * returns whether it did.
+     */
+    private static boolean addTooManyAttemptsMessageIfMarked() {
+        var marked = RateLimits.isMarked();
+
+        if (marked) {
+            addTooManyAttemptsMessage();
+        }
+
+        return marked;
     }
 
     private static void addGlobalMessage(boolean error, String text) {

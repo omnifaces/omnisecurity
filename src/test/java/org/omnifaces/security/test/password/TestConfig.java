@@ -13,9 +13,11 @@
 package org.omnifaces.security.test.password;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.test.OmniSecurityIT;
 
 @SecurityConfig(
-    loginPage = TestConfig.LOGIN_PAGE, landingPage = "#{request.isUserInRole('" + TestConfig.ADMIN_GROUP + "') ? '" + TestConfig.ADMIN_LANDING_PAGE + "' : '"
+    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginPage = TestConfig.LOGIN_PAGE, landingPage = "#{request.isUserInRole('"
+        + TestConfig.ADMIN_GROUP + "') ? '" + TestConfig.ADMIN_LANDING_PAGE + "' : '"
         + TestConfig.LANDING_PAGE
         + "'}", logoutPage = TestConfig.LOGOUT_PAGE, loginFailedMessage = "#{i18n.loginFailed}", passwordHashIterations = TestConfig.ITERATIONS
 )

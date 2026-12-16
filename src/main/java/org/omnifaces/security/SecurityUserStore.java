@@ -81,7 +81,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
     }
 
     /**
-     * Returns the user with the given email.
+     * Returns the user with the given email. It may normalize the email further, e.g. drop a {@code +tag} of the local part for the mail providers which ignore
+     * it, so that one mailbox has one user.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *

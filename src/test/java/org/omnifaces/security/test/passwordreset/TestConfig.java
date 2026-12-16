@@ -13,9 +13,10 @@
 package org.omnifaces.security.test.passwordreset;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.test.OmniSecurityIT;
 
 @SecurityConfig(
-    baseURL = TestConfig.BASE_URL, passwordResetPage = TestConfig.PASSWORD_RESET_PAGE, emailVerificationPage = TestConfig.EMAIL_VERIFICATION_PAGE, landingPage = TestConfig.LANDING_PAGE, passwordResetAutoLogin = "#{linkLogin.passwordReset}", emailVerificationAutoLogin = "#{linkLogin.emailVerification}"
+    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, linkRateLimit = OmniSecurityIT.NO_RATE_LIMIT, baseURL = TestConfig.BASE_URL, passwordResetPage = TestConfig.PASSWORD_RESET_PAGE, emailVerificationPage = TestConfig.EMAIL_VERIFICATION_PAGE, landingPage = TestConfig.LANDING_PAGE, passwordResetAutoLogin = "#{linkLogin.passwordReset}", emailVerificationAutoLogin = "#{linkLogin.emailVerification}"
 )
 public class TestConfig {
 

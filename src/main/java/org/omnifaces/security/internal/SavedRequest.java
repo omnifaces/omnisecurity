@@ -32,7 +32,7 @@ public final class SavedRequest {
 
     private static final Logger logger = Logger.getLogger(SavedRequest.class.getName());
 
-    private static final String ATTRIBUTE = SavedRequest.class.getName();
+    private static final String KEY = SavedRequest.class.getName();
     private static final String GET = "GET";
     private static final String FETCH_DESTINATION = "Sec-Fetch-Dest";
     private static final String DOCUMENT = "document";
@@ -55,7 +55,7 @@ public final class SavedRequest {
      * @param url The URL, as {@link #find(HttpServletRequest)} returned it.
      */
     public static void save(HttpServletRequest request, String url) {
-        request.getSession().setAttribute(ATTRIBUTE, url);
+        request.getSession().setAttribute(KEY, url);
     }
 
     /**
@@ -90,7 +90,7 @@ public final class SavedRequest {
      */
     public static Optional<String> find(HttpServletRequest request) {
         var session = request.getSession(false);
-        return session == null ? Optional.empty() : Optional.ofNullable((String) session.getAttribute(ATTRIBUTE));
+        return session == null ? Optional.empty() : Optional.ofNullable((String) session.getAttribute(KEY));
     }
 
     /**
@@ -115,7 +115,7 @@ public final class SavedRequest {
      */
     public static Optional<String> consume(HttpServletRequest request) {
         var url = find(request);
-        url.ifPresent(found -> request.getSession().removeAttribute(ATTRIBUTE));
+        url.ifPresent(found -> request.getSession().removeAttribute(KEY));
         return url.filter(found -> isWithinApplication(found, request.getContextPath()));
     }
 

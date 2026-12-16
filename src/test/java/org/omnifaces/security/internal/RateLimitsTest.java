@@ -1,0 +1,80 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.internal;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+
+class RateLimitsTest {
+
+    @Test
+    void ipv4ClientIsItsAddress() {
+        assertEquals("203.0.113.7", RateLimits.clientOf("203.0.113.7"));
+    }
+
+    @Test
+    void ipv6ClientIsItsNetworkPrefix() {
+        assertEquals("2001:db8:1:200:0:0:0:0/56", RateLimits.clientOf("2001:db8:1:2ff:aaaa:bbbb:cccc:dddd"));
+        assertEquals(RateLimits.clientOf("2001:db8:1:201::1"), RateLimits.clientOf("[2001:db8:1:2fe::2]"));
+    }
+
+    @Test
+    void ipv6ClientIgnoresZoneId() {
+        assertEquals(RateLimits.clientOf("fe80::1"), RateLimits.clientOf("fe80::1%eth0"));
+        assertEquals(RateLimits.clientOf("fe80::1"), RateLimits.clientOf("[fe80::1%25eth0]"));
+    }
+
+    @Test
+    void ipv4MappedAndNat64ClientIsEmbeddedIpv4Address() {
+        assertEquals("203.0.113.7", RateLimits.clientOf("::ffff:203.0.113.7"));
+        assertEquals("203.0.113.7", RateLimits.clientOf("64:ff9b::cb00:7107"));
+    }
+
+    @Test
+    void nameIsNotResolved() {
+        assertEquals("localhost", RateLimits.clientOf("localhost"));
+        assertEquals("example.com:8080", RateLimits.clientOf("example.com:8080"));
+    }
+
+    @Test
+    void wellFormedEmailGetsCounter() {
+        assertTrue(RateLimits.isEmail("alice@example.com"));
+    }
+
+    @Test
+    void malformedEmailGetsNoCounter() {
+        assertFalse(RateLimits.isEmail("alice"));
+        assertFalse(RateLimits.isEmail("@example.com"));
+        assertFalse(RateLimits.isEmail("alice@"));
+        assertFalse(RateLimits.isEmail("al@ce@example.com"));
+        assertFalse(RateLimits.isEmail("al ice@example.com"));
+        assertFalse(RateLimits.isEmail("a".repeat(250) + "@example.com"));
+    }
+
+    @Test
+    void tagOfLocalPartIsDropped() {
+        assertEquals("john@example.com", RateLimits.withoutTag("john+shop@example.com"));
+        assertEquals("john@example.com", RateLimits.withoutTag("john+a+b@example.com"));
+    }
+
+    @Test
+    void emailWithoutTagStaysAsItIs() {
+        assertEquals("john@example.com", RateLimits.withoutTag("john@example.com"));
+        assertEquals("+john@example.com", RateLimits.withoutTag("+john@example.com"));
+        assertEquals("john@ex+ample.com", RateLimits.withoutTag("john@ex+ample.com"));
+    }
+
+}

@@ -27,13 +27,14 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 
 | Application | Uses | Purpose |
 |---|---|---|
-| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, remember me, email verification, password reset and magic link settings; optional |
+| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset and magic link settings; optional |
 | User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash |
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | hash and verify passwords by another algorithm than the built-in PBKDF2; optional |
 | Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me, email verification, password reset and magic links |
 | Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset and magic links |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
+| Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | count attempts in a store which every node of a cluster shares; optional, else each node counts in memory |
 | Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
 | Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links; for servlets, REST and filters |
 | Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, current user, messages; renamed by `beanName` |
@@ -211,7 +212,7 @@ A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless your application a
 ### Password change
 
 A logged-in user changes the password by `changePassword(currentPassword, newPassword)`.
-`changePassword` of the `#{security}` bean shows `passwordChangedMessage`, or `passwordChangeFailedMessage` when the current password is wrong.
+`changePassword` of the `#{security}` bean shows `passwordChangedMessage`, or `passwordChangeFailedMessage` when the current password is wrong, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
 `changePassword` of `SecurityAuthenticator` returns whether it changed the password.
 Your user service must commit the new password hash by itself, so do not call it within a transaction of your own.
 Check the strength of the new password in the form, e.g. by Bean Validation; OmniSecurity refuses only an empty one.
@@ -229,8 +230,11 @@ The form below lets the user type the new password twice, and checks that both a
 <h:messages globalOnly="true" />
 ```
 
-It forgets every login with remember me of the user, except the one of the current device, and it also forgets all magic links of the user.
-The current session stays logged in, with a new session ID, and the other sessions of the user are logged out, see below.
+It logs out every other login of the user: each other session on its next request, see [Logged-in sessions](#logged-in-sessions), and each remember me, except the one of the current device.
+It also forgets all magic links of the user.
+The current session stays logged in, with a new session ID.
+With `refreshLoginOnUserChange = "false"`, the other sessions stay logged in until they expire.
+It counts as a password login for the [rate limits](#rate-limits).
 
 ### Logged-in sessions
 
@@ -326,11 +330,11 @@ public class Mailer implements SecurityMailer<User> {
 ```
 
 The `send...(email)` methods of the `#{security}` bean and of `SecurityAuthenticator` create and mail the link in the background, on the default `ManagedExecutorService`, so that the response time does not tell whether an email is registered.
-The `#{security}` bean shows the same message in every case.
+The `#{security}` bean shows the same message whether the email is registered or not.
 When creating or mailing fails, it logs a warning.
 In the background there is no request scope, so the mailer and the user and token stores must not need a `@RequestScoped` bean.
 The background work runs in a transaction of its own, so send a link only after the user is committed, e.g. not in the same transaction as a sign-up.
-Each call mails the user and replaces the earlier link of that kind: throttle the calls per client and per email in your application.
+Each call mails the user and replaces the earlier link of that kind, and counts for the [rate limits](#rate-limits).
 
 A link opens its page, by default the login page, with the token as request parameter `token`.
 When the page has a request parameter `token` of its own, configure another name by `tokenParameter`, e.g. `code`, and read `param.code` on the page.
@@ -349,7 +353,7 @@ Without Faces, `login` returns `SEND_FAILURE` in both cases.
 With `emailVerificationRequired = "false"`, the logins do not check it, and your application decides what such a user may do, e.g. by `#{security.user.emailVerified}`.
 
 Store the user unverified on sign-up, commit, and then send the link by `sendEmailVerification(email)` of the `#{security}` bean or of the injected `SecurityAuthenticator`.
-It sends nothing for an unknown email, or one which is verified already, and shows the same message, `emailVerificationSentMessage`, in every case.
+It sends nothing for an unknown email, or one which is verified already, and shows the same message, `emailVerificationSentMessage`, in every case, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
 A form with this button also lets the user ask for a new link.
 
 ```xml
@@ -394,7 +398,7 @@ Until the new email is verified, the user cannot log in, also not by a remember 
 
 A password reset link lets a user who forgot the password set a new one.
 Send it by `sendPasswordReset(email)` of the `#{security}` bean or of the injected `SecurityAuthenticator`.
-It sends nothing for an unknown email, and shows the same message, `passwordResetSentMessage`, in every case.
+It sends nothing for an unknown email, and shows the same message, `passwordResetSentMessage`, in every case, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
 It goes also to a user whose email is not verified: that is how such a user recovers.
 
 ```xml
@@ -442,7 +446,7 @@ A link works for one hour by default: configure it by `passwordResetMaxAge`, fro
 ### Magic link
 
 A magic link logs in without password.
-The `#{security}` bean sends it by `sendMagicLink(email)`, and shows `magicLinkSentMessage`, whether the email is registered or not.
+The `#{security}` bean sends it by `sendMagicLink(email)`, and shows `magicLinkSentMessage`, whether the email is registered or not, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
 
 ```xml
 <h:form id="magicLink">
@@ -495,6 +499,60 @@ And one click on a link which an attacker sends, to the account of the attacker,
 A link works for 15 minutes by default: configure it by `magicLinkMaxAge`, from one minute to one day.
 It logs in without remember me.
 With `emailVerificationRequired`, the default, a user whose email is not verified gets no magic link, and cannot log in by one, see [Email verification](#email-verification).
+
+### Rate limits
+
+OmniSecurity limits the attempts per client and per email, so that a script cannot try passwords or flood a mailbox.
+
+| Setting | Default | Counts |
+|---|---|---|
+| `clientRateLimit` | `20/PT1M` | every password login, password change, sending of a link and use of a link, together, per IP address of the client |
+| `loginRateLimit` | `10/PT1M` | every password login and password change, per email |
+| `linkRateLimit` | `3/PT15M` | every sending of an email verification, password reset or magic link, together, per email |
+| `rateLimitMaxCounters` | `100000` | the most counters in the memory of each node |
+
+A limit is a number of attempts, a slash, and a duration of at least one second and at most one day, e.g. `20/PT1M` for 20 per minute.
+The number of attempts is at most 1000; for more, set `0` and limit in front of your application.
+`0` turns a limit off.
+The limit per email stops an attacker who tries many passwords for one account from many IP addresses.
+The limit per client caps the work which one client causes, since each password check costs a lot of CPU on purpose.
+Users behind one router share one IP address, so keep that one generous.
+Unknown emails count as well, so a limit tells nothing about whether an email is registered.
+An IPv6 client counts by its `/56` network prefix, which one client usually has as a whole, and an IPv4-mapped or NAT64 address by its IPv4 address.
+A `+tag` in the local part of an email does not count, so that `john+shop@example.com` counts as `john@example.com`; the user is still found by the exact email.
+A limit per email counts by the email as given, and also by the email of the user which your user service finds, so that every spelling which finds one user counts together, also when its database ignores accents.
+A refusal by the latter looks like a wrong password, and for a link nothing is sent, so that it tells nothing about whether an email is registered either.
+
+When a limit refuses an attempt, the `#{security}` bean shows `tooManyAttemptsMessage`.
+Without Faces, `login` returns `SEND_FAILURE` as for a wrong password, `changePassword` returns `false`, and the `send...` methods return `false`.
+`isRateLimited()` of `SecurityAuthenticator` then returns `true`, e.g. to answer a REST client with status 429.
+The limit per email refuses only the password login: a login by remember me or by magic link goes on, so whoever exhausts it cannot lock the user out.
+The links have a limit of their own, so the sending of links cannot block the password login, nor the other way round.
+
+The IP address of the client is `getRemoteAddr()` of the request.
+OmniSecurity never reads `X-Forwarded-For` itself, because the client chooses it.
+Behind a reverse proxy, let the server take the IP address of the client from that header, e.g. by `proxy-address-forwarding` on the HTTP listener of WildFly, or else all clients share the address of the proxy.
+Then let the proxy overwrite the header rather than append to it.
+The usual `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` of nginx and the default `ProxyAddHeaders On` of Apache append the address of the client to whatever the client sent, and the server takes the first address, which the client wrote itself.
+So in nginx:
+
+```
+proxy_set_header X-Forwarded-For $remote_addr;
+```
+
+And in Apache:
+
+```
+ProxyAddHeaders Off
+RequestHeader set X-Forwarded-For "expr=%{REMOTE_ADDR}"
+```
+
+Each node counts in its own memory, so with several nodes a client gets each limit once per node.
+It keeps at most `rateLimitMaxCounters` counters, at least 1000: one per client, per email and per limit, and a password login or the sending of a link may take two per email.
+When they are all in use and none has expired, an attempt which needs a new counter is refused, so that filling them does not bypass a limit, while the clients and emails which have a counter go on as usual.
+Whoever has many IP addresses can so lock out new clients until the counters expire, at most the longest window.
+To count in a store which every node shares, provide a CDI bean of [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java).
+An email in its keys is hashed by unsalted SHA-256: pseudonymized, not anonymous, so treat the keys as personal data.
 
 ## Server configuration
 

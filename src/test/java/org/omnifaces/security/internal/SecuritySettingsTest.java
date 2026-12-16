@@ -171,6 +171,50 @@ class SecuritySettingsTest {
     private static final class InvalidRefreshLoginOnUserChange {
     }
 
+    @SecurityConfig(clientRateLimit = "0", loginRateLimit = "1/PT1S", linkRateLimit = "1000/P1D")
+    private static final class OwnRateLimits {
+    }
+
+    @SecurityConfig(clientRateLimit = "20")
+    private static final class RateLimitWithoutWindow {
+    }
+
+    @SecurityConfig(loginRateLimit = "0/PT1M")
+    private static final class ZeroAttemptsRateLimit {
+    }
+
+    @SecurityConfig(clientRateLimit = "1001/PT1M")
+    private static final class TooManyAttemptsRateLimit {
+    }
+
+    @SecurityConfig(passwordHashIterations = 1_024, rateLimitMaxCounters = 1_000)
+    private static final class LowestPasswordHashIterationsAndRateLimitMaxCounters {
+    }
+
+    @SecurityConfig(passwordHashIterations = 1_023)
+    private static final class TooFewPasswordHashIterations {
+    }
+
+    @SecurityConfig(linkRateLimit = "3/PT0.5S")
+    private static final class TooSmallRateLimitWindow {
+    }
+
+    @SecurityConfig(clientRateLimit = "3/P2D")
+    private static final class TooLargeRateLimitWindow {
+    }
+
+    @SecurityConfig(loginRateLimit = "3/minute")
+    private static final class UnparseableRateLimitWindow {
+    }
+
+    @SecurityConfig(linkRateLimit = "#{limits.link}")
+    private static final class ELRateLimit {
+    }
+
+    @SecurityConfig(rateLimitMaxCounters = 999)
+    private static final class TooFewRateLimitMaxCounters {
+    }
+
     @SecurityConfig(emailVerificationRequired = "false")
     private static final class EmailVerificationNotRequired {
     }
@@ -419,6 +463,69 @@ class SecuritySettingsTest {
         var settings = register(servletContext(), null);
         assertEquals("Your password is changed.", settings.getPasswordChangedMessage());
         assertEquals("The current password is wrong.", settings.getPasswordChangeFailedMessage());
+    }
+
+    @Test
+    void rateLimitsHaveDefaults() {
+        var settings = register(servletContext(), null);
+        assertEquals(new SecuritySettings.RateLimit(20, Duration.ofMinutes(1)), settings.getClientRateLimit().orElseThrow());
+        assertEquals(new SecuritySettings.RateLimit(10, Duration.ofMinutes(1)), settings.getLoginRateLimit().orElseThrow());
+        assertEquals(new SecuritySettings.RateLimit(3, Duration.ofMinutes(15)), settings.getLinkRateLimit().orElseThrow());
+        assertEquals("Too many attempts. Try again later.", settings.getTooManyAttemptsMessage());
+        assertEquals(100_000, settings.getRateLimitMaxCounters());
+    }
+
+    @Test
+    void lowestPasswordHashIterationsAndRateLimitMaxCountersPass() {
+        var settings = register(servletContext(), LowestPasswordHashIterationsAndRateLimitMaxCounters.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        assertEquals(1_024, settings.getPasswordHashIterations());
+        assertEquals(1_000, settings.getRateLimitMaxCounters());
+    }
+
+    @Test
+    void tooFewPasswordHashIterationsFailAtStartup() {
+        var settings = register(servletContext(), TooFewPasswordHashIterations.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains("passwordHashIterations"), exception.getMessage());
+    }
+
+    @Test
+    void tooFewRateLimitMaxCountersFailsAtStartup() {
+        var settings = register(servletContext(), TooFewRateLimitMaxCounters.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains("rateLimitMaxCounters"), exception.getMessage());
+    }
+
+    @Test
+    void rateLimitsCanBeTurnedOffAndTakeTheirBounds() {
+        var settings = register(servletContext(), OwnRateLimits.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        assertTrue(settings.getClientRateLimit().isEmpty());
+        assertEquals(new SecuritySettings.RateLimit(1, Duration.ofSeconds(1)), settings.getLoginRateLimit().orElseThrow());
+        assertEquals(new SecuritySettings.RateLimit(1_000, Duration.ofDays(1)), settings.getLinkRateLimit().orElseThrow());
+    }
+
+    @Test
+    void invalidRateLimitFailsAtStartup() {
+        var types = List.of(
+            RateLimitWithoutWindow.class, ZeroAttemptsRateLimit.class, TooManyAttemptsRateLimit.class, TooSmallRateLimitWindow.class,
+            TooLargeRateLimitWindow.class,
+            UnparseableRateLimitWindow.class
+        );
+
+        for (var type : types) {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+            assertTrue(exception.getMessage().contains("RateLimit"), exception.getMessage());
+            settings.unregister();
+        }
+    }
+
+    @Test
+    void rateLimitWithELIsNotCheckedAtStartup() {
+        var settings = register(servletContext(), ELRateLimit.class.getAnnotation(SecurityConfig.class));
+        assertDoesNotThrow(() -> settings.resolve());
     }
 
     @Test

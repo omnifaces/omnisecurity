@@ -15,8 +15,11 @@ package org.omnifaces.security.test.rememberme;
 import java.time.Duration;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.test.OmniSecurityIT;
 
-@SecurityConfig(rememberMeMaxAge = TestConfig.MAX_AGE)
+@SecurityConfig(
+    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, rememberMeMaxAge = TestConfig.MAX_AGE
+)
 public class TestConfig {
 
     static final String MAX_AGE = "P7D";

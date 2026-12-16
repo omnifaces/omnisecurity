@@ -29,6 +29,7 @@ import org.omnifaces.security.internal.CurrentExchange;
 import org.omnifaces.security.internal.LinkCredential;
 import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.internal.PasswordChanger;
+import org.omnifaces.security.internal.RateLimits;
 import org.omnifaces.security.internal.Redirects;
 import org.omnifaces.security.internal.RememberMeStore;
 import org.omnifaces.security.internal.SavedRequest;
@@ -70,6 +71,9 @@ public class SecurityAuthenticator {
 
     @Inject
     private PasswordChanger passwordChanger;
+
+    @Inject
+    private RateLimits rateLimits;
 
     /**
      * Creates the bean. CDI creates it: inject it rather than create it.
@@ -119,15 +123,16 @@ public class SecurityAuthenticator {
 
     /**
      * Logs in by email and password. A caller who is logged in already is logged out first. On success, the session ID changes, so that an ID which leaked
-     * before login is of no use. The page which needed login stays available to {@link #consumeContinueURL()}.
+     * before login is of no use. The page which needed login stays available to {@link #consumeContinueURL()}. It counts for
+     * {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#loginRateLimit()}; when one refuses it, the password is not checked.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed: it is verified against {@link SecurityUser#getPasswordHash()}.
      * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
      * @return {@link AuthenticationStatus#SUCCESS} when logged in; {@link AuthenticationStatus#SEND_FAILURE} when the credentials are invalid or no mechanism
-     * logged the caller in, without telling whether the email or the password was wrong; {@link AuthenticationStatus#SEND_CONTINUE} when a mechanism of the
-     * application wrote the response already, also on a server whose {@code SecurityContext} reports that as a failure, which the caller must then leave alone.
-     * Never {@link AuthenticationStatus#NOT_DONE}.
+     * logged the caller in, without telling whether the email or the password was wrong, and when a rate limit refuses it;
+     * {@link AuthenticationStatus#SEND_CONTINUE} when a mechanism of the application wrote the response already, also on a server whose {@code SecurityContext}
+     * reports that as a failure, which the caller must then leave alone. Never {@link AuthenticationStatus#NOT_DONE}.
      * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, or when the current thread handles no
      * request.
      */
@@ -270,11 +275,12 @@ public class SecurityAuthenticator {
      * It checks only that the new password is not empty: let the application check its strength, e.g. by Bean Validation on its form, before calling this. A
      * user without a password, who logs in only by magic link, gets {@code false}: let such a user set one by {@link #sendPasswordReset(String)}. When a store
      * throws, the exception propagates. The store must commit the new password hash by itself, so do not call it within a transaction of the application: the
-     * current session gets the new password hash before the store commits it.
+     * current session gets the new password hash before the store commits it. It counts as a password login for {@link SecurityConfig#clientRateLimit()} and
+     * {@link SecurityConfig#loginRateLimit()}; when one refuses it, the current password is not checked.
      *
      * @param currentPassword The current password as the user typed it, not hashed.
      * @param newPassword The new password as the user typed it, not hashed.
-     * @return Whether the password is changed; {@code false} when the current password does not match.
+     * @return Whether the password is changed; {@code false} when a rate limit refuses it, or the current password does not match.
      * @throws IllegalArgumentException When the new password is {@code null} or empty.
      * @throws IllegalStateException When no user is logged in, or when the current thread handles no request.
      */
@@ -298,10 +304,15 @@ public class SecurityAuthenticator {
 
     /**
      * Uses the given token of a link of the given kind: logs in by it when {@link TokenLinks#logsIn(LinkKind)}, else only verifies it, and logs out a caller
-     * whose password it reset. A token which is not valid leaves a login alone, unless the same link is used up at the same time. When a mechanism of the
-     * application wrote the response, it completes the Faces response, and returns {@code false}.
+     * whose password it reset. A token which is not valid, or a use which {@link SecurityConfig#clientRateLimit()} refuses, leaves a login alone, unless the
+     * same link is used up at the same time. When a mechanism of the application wrote the response, it completes the Faces response, and returns
+     * {@code false}.
      */
     private boolean use(LinkKind kind, String token, String password) {
+        if (!rateLimits.allowsLinkUse()) {
+            return false;
+        }
+
         if (!tokenLinks.logsIn(kind)) {
             var user = tokenLinks.verify(kind, token, password);
             user.filter(found -> kind == LinkKind.PASSWORD_RESET && isCaller(found)).ifPresent(found -> logout());
@@ -327,15 +338,16 @@ public class SecurityAuthenticator {
      * {@link SecurityConfig#baseURL()}, {@link SecurityConfig#emailVerificationPage()} and the token as request parameter
      * {@link SecurityConfig#tokenParameter()}. It works once, within {@link SecurityConfig#emailVerificationMaxAge()}. For an unknown email, or one which is
      * verified already, it sends nothing. Show the same response in every case. Call it after the user is committed, e.g. after sign-up, and again after the
-     * email changed and {@link SecurityUser#isEmailVerified()} returns {@code false} again. Each call mails the user and replaces the earlier link, so throttle
-     * the calls per client and per email in the application.
+     * email changed and {@link SecurityUser#isEmailVerified()} returns {@code false} again. Each call mails the user and replaces the earlier link; it counts
+     * for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#linkRateLimit()}.
      *
      * @param email The email, in any case and with any surrounding whitespace.
+     * @return {@code false} when a rate limit refuses it; else {@code true}, also when nothing is sent.
      * @throws IllegalStateException When {@link SecurityConfig#baseURL()} is not configured, an email verification setting is invalid, the application has not
      * one {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
-    public void sendEmailVerification(String email) {
-        tokenLinks.send(LinkKind.EMAIL_VERIFICATION, email);
+    public boolean sendEmailVerification(String email) {
+        return tokenLinks.send(LinkKind.EMAIL_VERIFICATION, email);
     }
 
     /**
@@ -363,7 +375,7 @@ public class SecurityAuthenticator {
      * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#emailVerificationPage()}.
      * @return Whether the email is verified, and with {@link SecurityConfig#emailVerificationAutoLogin()} also logged in; {@code false} when the token is
-     * unknown, used or expired, and when a mechanism of the application wrote the response.
+     * unknown, used or expired, when {@link SecurityConfig#clientRateLimit()} refuses it, and when a mechanism of the application wrote the response.
      * @throws IllegalStateException When {@link SecurityConfig#emailVerificationAutoLogin()} is invalid, or the current thread is no thread of the application;
      * with {@link SecurityConfig#emailVerificationAutoLogin()}, also when the current thread handles no request.
      */
@@ -376,15 +388,16 @@ public class SecurityAuthenticator {
      * {@link SecurityTokenStore} of the application, in the background as {@link #sendMagicLink(String)} does. The link is the configured
      * {@link SecurityConfig#baseURL()}, {@link SecurityConfig#passwordResetPage()} and the token as request parameter {@link SecurityConfig#tokenParameter()}.
      * It works once, within {@link SecurityConfig#passwordResetMaxAge()}. It goes also to a user whose email is not verified: that is how such a user recovers.
-     * For an unknown email, it sends nothing. Show the same response in every case. Each call mails the user and replaces the earlier link, so throttle the
-     * calls per client and per email in the application.
+     * For an unknown email, it sends nothing. Show the same response in every case. Each call mails the user and replaces the earlier link; it counts for
+     * {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#linkRateLimit()}.
      *
      * @param email The email, in any case and with any surrounding whitespace.
+     * @return {@code false} when a rate limit refuses it; else {@code true}, also when nothing is sent.
      * @throws IllegalStateException When {@link SecurityConfig#baseURL()} is not configured, a password reset setting is invalid, the application has not one
      * {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
-    public void sendPasswordReset(String email) {
-        tokenLinks.send(LinkKind.PASSWORD_RESET, email);
+    public boolean sendPasswordReset(String email) {
+        return tokenLinks.send(LinkKind.PASSWORD_RESET, email);
     }
 
     /**
@@ -418,7 +431,7 @@ public class SecurityAuthenticator {
      * {@link SecurityConfig#passwordResetPage()}.
      * @param newPassword The new password as the user typed it, not hashed.
      * @return Whether the password is reset, and with {@link SecurityConfig#passwordResetAutoLogin()} also logged in; {@code false} when the token is unknown,
-     * used or expired, and when a mechanism of the application wrote the response.
+     * used or expired, when {@link SecurityConfig#clientRateLimit()} refuses it, and when a mechanism of the application wrote the response.
      * @throws IllegalArgumentException When the password is {@code null} or empty.
      * @throws IllegalStateException When {@link SecurityConfig#passwordResetAutoLogin()} is invalid, or the current thread is no thread of the application;
      * with {@link SecurityConfig#passwordResetAutoLogin()}, also when the current thread handles no request.
@@ -437,15 +450,16 @@ public class SecurityAuthenticator {
      * {@link SecurityConfig#emailVerificationRequired()}, it sends nothing. When creating or mailing fails, it logs a warning. Show the same response in every
      * case. A {@code #{...}} in the magic link settings and in {@link SecurityConfig#emailVerificationRequired()} is evaluated on the current thread. The
      * {@link SecurityUserStore}, {@link SecurityTokenStore} and {@link SecurityMailer} run in the background without request scope, and in a transaction of
-     * their own: call this after the user is committed. Each call mails the user and replaces the earlier link, so throttle the calls per client and per email
-     * in the application.
+     * their own: call this after the user is committed. Each call mails the user and replaces the earlier link; it counts for
+     * {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#linkRateLimit()}.
      *
      * @param email The email, in any case and with any surrounding whitespace.
+     * @return {@code false} when a rate limit refuses it; else {@code true}, also when nothing is sent.
      * @throws IllegalStateException When {@link SecurityConfig#baseURL()} is not configured, a magic link setting is invalid, the application has not one
      * {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
-    public void sendMagicLink(String email) {
-        tokenLinks.send(LinkKind.MAGIC_LINK, email);
+    public boolean sendMagicLink(String email) {
+        return tokenLinks.send(LinkKind.MAGIC_LINK, email);
     }
 
     /**
@@ -461,15 +475,16 @@ public class SecurityAuthenticator {
 
     /**
      * Logs in by the token of a magic link of {@link #sendMagicLink(String)}, and deletes the token, as {@link #login(String, String, boolean)} does without
-     * remember me. A token which is not valid leaves a login alone, unless the same link is used up at the same time.
+     * remember me. A token which is not valid, or a use which {@link SecurityConfig#clientRateLimit()} refuses, leaves a login alone, unless the same link is
+     * used up at the same time.
      *
      * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @return The status, as {@link #login(String, String, boolean)} returns it; {@link AuthenticationStatus#SEND_FAILURE} when the token is unknown, used or
-     * expired.
+     * expired, or {@link SecurityConfig#clientRateLimit()} refuses it.
      * @throws IllegalStateException When the current thread handles no request.
      */
     public AuthenticationStatus loginByMagicLink(String token) {
-        if (!tokenLinks.canLogIn(LinkKind.MAGIC_LINK, token)) {
+        if (!rateLimits.allowsLinkUse() || !tokenLinks.canLogIn(LinkKind.MAGIC_LINK, token)) {
             return AuthenticationStatus.SEND_FAILURE;
         }
 
@@ -486,6 +501,19 @@ public class SecurityAuthenticator {
      */
     public boolean loginByMagicLinkAndRedirect(String token) throws IOException {
         return redirectAfter(loginByMagicLink(token));
+    }
+
+    /**
+     * Returns whether a rate limit refused an attempt in the current request: a login, a password change, the sending of a link, or the use of a link, see
+     * {@link SecurityConfig#clientRateLimit()}, {@link SecurityConfig#loginRateLimit()} and {@link SecurityConfig#linkRateLimit()}. It tells such a refusal
+     * apart from another failure, e.g. to answer a REST client with status 429. It tells nothing about whether an email is registered: the limits count unknown
+     * emails as well, and a refusal by the limit per email of a found user looks like a wrong password.
+     *
+     * @return Whether a rate limit refused an attempt in the current request.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public boolean isRateLimited() {
+        return RateLimits.isMarked();
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

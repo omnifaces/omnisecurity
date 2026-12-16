@@ -107,8 +107,19 @@ public @interface SecurityConfig {
     String loginFailedMessage() default "Login failed.";
 
     /**
+     * Returns the message which the {@code security} bean shows when a rate limit refuses an attempt: a login, a password change, the sending of a link or the
+     * use of a link, see {@link #clientRateLimit()}, {@link #loginRateLimit()} and {@link #linkRateLimit()}. It tells nothing about whether an email is
+     * registered: unknown emails count as well. When evaluating it fails, the default is shown, and a warning is logged the first time.
+     *
+     * @return The message which the {@code security} bean shows when a rate limit refuses an attempt.
+     */
+    String tooManyAttemptsMessage() default "Too many attempts. Try again later.";
+
+    /**
      * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default follows
-     * OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login.
+     * OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login. It must be at least 1,024, as Jakarta
+     * Security requires of {@code Pbkdf2PasswordHash}; this is checked when the application starts, also when the application has its own
+     * {@link SecurityPasswordHasher}.
      *
      * @return The iterations of the PBKDF2 hashes.
      */
@@ -144,6 +155,52 @@ public @interface SecurityConfig {
      * @return The message which the {@code security} bean shows when the password change failed.
      */
     String passwordChangeFailedMessage() default "The current password is wrong.";
+
+    /**
+     * Returns the most attempts per client within a time window, as a number, a slash and a duration as {@link Duration#parse(CharSequence)} takes it, e.g.
+     * {@code 20/PT1M} for 20 per minute, or {@code 0} for no limit. It allows at most 1,000 attempts per window; for more, set it to {@code 0} and limit in
+     * front of the application. It counts every password login, also by {@link SecurityAuthenticator#changePassword(String, String)}, every sending of a link,
+     * and every use of a link, together, by the IP address of the client, {@code HttpServletRequest#getRemoteAddr()}: an IPv6 address by its {@code /56}
+     * network prefix, which one client usually has as a whole, and an IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4
+     * address. It caps the work which one client causes: a password check costs a lot of CPU on purpose, see {@link #passwordHashIterations()}. Users behind
+     * one router share one IP address, so keep it generous.
+     * <p>
+     * OmniSecurity never reads the {@code X-Forwarded-For} header itself: the client chooses it. Behind a reverse proxy, let the server take the IP address of
+     * the client from that header, and let the proxy overwrite the header rather than append to it, else all clients share the address of the proxy, or a
+     * client chooses its own. A call outside a request has no client, and only counts by email. The window must be at least one second and at most one day; a
+     * value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on every attempt. See
+     * {@link SecurityRateLimiter} for where it counts.
+     *
+     * @return The most attempts per client within a time window.
+     */
+    String clientRateLimit() default "20/PT1M";
+
+    /**
+     * Returns the most password logins per email within a time window, also by {@link SecurityAuthenticator#changePassword(String, String)}, in the format of
+     * {@link #clientRateLimit()}, e.g. {@code 10/PT1M}, or {@code 0} for no limit. It stops an attacker who tries many passwords for one account from many IP
+     * addresses. It counts by the given email, and also by the email of the user it finds, so that every spelling which the {@link SecurityUserStore} finds for
+     * one user counts together; the latter refuses as a wrong password does, so that it tells nothing about whether an email is registered. Unknown emails
+     * count as well; only a well-formed email gets a counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox
+     * count together, e.g. {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the exact email. It refuses only the password
+     * login: a login by remember me or by magic link goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the
+     * {@link #tooManyAttemptsMessage()}; {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password. A
+     * {@code #{...}} in it is evaluated on every attempt.
+     *
+     * @return The most password logins per email within a time window.
+     */
+    String loginRateLimit() default "10/PT1M";
+
+    /**
+     * Returns the most counters which OmniSecurity keeps in the memory of each node for the rate limits, when the application has no
+     * {@link SecurityRateLimiter}: one per client, per email and per limit, and a password login or the sending of a link may take two per email, see
+     * {@link #loginRateLimit()} and {@link #linkRateLimit()}. When that many are in use and none has expired, an attempt which needs a new counter is refused,
+     * so that filling the counters does not bypass a limit, while the clients and emails which have a counter go on as usual. Whoever has many IP addresses can
+     * so lock out new clients until the counters expire. Raise it on a large site, or count in a store which every node shares. It must be at least 1,000; this
+     * is checked when the application starts, also when the application has its own {@link SecurityRateLimiter}.
+     *
+     * @return The most counters which OmniSecurity keeps in memory for the rate limits.
+     */
+    int rateLimitMaxCounters() default 100_000;
 
     /**
      * Returns how long a login with remember me lasts, as {@link Duration#parse(CharSequence)} takes it: in days, hours, minutes and seconds, without months or
@@ -189,6 +246,19 @@ public @interface SecurityConfig {
     String tokenParameter() default "token";
 
     /**
+     * Returns the most links sent per email within a time window, of all kinds together: email verification, password reset and magic link, in the format of
+     * {@link #clientRateLimit()}, e.g. {@code 3/PT15M}, or {@code 0} for no limit. Each link costs a mail and replaces the earlier link of its kind, so it
+     * stops whoever floods the mailbox of a user. It counts apart from {@link #loginRateLimit()}, so that the sending of links cannot block the password login
+     * of the user, nor the other way round. It counts by the given email, and in the background also by the email of the user it finds, where it sends nothing
+     * more once over the limit, without telling. Unknown emails count as well; only a well-formed email gets a counter. A {@code +tag} does not count, as with
+     * {@link #loginRateLimit()}. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the {@code send...} methods of
+     * {@link SecurityAuthenticator} return {@code false}. A {@code #{...}} in it is evaluated on the thread which calls the {@code send...} method.
+     *
+     * @return The most links sent per email within a time window.
+     */
+    String linkRateLimit() default "3/PT15M";
+
+    /**
      * Returns whether a login needs a verified email, see {@link SecurityUser#isEmailVerified()}: {@code true} or {@code false}, checked when the application
      * starts unless it has {@code #{...}}. When {@code true}, the default, a user whose email is not verified cannot log in: a password login fails, also when
      * the password matches, and only then the {@code security} bean shows the {@link #emailNotVerifiedMessage()} instead of the {@link #loginFailedMessage()};
@@ -231,7 +301,7 @@ public @interface SecurityConfig {
 
     /**
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendEmailVerification(String)}, whether the email is registered and
-     * not verified yet or not.
+     * not verified yet or not, unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}.
      *
      * @return The message which the {@code security} bean shows after it sends an email verification link.
      */
@@ -301,7 +371,8 @@ public @interface SecurityConfig {
     String passwordResetMaxAge() default "PT1H";
 
     /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendPasswordReset(String)}, whether the email is registered or not.
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendPasswordReset(String)}, whether the email is registered or not,
+     * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}.
      *
      * @return The message which the {@code security} bean shows after it sends a password reset link.
      */
@@ -367,7 +438,8 @@ public @interface SecurityConfig {
     String magicLinkMaxAge() default "PT15M";
 
     /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendMagicLink(String)}, whether the email is registered or not.
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendMagicLink(String)}, whether the email is registered or not,
+     * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}.
      *
      * @return The message which the {@code security} bean shows after it sends a magic link.
      */

@@ -19,6 +19,7 @@ import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -40,7 +41,7 @@ public final class SecuritySettings {
 
     private static final Logger logger = Logger.getLogger(SecuritySettings.class.getName());
 
-    private static final String ATTRIBUTE = SecuritySettings.class.getName();
+    private static final String KEY = SecuritySettings.class.getName();
     static final String ABSOLUTE_ORDERING_HINT = " When web.xml has <absolute-ordering>, name omnisecurity in it, or add <others/>.";
     private static final String NOT_INITIALIZED = "OmniSecurity is not initialized: its ServletContainerInitializer did not run." + ABSOLUTE_ORDERING_HINT;
     private static final String NOT_AN_APPLICATION_THREAD = "There are no OmniSecurity settings for the context classloader of this thread:"
@@ -53,6 +54,19 @@ public final class SecuritySettings {
     private static final Duration MAX_REMEMBER_ME_MAX_AGE = Duration.ofDays(365);
     private static final String INVALID_MAX_AGE = "@SecurityConfig(%s) must be a duration in days, hours, minutes and seconds, such as %s, of at least %d"
         + " and at most %d seconds: %s";
+    private static final String NO_RATE_LIMIT = "0";
+    private static final Pattern RATE_LIMIT = Pattern.compile("(\\d{1,9})/(\\S+)");
+    private static final int MAX_RATE_LIMIT_ATTEMPTS = 1_000;
+    private static final Duration MIN_RATE_LIMIT_WINDOW = Duration.ofSeconds(1);
+    private static final Duration MAX_RATE_LIMIT_WINDOW = Duration.ofDays(1);
+    private static final String INVALID_RATE_LIMIT = "@SecurityConfig(%s) must be 0, or a number of attempts of at least 1 and at most %d, a slash, and a"
+        + " duration in days, hours, minutes and seconds of at least %d and at most %d seconds, such as %s; for more attempts, set it to 0 and limit in front"
+        + " of the application: %s";
+    private static final int MIN_RATE_LIMIT_MAX_COUNTERS = 1_000;
+    private static final int MIN_PASSWORD_HASH_ITERATIONS = 1_024;
+    private static final String INVALID_PASSWORD_HASH_ITERATIONS = "@SecurityConfig(passwordHashIterations) must be at least %d: %d";
+    private static final String INVALID_MAX_COUNTERS = "@SecurityConfig(rateLimitMaxCounters) must be at least %d, as each client and email needs counters of"
+        + " its own, and a new one is refused once they are all in use: %d";
     private static final String EXAMPLE_BASE_URL = "https://example.com/app";
     private static final String MISSING_BASE_URL = "Email verification links, password reset links and magic links need @SecurityConfig(baseURL): "
         + "the absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
@@ -85,16 +99,26 @@ public final class SecuritySettings {
      * The attributes of {@link SecurityConfig} which hold expressions.
      */
     private record Expressions(
-        Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage,
+        Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage, Expression tooManyAttemptsMessage,
         Expression refreshLoginOnUserChange, Expression passwordChangedMessage, Expression passwordChangeFailedMessage,
+        Expression clientRateLimit, Expression loginRateLimit,
         Expression rememberMeMaxAge,
-        Expression baseURL, Expression tokenParameter,
+        Expression baseURL, Expression tokenParameter, Expression linkRateLimit,
         Expression emailVerificationRequired, Expression emailVerificationPage, Expression emailVerificationMaxAge, Expression emailVerificationSentMessage,
         Expression emailVerifiedMessage, Expression emailNotVerifiedMessage, Expression emailVerificationAutoLogin,
         Expression passwordResetPage, Expression passwordResetMaxAge, Expression passwordResetSentMessage, Expression passwordResetMessage,
         Expression passwordResetAutoLogin,
         Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkAutoLogin
     ) {
+    }
+
+    /**
+     * A rate limit: at most the given attempts within the given window.
+     *
+     * @param maxAttempts The most attempts within the window.
+     * @param window The duration of the window.
+     */
+    record RateLimit(int maxAttempts, Duration window) {
     }
 
     /**
@@ -128,7 +152,7 @@ public final class SecuritySettings {
             throw new IllegalStateException(SHARED_CLASS_LOADER);
         }
 
-        servletContext.setAttribute(ATTRIBUTE, settings);
+        servletContext.setAttribute(KEY, settings);
         return settings;
     }
 
@@ -141,7 +165,7 @@ public final class SecuritySettings {
      * {@code web.xml} leaves it out.
      */
     public static SecuritySettings of(ServletContext servletContext) {
-        var settings = (SecuritySettings) servletContext.getAttribute(ATTRIBUTE);
+        var settings = (SecuritySettings) servletContext.getAttribute(KEY);
 
         if (settings == null) {
             throw new IllegalStateException(NOT_INITIALIZED);
@@ -173,12 +197,16 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.landingPage(), el),
             ExpressionResolver.parse(config.logoutPage(), el),
             ExpressionResolver.parse(config.loginFailedMessage(), el),
+            ExpressionResolver.parse(config.tooManyAttemptsMessage(), el),
             ExpressionResolver.parse(config.refreshLoginOnUserChange(), el),
             ExpressionResolver.parse(config.passwordChangedMessage(), el),
             ExpressionResolver.parse(config.passwordChangeFailedMessage(), el),
+            ExpressionResolver.parse(config.clientRateLimit(), el),
+            ExpressionResolver.parse(config.loginRateLimit(), el),
             ExpressionResolver.parse(config.rememberMeMaxAge(), el),
             ExpressionResolver.parse(config.baseURL(), el),
             ExpressionResolver.parse(config.tokenParameter(), el),
+            ExpressionResolver.parse(config.linkRateLimit(), el),
             ExpressionResolver.parse(config.emailVerificationRequired(), el),
             ExpressionResolver.parse(config.emailVerificationPage(), el),
             ExpressionResolver.parse(config.emailVerificationMaxAge(), el),
@@ -240,8 +268,8 @@ public final class SecuritySettings {
      * by a listener of the application which runs earlier. The {@code #{...}} expressions are evaluated on every use.
      *
      * @throws IllegalStateException When a {@code ${...}} expression has no value, or when a bean of a {@code ${...}} expression uses these settings while they
-     * are resolved, or when a max age, a true or false attribute, or the {@link SecurityConfig#tokenParameter()}, or a non-empty
-     * {@link SecurityConfig#baseURL()} with the pages of the links, without {@code #{...}}, is invalid.
+     * are resolved, or when a max age, a rate limit, the most rate limit counters, the password hash iterations, a true or false attribute, or the
+     * {@link SecurityConfig#tokenParameter()}, or a non-empty {@link SecurityConfig#baseURL()} with the pages of the links, without {@code #{...}}, is invalid.
      */
     void resolve() {
         var resolved = expressions();
@@ -249,6 +277,21 @@ public final class SecuritySettings {
         if (!resolved.refreshLoginOnUserChange().hasEL()) {
             isRefreshLoginOnUserChange();
         }
+
+        if (!resolved.clientRateLimit().hasEL()) {
+            getClientRateLimit();
+        }
+
+        if (!resolved.loginRateLimit().hasEL()) {
+            getLoginRateLimit();
+        }
+
+        if (!resolved.linkRateLimit().hasEL()) {
+            getLinkRateLimit();
+        }
+
+        getPasswordHashIterations();
+        getRateLimitMaxCounters();
 
         if (!resolved.rememberMeMaxAge().hasEL()) {
             getRememberMeMaxAge();
@@ -362,12 +405,28 @@ public final class SecuritySettings {
     }
 
     /**
+     * Returns the evaluated {@link SecurityConfig#tooManyAttemptsMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#tooManyAttemptsMessage()}.
+     */
+    public String getTooManyAttemptsMessage() {
+        return message("tooManyAttemptsMessage", expressions().tooManyAttemptsMessage()::evaluate, DEFAULTS.tooManyAttemptsMessage());
+    }
+
+    /**
      * Returns the {@link SecurityConfig#passwordHashIterations()}.
      *
      * @return The {@link SecurityConfig#passwordHashIterations()}.
+     * @throws IllegalStateException When it is less than 1,024.
      */
     int getPasswordHashIterations() {
-        return config.passwordHashIterations();
+        var iterations = config.passwordHashIterations();
+
+        if (iterations < MIN_PASSWORD_HASH_ITERATIONS) {
+            throw new IllegalStateException(String.format(INVALID_PASSWORD_HASH_ITERATIONS, MIN_PASSWORD_HASH_ITERATIONS, iterations));
+        }
+
+        return iterations;
     }
 
     /**
@@ -396,6 +455,42 @@ public final class SecuritySettings {
      */
     public String getPasswordChangeFailedMessage() {
         return message("passwordChangeFailedMessage", expressions().passwordChangeFailedMessage()::evaluate, DEFAULTS.passwordChangeFailedMessage());
+    }
+
+    /**
+     * Returns the {@link SecurityConfig#clientRateLimit()}.
+     *
+     * @return The {@link SecurityConfig#clientRateLimit()}, or empty when it is {@code 0}.
+     * @throws IllegalStateException When the configured value is no valid rate limit.
+     */
+    Optional<RateLimit> getClientRateLimit() {
+        return parseRateLimit("clientRateLimit", DEFAULTS.clientRateLimit(), expressions().clientRateLimit().evaluate());
+    }
+
+    /**
+     * Returns the {@link SecurityConfig#loginRateLimit()}.
+     *
+     * @return The {@link SecurityConfig#loginRateLimit()}, or empty when it is {@code 0}.
+     * @throws IllegalStateException When the configured value is no valid rate limit.
+     */
+    Optional<RateLimit> getLoginRateLimit() {
+        return parseRateLimit("loginRateLimit", DEFAULTS.loginRateLimit(), expressions().loginRateLimit().evaluate());
+    }
+
+    /**
+     * Returns the {@link SecurityConfig#rateLimitMaxCounters()}.
+     *
+     * @return The {@link SecurityConfig#rateLimitMaxCounters()}.
+     * @throws IllegalStateException When it is less than 1,000.
+     */
+    int getRateLimitMaxCounters() {
+        var maxCounters = config.rateLimitMaxCounters();
+
+        if (maxCounters < MIN_RATE_LIMIT_MAX_COUNTERS) {
+            throw new IllegalStateException(String.format(INVALID_MAX_COUNTERS, MIN_RATE_LIMIT_MAX_COUNTERS, maxCounters));
+        }
+
+        return maxCounters;
     }
 
     /**
@@ -543,6 +638,16 @@ public final class SecuritySettings {
     }
 
     /**
+     * Returns the {@link SecurityConfig#linkRateLimit()}.
+     *
+     * @return The {@link SecurityConfig#linkRateLimit()}, or empty when it is {@code 0}.
+     * @throws IllegalStateException When the configured value is no valid rate limit.
+     */
+    Optional<RateLimit> getLinkRateLimit() {
+        return parseRateLimit("linkRateLimit", DEFAULTS.linkRateLimit(), expressions().linkRateLimit().evaluate());
+    }
+
+    /**
      * Returns whether a login needs a verified email, see {@link SecurityConfig#emailVerificationRequired()}.
      *
      * @return Whether a login needs a verified email.
@@ -637,21 +742,47 @@ public final class SecuritySettings {
     }
 
     private static Duration parseMaxAge(String attribute, String example, String value, Duration min, Duration max) {
-        var invalid = String.format(INVALID_MAX_AGE, attribute, example, min.toSeconds(), max.toSeconds(), value);
-        Duration maxAge;
+        return parseDuration(value, min, max, () -> String.format(INVALID_MAX_AGE, attribute, example, min.toSeconds(), max.toSeconds(), value));
+    }
+
+    private static Optional<RateLimit> parseRateLimit(String attribute, String example, String value) {
+        if (NO_RATE_LIMIT.equals(value)) {
+            return Optional.empty();
+        }
+
+        Supplier<String> invalid = () -> String.format(
+            INVALID_RATE_LIMIT, attribute, MAX_RATE_LIMIT_ATTEMPTS, MIN_RATE_LIMIT_WINDOW.toSeconds(), MAX_RATE_LIMIT_WINDOW.toSeconds(), example, value
+        );
+        var matcher = RATE_LIMIT.matcher(value);
+        var maxAttempts = matcher.matches() ? Integer.parseInt(matcher.group(1)) : 0;
+
+        if (maxAttempts < 1 || maxAttempts > MAX_RATE_LIMIT_ATTEMPTS) {
+            throw new IllegalStateException(invalid.get());
+        }
+
+        return Optional.of(new RateLimit(maxAttempts, parseDuration(matcher.group(2), MIN_RATE_LIMIT_WINDOW, MAX_RATE_LIMIT_WINDOW, invalid)));
+    }
+
+    /**
+     * Parses the given duration, and checks that it is within the given bounds.
+     *
+     * @throws IllegalStateException With the given message, when the duration cannot be parsed, or is out of bounds.
+     */
+    private static Duration parseDuration(String value, Duration min, Duration max, Supplier<String> invalid) {
+        Duration duration;
 
         try {
-            maxAge = Duration.parse(value);
+            duration = Duration.parse(value);
         }
         catch (DateTimeParseException e) {
-            throw new IllegalStateException(invalid, e);
+            throw new IllegalStateException(invalid.get(), e);
         }
 
-        if (maxAge.compareTo(min) < 0 || maxAge.compareTo(max) > 0) {
-            throw new IllegalStateException(invalid);
+        if (duration.compareTo(min) < 0 || duration.compareTo(max) > 0) {
+            throw new IllegalStateException(invalid.get());
         }
 
-        return maxAge;
+        return duration;
     }
 
     private static boolean parseBoolean(String attribute, String value) {

@@ -38,19 +38,34 @@ class PasswordVerifier {
     @Inject
     private PasswordHashing passwordHashing;
 
+    @Inject
+    private RateLimits rateLimits;
+
     /**
      * Returns the user with the given email when the given password matches, and the email is verified or need not be, see
      * {@link SecuritySettings#isEmailVerificationRequired()}. Whether the email is known does not show in the response time, see
      * {@link PasswordHashing#verify(String, String)}. An outdated hash of a matching password is replaced; when that fails, the login still succeeds. When only
-     * the email is not verified, it marks the given request, see {@link UnverifiedLogin}.
+     * the email is not verified, it marks the given request, see {@link UnverifiedLogin}. It checks no password when the limit per client or the one per given
+     * email refuses the login, see {@link RateLimits#allowsClient(HttpServletRequest)} and
+     * {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}. When the limit per email of the found user refuses it, see
+     * {@link RateLimits#allowsLoginOfUser(Optional, String)}, it goes on as for an unknown email, so that neither the response nor its time tells whether the
+     * email is registered.
      *
      * @param request The request which logs in.
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password.
-     * @return The user, if the email is known, the password matches, and the email is verified or need not be.
+     * @return The user, if the rate limits let the login through, the email is known, the password matches, and the email is verified or need not be.
      */
     Optional<SecurityUser> verify(HttpServletRequest request, String email, String password) {
-        var user = userStores.findByEmail(email).orElse(null);
+        var limit = rateLimits.loginRateLimit(request);
+
+        if (!rateLimits.allowsClient(request) || !rateLimits.allowsLogin(request, limit, email)) {
+            return Optional.empty();
+        }
+
+        var found = userStores.findByEmail(email);
+        var user = rateLimits.allowsLoginOfUser(limit, found.map(SecurityUser::getEmail).orElse(email)) ? found.orElse(null) : null;
+
         var hash = user == null ? null : user.getPasswordHash();
 
         var verification = passwordHashing.verify(password, hash);

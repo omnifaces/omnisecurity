@@ -38,19 +38,27 @@ public class PasswordChanger {
     @Inject
     private RememberMeStore rememberMeStore;
 
+    @Inject
+    private RateLimits rateLimits;
+
     /**
      * Changes the password of the given user, who is logged in by the given request, when the given current password matches. It stores the hash of the new
      * password, gives the login of the session the new password hash, so that only the other sessions of the user are logged out, changes the session ID, and
-     * forgets every login with remember me of the user, except the one of the given request, and it also forgets all magic links of the user.
+     * forgets every login with remember me of the user, except the one of the given request, and it also forgets all magic links of the user. It counts as a
+     * password login for the rate limits, see {@link RateLimits#allowsClient(HttpServletRequest)} and
+     * {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}.
      *
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
      * @param currentPassword The current password.
      * @param newPassword The new password, not empty.
-     * @return Whether the password is changed; {@code false} when the current password does not match.
+     * @return Whether the password is changed; {@code false} when a rate limit refuses it, or the current password does not match.
      */
     public boolean change(HttpServletRequest request, SecurityUser user, String currentPassword, String newPassword) {
-        if (passwordHashing.verify(currentPassword, user.getPasswordHash()) == PasswordHashing.Verification.MISMATCH) {
+        if (
+            !rateLimits.allowsClient(request) || !rateLimits.allowsLogin(request, rateLimits.loginRateLimit(request), user.getEmail())
+                || passwordHashing.verify(currentPassword, user.getPasswordHash()) == PasswordHashing.Verification.MISMATCH
+        ) {
             return false;
         }
 

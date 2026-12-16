@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 
@@ -70,18 +71,22 @@ public class TokenLinks {
     @Inject
     private PasswordHashing passwordHashing;
 
+    @Inject
+    private RateLimits rateLimits;
+
     private record Link(SecurityUser user, URI uri) {
     }
 
     /**
      * The settings of a link, evaluated on the thread which asks for it, which may differ from the thread which creates it.
      */
-    private record Settings(String prefix, Duration maxAge, boolean emailVerificationRequired) {
+    private record Settings(String prefix, Duration maxAge, boolean emailVerificationRequired, Optional<SecuritySettings.RateLimit> rateLimit) {
 
         static Settings of(LinkKind kind) {
             var settings = SecuritySettings.current();
             return new Settings(
-                settings.getLinkPrefix(kind), settings.getLinkMaxAge(kind), kind.needsVerifiedEmail() && settings.isEmailVerificationRequired()
+                settings.getLinkPrefix(kind), settings.getLinkMaxAge(kind), kind.needsVerifiedEmail() && settings.isEmailVerificationRequired(),
+                settings.getLinkRateLimit()
             );
         }
 
@@ -100,9 +105,12 @@ public class TokenLinks {
         return (Instance.Handle) mailers.getHandle();
     }
 
-    private Optional<Link> create(LinkKind kind, Settings settings, SecurityTokenStore<SecurityUser> tokenStore, String email) {
+    private Optional<Link> create(
+        LinkKind kind, Settings settings, SecurityTokenStore<SecurityUser> tokenStore, String email, Predicate<SecurityUser> allowed
+    )
+    {
         var user = email == null ? Optional.<SecurityUser>empty() : userStores.findByEmail(email);
-        user = user.filter(found -> kind.isFor(found, settings.emailVerificationRequired()));
+        user = user.filter(found -> kind.isFor(found, settings.emailVerificationRequired())).filter(allowed);
 
         if (user.isEmpty()) {
             return Optional.empty();
@@ -124,29 +132,39 @@ public class TokenLinks {
      * @throws IllegalStateException When the link settings are invalid, or the current thread is no thread of the application.
      */
     public Optional<URI> create(LinkKind kind, String email) {
-        return create(kind, Settings.of(kind), tokenStores.get(), email).map(Link::uri);
+        return create(kind, Settings.of(kind), tokenStores.get(), email, user -> true).map(Link::uri);
     }
 
     /**
      * Sends a link of the given kind to the user with the given email by the {@link SecurityMailer} of the application, in the background, see
      * {@link #create(LinkKind, String)}. It evaluates the settings and checks the beans on the current thread, and does nothing more there. In the background,
      * it does nothing when no link is created, and logs a warning when creating or mailing fails, with only the type of the exception, which may name the
-     * email; the exception itself is logged at {@code FINE}. The same goes when the executor rejects the task.
+     * email; the exception itself is logged at {@code FINE}. The same goes when the executor rejects the task. It does nothing when a rate limit refuses it,
+     * see {@link RateLimits#allowsLinkSend(Optional, String)}, and in the background it creates no link when the limit per email of the found user refuses it,
+     * see {@link RateLimits#linkSendOfUser(Optional)}.
      *
      * @param kind The kind of link.
      * @param email The email, in any case and with any surrounding whitespace.
+     * @return {@code false} when a rate limit refuses it; else {@code true}, also when no link is created or mailing fails.
      * @throws IllegalStateException When the link settings are invalid, the application has not one {@link SecurityMailer}, the server offers no managed
      * executor, or the current thread is no thread of the application.
      */
-    public void send(LinkKind kind, String email) {
+    public boolean send(LinkKind kind, String email) {
         var settings = Settings.of(kind);
         var tokenStore = tokenStores.get();
+
+        if (!rateLimits.allowsLinkSend(settings.rateLimit(), email)) {
+            return false;
+        }
+
+        var allowsUser = rateLimits.linkSendOfUser(settings.rateLimit());
         var mailer = mailer();
 
         try {
             executor.execute(() -> {
                 try {
-                    create(kind, settings, tokenStore, email).ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri()));
+                    create(kind, settings, tokenStore, email, user -> allowsUser.test(user.getEmail()))
+                        .ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri()));
                 }
                 catch (RuntimeException e) {
                     logSendFailure(e);
@@ -164,6 +182,8 @@ public class TokenLinks {
             release(mailer);
             throw e;
         }
+
+        return true;
     }
 
     /**
