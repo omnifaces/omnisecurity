@@ -76,6 +76,7 @@
         <test.tomee.version>11.0.0-M2</test.tomee.version> <!-- https://mvnrepository.com/artifact/org.apache.tomee/apache-tomee -->
         <test.smallrye-config.version>4.2.2</test.smallrye-config.version> <!-- https://mvnrepository.com/artifact/io.smallrye.config/smallrye-config -->
         <test.h2.version>2.5.252</test.h2.version> <!-- https://mvnrepository.com/artifact/com.h2database/h2 -->
+        <test.omnifaces.version>5.5.9</test.omnifaces.version> <!-- https://mvnrepository.com/artifact/org.omnifaces/omnifaces -->
         <test.openjpa.version>4.1.1</test.openjpa.version> <!-- https://mvnrepository.com/artifact/org.apache.openjpa/openjpa --> <!-- NOTE: This must be the OpenJPA version bundled in test.tomee.version -->
     </properties>
 
@@ -106,6 +107,12 @@
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
             <version>${test.h2.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.omnifaces</groupId>
+            <artifactId>omnifaces</artifactId>
+            <version>${test.omnifaces.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -336,6 +343,7 @@
                     <systemPropertyVariables>
                         <omnisecurity.jar>${project.build.directory}/${project.build.finalName}.jar</omnisecurity.jar>
                         <h2.jar>${com.h2database:h2:jar}</h2.jar>
+                        <omnifaces.jar>${org.omnifaces:omnifaces:jar}</omnifaces.jar>
                         <it.server>${it.server}</it.server>
                     </systemPropertyVariables>
                 </configuration>

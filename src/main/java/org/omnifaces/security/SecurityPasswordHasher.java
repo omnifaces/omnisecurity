@@ -68,13 +68,16 @@ package org.omnifaces.security;
  * {@link #needsRehash(String)} return {@code true} for it. OmniSecurity then replaces such a hash on the next successful login. Until then, a login on such an
  * account costs the old format plus the current one, which tells by the response time that the account exists: so replace the hashes of accounts which do not
  * log in soon, e.g. by a password reset.
+ * <p>
+ * OmniSecurity passes every password normalized to NFC. A hash which another system made of a password typed with decomposed characters, without normalizing
+ * it, then no longer matches: such a user recovers by a password reset.
  */
 public interface SecurityPasswordHasher {
 
     /**
      * Returns a new hash of the given password, with a new random salt.
      *
-     * @param password The password.
+     * @param password The password, normalized to NFC.
      * @return A new hash of the given password, at most 255 characters.
      */
     String hash(String password);
@@ -82,7 +85,7 @@ public interface SecurityPasswordHasher {
     /**
      * Returns whether the given password matches the given hash. It must take about as long for a mismatch as for a match.
      *
-     * @param password The password.
+     * @param password The password, normalized to NFC.
      * @param hash A hash as returned by {@link #hash(String)}.
      * @return Whether the given password matches the given hash.
      * @throws IllegalArgumentException When the hash is not in a format which this hasher can read. OmniSecurity takes any exception as a mismatch.

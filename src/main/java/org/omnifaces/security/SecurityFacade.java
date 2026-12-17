@@ -141,7 +141,7 @@ public class SecurityFacade {
      * message when the current password does not match, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
      *
      * @param currentPassword The current password as the user typed it.
-     * @param newPassword The new password as the user typed it; let the form require it and check its strength.
+     * @param newPassword The new password as the user typed it; let the form require it and check its strength, e.g. by {@link SecurePassword}.
      * @throws IllegalArgumentException When the new password is {@code null} or empty.
      * @throws IllegalStateException When no user is logged in.
      */
@@ -231,7 +231,7 @@ public class SecurityFacade {
      *
      * @param token The token of the password reset link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#passwordResetPage()}.
-     * @param newPassword The new password as the user typed it; let the form require it and check its strength.
+     * @param newPassword The new password as the user typed it; let the form require it and check its strength, e.g. by {@link SecurePassword}.
      * @throws IOException When the redirect fails.
      * @throws IllegalArgumentException When the password is {@code null} or empty.
      */

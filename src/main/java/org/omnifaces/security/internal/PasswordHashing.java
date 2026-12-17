@@ -25,7 +25,8 @@ import jakarta.security.enterprise.identitystore.Pbkdf2PasswordHash;
 import org.omnifaces.security.SecurityPasswordHasher;
 
 /**
- * Hashes and verifies passwords by the {@link SecurityPasswordHasher} of the application, else by PBKDF2.
+ * Hashes and verifies passwords by the {@link SecurityPasswordHasher} of the application, else by PBKDF2. It normalizes each password to NFC first, see
+ * {@link PasswordRules#normalize(String)}.
  */
 @ApplicationScoped
 public class PasswordHashing {
@@ -79,7 +80,7 @@ public class PasswordHashing {
      * @return A new hash of the given password.
      */
     public String hash(String password) {
-        return hasher.hash(password);
+        return hasher.hash(PasswordRules.normalize(password));
     }
 
     private Verification afterDummyVerification(String password, Verification result) {
@@ -97,6 +98,10 @@ public class PasswordHashing {
      * @return The outcome.
      */
     Verification verify(String password, String hash) {
+        return verifyNormalized(PasswordRules.normalize(password), hash);
+    }
+
+    private Verification verifyNormalized(String password, String hash) {
         if (hash == null) {
             return afterDummyVerification(password, Verification.MISMATCH);
         }

@@ -272,11 +272,11 @@ public class SecurityAuthenticator {
      * stays logged in, and gets a new session ID; with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on
      * their next request.
      * <p>
-     * It checks only that the new password is not empty: let the application check its strength, e.g. by Bean Validation on its form, before calling this. A
-     * user without a password, who logs in only by magic link, gets {@code false}: let such a user set one by {@link #sendPasswordReset(String)}. When a store
-     * throws, the exception propagates. The store must commit the new password hash by itself, so do not call it within a transaction of the application: the
-     * current session gets the new password hash before the store commits it. It counts as a password login for {@link SecurityConfig#clientRateLimit()} and
-     * {@link SecurityConfig#loginRateLimit()}; when one refuses it, the current password is not checked.
+     * It checks only that the new password is not empty: let the application check its strength, e.g. by {@link SecurePassword} on its form, before calling
+     * this. A user without a password, who logs in only by magic link, gets {@code false}: let such a user set one by {@link #sendPasswordReset(String)}. When
+     * a store throws, the exception propagates. The store must commit the new password hash by itself, so do not call it within a transaction of the
+     * application: the current session gets the new password hash before the store commits it. It counts as a password login for
+     * {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#loginRateLimit()}; when one refuses it, the current password is not checked.
      *
      * @param currentPassword The current password as the user typed it, not hashed.
      * @param newPassword The new password as the user typed it, not hashed.
@@ -425,7 +425,7 @@ public class SecurityAuthenticator {
      * is logged in as the user is logged out at once. With {@link SecurityConfig#passwordResetAutoLogin()}, it also logs in, as
      * {@link #loginByMagicLink(String)} does; that setting explains why it is discouraged.
      * <p>
-     * It checks only that the password is not empty: let the application check its strength, e.g. by Bean Validation on its form, before calling this.
+     * It checks only that the password is not empty: let the application check its strength, e.g. by {@link SecurePassword} on its form, before calling this.
      *
      * @param token The token of the password reset link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#passwordResetPage()}.

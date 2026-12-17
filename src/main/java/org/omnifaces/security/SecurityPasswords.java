@@ -18,8 +18,8 @@ import jakarta.inject.Inject;
 import org.omnifaces.security.internal.PasswordHashing;
 
 /**
- * Hashes passwords the way OmniSecurity verifies them on login: by the {@link SecurityPasswordHasher} of the application, else by PBKDF2 with the
- * {@link SecurityConfig#passwordHashIterations()}.
+ * Hashes passwords the way OmniSecurity verifies them on login: normalized to NFC, by the {@link SecurityPasswordHasher} of the application, else by PBKDF2
+ * with the {@link SecurityConfig#passwordHashIterations()}.
  */
 @ApplicationScoped
 public class SecurityPasswords {

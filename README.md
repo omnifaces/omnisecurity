@@ -36,6 +36,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
 | Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | count attempts in a store which every node of a cluster shares; optional, else each node counts in memory |
 | Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
+| Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Bean Validation of a password after NIST SP 800-63B; optional |
 | Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links; for servlets, REST and filters |
 | Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, current user, messages; renamed by `beanName` |
 
@@ -215,7 +216,7 @@ A logged-in user changes the password by `changePassword(currentPassword, newPas
 `changePassword` of the `#{security}` bean shows `passwordChangedMessage`, or `passwordChangeFailedMessage` when the current password is wrong, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
 `changePassword` of `SecurityAuthenticator` returns whether it changed the password.
 Your user service must commit the new password hash by itself, so do not call it within a transaction of your own.
-Check the strength of the new password in the form, e.g. by Bean Validation; OmniSecurity refuses only an empty one.
+Check the strength of the new password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one.
 The form below lets the user type the new password twice, and checks that both are equal by `<o:validateEqual>` of [OmniFaces](https://omnifaces.org).
 
 ```xml
@@ -235,6 +236,86 @@ It also forgets all magic links of the user.
 The current session stays logged in, with a new session ID.
 With `refreshLoginOnUserChange = "false"`, the other sessions stay logged in until they expire.
 It counts as a password login for the [rate limits](#rate-limits).
+
+### Password strength
+
+[`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) is a Bean Validation constraint for a new password, after section 3.1.1.2 of [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
+It has no composition rules, such as a minimum of digits, because NIST forbids them.
+It refuses a password which:
+
+- has fewer than `min` Unicode code points, by default 8, or more than `max`, by default 64;
+- is made of repeats, sequences or keyboard walks on QWERTY, AZERTY, QWERTZ, ЙЦУКЕН or the numeric keypad, such as `passwordpassword`, `123456789`, `qwerty123456`, `azerty` or `789456123`, each switched by `rejectRepeats`, `rejectSequences` and `rejectKeyboardWalks`;
+- is made of common words in English, French, German, Dutch, Spanish, Portuguese, Italian, Russian, Ukrainian and Belarusian, such as `p4ssw0rd`, `Welcome2024!` or `iloveyoudragon`, switched by `rejectCommonWords`, and of the words of `additionalCommonWords`, such as the name of the application;
+- is made of the email of the logged-in user, or of the user of the password reset link in the request, or the part of that email before the `@`;
+- is made of the host of `baseURL`, or one of its labels but the last.
+
+It checks the entire password, without regard to case, after NFC normalization.
+Runs and words may follow each other, such as `password123456`.
+Words match also with look-alike characters, such as `0` for `o` or `@` for `a`.
+A password with a word may begin and end with together at most 5 characters other than letters, such as `2024!`.
+Each reason has its own message, which `tooShortMessage`, `tooLongMessage` and `message` change.
+A `null` password is valid, so add `@NotNull` when it is required.
+NIST also asks to compare the password with a blocklist of breached passwords and dictionary words.
+The common words are a short list of base words, not such a blocklist: add a constraint of your own for that, e.g. a check against a breach service.
+
+```java
+@NotNull @SecurePassword
+private String newPassword;
+```
+
+The default `min` of 8 is what NIST allows when the password is only one factor of multi-factor authentication.
+Set `min = 15` when the password is the only factor, as NIST requires.
+Use it on the forms which set a password: sign-up, password change and password reset, never on the login form.
+
+On sign-up, no user exists yet.
+Name the properties of the form whose values the password must not be made of by `@SecurePassword.Context` on the class, so that e.g. `Alice1985!` is refused for the name `Alice`.
+It reports the violation on the password property.
+
+```java
+@SecurePassword.Context(words = { "email", "name" })
+public class SignUpForm {
+
+    @NotNull @Email
+    private String email;
+
+    @NotNull
+    private String name;
+
+    @NotNull @SecurePassword
+    private String password;
+
+    // Getters and setters.
+}
+```
+
+In Faces, OmniFaces `<o:validateBean value="#{signUpBacking.form}">` runs it, anywhere in the form.
+It validates a copy of the form, so keep the form a plain object, held by a backing bean: on TomEE, the copy of a CDI bean is a copy of its proxy, whose getters fail.
+`<o:validateEqual>` checks the confirmation of the password.
+
+```xml
+<h:form>
+    <h:inputText id="email" value="#{signUpBacking.form.email}" required="true" />
+    <h:inputText id="name" value="#{signUpBacking.form.name}" required="true" />
+    <h:inputSecret id="password" value="#{signUpBacking.form.password}" required="true" />
+    <h:inputSecret id="confirm" required="true" />
+    <o:validateEqual components="password confirm" message="Repeat the same password." showMessageFor="confirm" />
+    <o:validateBean value="#{signUpBacking.form}" />
+    <h:commandButton value="Sign up" action="#{signUpBacking.signUp}" />
+</h:form>
+<h:messages />
+```
+
+Without OmniFaces, `<f:validateWholeBean>` runs it, after the inputs, with the context parameter `jakarta.faces.validator.ENABLE_VALIDATE_WHOLE_BEAN` set to `true` in `web.xml`.
+MyFaces skips it unless the constraint, `<f:validateWholeBean>` and an `<f:validateBean>` around the inputs share a validation group other than `Default`.
+
+Jakarta REST runs it by `@Valid`, e.g. on a `@BeanParam`.
+On TomEE, the resource must be a CDI bean, e.g. `@RequestScoped`, else it validates no constraint at all.
+
+NIST also asks to guide the user to a strong password.
+Say next to the field that a long phrase of several unrelated words works well, and let password managers fill it in: no `autocomplete="off"`, and no block on paste.
+
+OmniSecurity normalizes every password to NFC before hashing and verifying, so that the same characters typed on another device give the same hash.
+A `SecurityPasswordHasher` of your application gets the normalized password.
 
 ### Logged-in sessions
 
@@ -412,7 +493,7 @@ It goes also to a user whose email is not verified: that is how such a user reco
 The link opens the `passwordResetPage`, by default the login page, with the token as request parameter `token`.
 Configure a page of its own, e.g. `/reset.xhtml`.
 A form on that page sets the new password by `resetPassword(token, newPassword)`.
-Check the strength of the password in the form, e.g. by Bean Validation; OmniSecurity refuses only an empty one.
+Check the strength of the password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one.
 `getPasswordResetUser(token)` tells whose password the link resets, without using it up, or `null` when the link is used or expired.
 
 ```xml

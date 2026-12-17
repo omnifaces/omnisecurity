@@ -111,6 +111,14 @@ class PasswordHashingTest {
         check.accept("garbage");
     }
 
+    @Test
+    void passwordIsNormalizedToNfcBeforeHashingAndVerifying() {
+        var composed = "caf\u00e9";
+        var decomposed = "cafe\u0301";
+        assertEquals(CURRENT + composed, hashing.hash(decomposed));
+        assertEquals(Verification.MATCH, hashing.verify(decomposed, CURRENT + composed));
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     @SuppressWarnings("unchecked")
