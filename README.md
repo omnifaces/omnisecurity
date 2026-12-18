@@ -73,6 +73,7 @@ Every string attribute takes these expressions:
 
 A `${...}` expression is resolved once, at the latest when your application starts, and cached in application scope, so a missing value fails the deployment.
 Use `#{...}` to evaluate it on every access instead.
+Only `beanName` takes no EL, neither `${bean.property}` nor `#{...}`, because CDI needs the name before any bean exists.
 
 Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended table and JPA entity.
 Let your user service implement [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) so OmniSecurity can find users, change their password hashes, and mark their emails verified; its javadoc shows the recommended JPA service.

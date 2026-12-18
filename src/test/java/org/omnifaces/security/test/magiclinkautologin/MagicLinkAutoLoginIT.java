@@ -39,7 +39,8 @@ import org.omnifaces.security.test.magiclink.WhoAmIServlet;
 
 /**
  * A direct magic link: a GET of the link logs in, changes the session ID, and redirects to the page which needed login, else to the landing page, evaluated
- * after login. The link points to the login page by default. A used or unknown token renders the page without login.
+ * after login. The link points to the login page by default. A used or unknown token renders the page without login. The name of the token parameter can differ
+ * per tenant.
  */
 public class MagicLinkAutoLoginIT extends OmniSecurityIT {
 
@@ -120,6 +121,23 @@ public class MagicLinkAutoLoginIT extends OmniSecurityIT {
         assertTrue(response.body().contains(ANONYMOUS), response.body());
         assertTrue(response.headers().firstValue("Referrer-Policy").isEmpty(), response.headers().map()::toString);
         assertEquals(302, open(uri.toString()).statusCode());
+    }
+
+    @Test
+    void tenantHasItsOwnParameterName() {
+        var link = post("link", Map.of("email", ALICE, TestTenant.TENANT, "acme")).body();
+        assertTrue(link.contains("?acme="), link);
+        assertEquals(200, open(link).statusCode());
+        assertEquals(302, open(link + "&" + TestTenant.TENANT + "=acme").statusCode());
+        assertEquals(ALICE + " " + true, get(WHOAMI).body());
+    }
+
+    @Test
+    void invalidParameterNameOfTenantFails() {
+        var message = post("send", Map.of("email", ALICE, TestTenant.TENANT, "a&b")).body();
+        assertTrue(message.contains("tokenParameter"), message);
+        assertEquals(500, get(LOGIN_PAGE + "?x=1&" + TestTenant.TENANT + "=a%26b").statusCode());
+        assertEquals(200, get(LOGIN_PAGE + "?x=1&" + TestTenant.TENANT + "=acme").statusCode());
     }
 
     @Test

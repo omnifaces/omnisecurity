@@ -15,7 +15,7 @@ package org.omnifaces.security.test.magiclinkautologin;
 import org.omnifaces.security.SecurityConfig;
 
 @SecurityConfig(
-    baseURL = TestConfig.BASE_URL, magicLinkAutoLogin = "true", tokenParameter = TestConfig.TOKEN_PARAMETER, landingPage = "#{request.isUserInRole('USER') ? '/user/landing' : '/'}"
+    baseURL = TestConfig.BASE_URL, magicLinkAutoLogin = "true", tokenParameter = "#{testTenant.tokenParameter}", landingPage = "#{request.isUserInRole('USER') ? '/user/landing' : '/'}"
 )
 public class TestConfig {
 

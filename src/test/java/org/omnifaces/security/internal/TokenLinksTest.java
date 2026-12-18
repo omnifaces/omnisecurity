@@ -12,6 +12,7 @@
  */
 package org.omnifaces.security.internal;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -21,6 +22,7 @@ import static org.omnifaces.security.internal.Stubs.stub;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URLDecoder;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -191,31 +193,39 @@ class TokenLinksTest {
     @Test
     void magicLinkIsGetOfPageWithToken() {
         withSettings(context -> {
-            assertEquals(Optional.of(LinkKind.MAGIC_LINK), TokenLinks.kindOf(request(context, "GET", "/login.xhtml", "mode=link&token=x", "x")));
-            assertFalse(TokenLinks.kindOf(request(context, "POST", "/login.xhtml", "mode=link&token=x", "x")).isPresent());
-            assertFalse(TokenLinks.kindOf(request(context, "GET", "/other.xhtml", "token=x", "x")).isPresent());
-            assertFalse(TokenLinks.kindOf(request(context, "GET", "/login.xhtml", "mode=link", null)).isPresent());
-            assertFalse(TokenLinks.kindOf(request(context, "GET", "/login.xhtml", null, null)).isPresent());
+            assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login.xhtml", "mode=link&token=x", "x")));
+            assertFalse(kindOf(request(context, "POST", "/login.xhtml", "mode=link&token=x", "x")).isPresent());
+            assertFalse(kindOf(request(context, "GET", "/other.xhtml", "token=x", "x")).isPresent());
+            assertFalse(kindOf(request(context, "GET", "/login.xhtml", "mode=link", null)).isPresent());
+            assertFalse(kindOf(request(context, "GET", "/login.xhtml", null, null)).isPresent());
         });
     }
 
     @Test
     void encodedParameterNameIsMagicLink() {
         withSettings(
-            context -> assertEquals(Optional.of(LinkKind.MAGIC_LINK), TokenLinks.kindOf(request(context, "GET", "/login.xhtml", "mode=link&%74oken=x", "x")))
+            context -> assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login.xhtml", "mode=link&%74oken=x", "x")))
         );
     }
 
     @Test
+    void ownParameterNameOpensLink() {
+        withSettings(OwnTokenParameter.class, context -> {
+            assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login.xhtml", "code=x", "x")));
+            assertFalse(kindOf(request(context, "GET", "/login.xhtml", "token=x", "x")).isPresent());
+        });
+    }
+
+    @Test
     void noMagicLinkWithoutBaseURL() {
-        withSettings(NoBaseURL.class, context -> assertFalse(TokenLinks.kindOf(request(context, "GET", "/login.xhtml", "mode=link&token=x", "x")).isPresent()));
+        withSettings(NoBaseURL.class, context -> assertFalse(kindOf(request(context, "GET", "/login.xhtml", "mode=link&token=x", "x")).isPresent()));
     }
 
     @Test
     void encodedPageIsComparedDecoded() {
         withSettings(
             EncodedPage.class,
-            context -> assertEquals(Optional.of(LinkKind.MAGIC_LINK), TokenLinks.kindOf(request(context, "GET", "/log in.xhtml", "token=x", "x")))
+            context -> assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/log in.xhtml", "token=x", "x")))
         );
     }
 
@@ -223,7 +233,7 @@ class TokenLinksTest {
     void invalidPageFailsWithConfigurationMessage() {
         withSettings(UnencodedPage.class, context -> {
             var request = request(context, "GET", "/search", "q=50%25", null);
-            var exception = assertThrows(IllegalStateException.class, () -> TokenLinks.kindOf(request));
+            var exception = assertThrows(IllegalStateException.class, () -> kindOf(request));
             assertTrue(exception.getMessage().startsWith("@SecurityConfig(magicLinkPage)"), exception::getMessage);
         });
     }
@@ -232,7 +242,7 @@ class TokenLinksTest {
     void linkOfPageOfAllKindsIsMagicLink() {
         withSettings(
             context -> assertEquals(
-                Optional.of(LinkKind.MAGIC_LINK), TokenLinks.kindOf(request(context, "GET", "/login.xhtml", "token=x", "x"))
+                Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login.xhtml", "token=x", "x"))
             )
         );
     }
@@ -240,9 +250,9 @@ class TokenLinksTest {
     @Test
     void emailVerificationLinkIsGetOfItsPageWithToken() {
         withSettings(OwnEmailVerificationPage.class, context -> {
-            assertEquals(Optional.of(LinkKind.EMAIL_VERIFICATION), TokenLinks.kindOf(request(context, "GET", "/verify.xhtml", "token=x", "x")));
-            assertEquals(Optional.of(LinkKind.MAGIC_LINK), TokenLinks.kindOf(request(context, "GET", "/login.xhtml", "token=x", "x")));
-            assertFalse(TokenLinks.kindOf(request(context, "POST", "/verify.xhtml", "token=x", "x")).isPresent());
+            assertEquals(Optional.of(LinkKind.EMAIL_VERIFICATION), kindOf(request(context, "GET", "/verify.xhtml", "token=x", "x")));
+            assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login.xhtml", "token=x", "x")));
+            assertFalse(kindOf(request(context, "POST", "/verify.xhtml", "token=x", "x")).isPresent());
         });
     }
 
@@ -356,6 +366,14 @@ class TokenLinksTest {
 
     // Helpers ---------------------------------------------------------------------------------------------------------
 
+    private static Optional<LinkKind> kindOf(HttpServletRequest request) {
+        return TokenLinks.findOpened(request).map(TokenLinks.Opened::kind);
+    }
+
+    @SecurityConfig(baseURL = "https://example.com/app", tokenParameter = "code")
+    private static final class OwnTokenParameter {
+    }
+
     @SecurityConfig(baseURL = "https://example.com/app", magicLinkPage = "/login.xhtml?mode=link")
     private static final class PageWithQuery {
     }
@@ -404,7 +422,7 @@ class TokenLinksTest {
             case "getServletContext" -> context;
             case "getServletPath" -> servletPath;
             case "getPathInfo" -> null;
-            case "getParameter" -> "token".equals(args[0]) ? token : null;
+            case "getParameter" -> URLDecoder.decode(query, UTF_8).contains(args[0] + "=") ? token : null;
             default -> throw new UnsupportedOperationException(name);
         });
     }

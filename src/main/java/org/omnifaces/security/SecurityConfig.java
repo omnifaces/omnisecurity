@@ -44,7 +44,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * its first <code>}</code>.</li>
  * </ul>
  * A {@code ${...}} expression is resolved once, at the latest when the application starts, so a missing value fails the deployment. Its value is cached, and
- * never scanned for expressions. A {@code #{...}} expression is evaluated on every use, so it can follow the request.
+ * never scanned for expressions. A {@code #{...}} expression is evaluated on every use, so it can follow the request. Only {@link #beanName()} takes no EL.
  * <p>
  * Without this annotation, the defaults of its attributes apply. With it on more than one class, the deployment fails.
  */
@@ -243,8 +243,15 @@ public @interface SecurityConfig {
     /**
      * Returns the name of the request parameter with the token of a link: of an email verification link, see {@link #emailVerificationPage()}, of a password
      * reset link, see {@link #passwordResetPage()}, and of a magic link, see {@link #magicLinkPage()}. It is {@code token} by default. Change it when such a
-     * page has a request parameter {@code token} of its own. It must consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}, and have no
-     * {@code #{...}}: it is checked when the application starts. The page reads the token by this name, e.g. {@code #{param.code}} for {@code code}.
+     * page has a request parameter {@code token} of its own. It must consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}. A value without
+     * {@code #{...}} is checked when the application starts. The page reads the token by this name, e.g. {@code #{param.code}} for {@code code}.
+     * <p>
+     * A fixed name or a {@code ${...}} is strongly recommended. Use {@code #{...}} only for application scoped configuration which differs per tenant, by a CDI
+     * bean or {@code request}. It is evaluated on the thread which calls the {@code send...} method, which may handle no request; when {@link SecurePassword}
+     * checks a password; and on every GET request with a query string, before the filters of the application and outside Faces. When it fails there, or gives
+     * an invalid name, the request fails. The link and the request which opens it must get the same name, else the link is not recognized: it does not log in
+     * by itself, and its page lacks the headers which protect the token. The page reads the token by the same expression, e.g.
+     * {@code #{param[tenant.tokenParameter]}}, and the hidden input of its form has that name.
      *
      * @return The name of the request parameter with the token of a link.
      */
@@ -519,6 +526,9 @@ public @interface SecurityConfig {
      * an {@link IllegalStateException}. Keep it out of the database and the source code, e.g. by <code>${config:totp.key}</code> or a bean. With another key,
      * the stored secrets cannot be decrypted any more, and only recovery codes work. A value which is not empty and has no {@code #{...}} is checked when the
      * application starts.
+     * <p>
+     * A {@code ${...}} is strongly recommended. Use {@code #{...}} only for application scoped configuration which differs per tenant: it is evaluated whenever
+     * a secret is encrypted or decrypted, and a user must always get the same key.
      *
      * @return The key which encrypts the secrets of MFA.
      */

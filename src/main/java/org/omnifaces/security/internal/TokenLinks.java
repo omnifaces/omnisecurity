@@ -78,6 +78,15 @@ public class TokenLinks {
     }
 
     /**
+     * The link which a request opens.
+     *
+     * @param kind The kind of link.
+     * @param token The token of the link, which may be used or expired.
+     */
+    record Opened(LinkKind kind, String token) {
+    }
+
+    /**
      * The settings of a link, evaluated on the thread which asks for it, which may differ from the thread which creates it.
      */
     private record Settings(String prefix, Duration maxAge, boolean emailVerificationRequired, Optional<SecuritySettings.RateLimit> rateLimit) {
@@ -244,15 +253,15 @@ public class TokenLinks {
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     /**
-     * Returns the kind of the link which the given request opens: a GET request of the page of a link kind with a token, in an application which
-     * {@link SecuritySettings#hasLinks()}. When kinds have the same page, it is {@link LinkKind#MAGIC_LINK}, whose page may log in by itself, else the first of
-     * the others. It compares the decoded path, and reads the decoded parameter. It checks the method and the query string first, so that another request does
-     * not evaluate the pages, and only a request of such a page has its parameters parsed.
+     * Returns the link which the given request opens: a GET request of the page of a link kind with a token, in an application which
+     * {@link SecuritySettings#hasLinks()}. When kinds have the same page, its kind is {@link LinkKind#MAGIC_LINK}, whose page may log in by itself, else the
+     * first of the others. It compares the decoded path, and reads the decoded parameter. It checks the method and the query string first, so that another
+     * request does not evaluate the pages, and only a request of such a page has its parameters parsed.
      *
      * @param request The request.
-     * @return The kind of the link which the given request opens, if any.
+     * @return The link which the given request opens, if any.
      */
-    static Optional<LinkKind> kindOf(HttpServletRequest request) {
+    static Optional<Opened> findOpened(HttpServletRequest request) {
         var query = request.getQueryString();
 
         if (!GET.equals(request.getMethod()) || query == null) {
@@ -275,7 +284,7 @@ public class TokenLinks {
 
         for (var kind : MAGIC_LINK_FIRST) {
             if (path.equals(settings.getLinkPath(kind))) {
-                return request.getParameter(parameter) != null ? Optional.of(kind) : Optional.empty();
+                return Optional.ofNullable(request.getParameter(parameter)).map(token -> new Opened(kind, token));
             }
         }
 

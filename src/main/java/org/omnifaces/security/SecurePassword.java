@@ -59,8 +59,8 @@ import org.omnifaces.security.internal.SecurePasswordValidator;
  * On sign-up, no user exists yet: name the properties with the other words of the form by {@link Context} on the class.
  * <p>
  * The words of the context need a request of the application and its CDI container; without either, e.g. in a batch job, it checks only the length, the runs
- * and the common words. They are looked up once per request. When the {@link SecurityUserStore}, the {@link SecurityTokenStore} or the
- * {@link SecurityConfig#baseURL()} throws, the exception propagates from the validation.
+ * and the common words. They are looked up once per request. When the {@link SecurityUserStore}, the {@link SecurityTokenStore}, the
+ * {@link SecurityConfig#baseURL()} or the {@link SecurityConfig#tokenParameter()} throws, the exception propagates from the validation.
  */
 @Documented
 @Constraint(validatedBy = SecurePasswordValidator.class)

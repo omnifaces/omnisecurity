@@ -84,7 +84,7 @@ public final class SecuritySettings {
         + EXAMPLE_BASE_URL + ".";
     private static final String HTTP_BASE_URL = "@SecurityConfig(baseURL) is http on a host which is not local, so links go out without TLS: %s";
     private static final String INVALID_PAGE = "@SecurityConfig(%s) must be a normalized path which starts with one slash, without fragment: %s";
-    private static final String INVALID_TOKEN_PARAMETER = "@SecurityConfig(tokenParameter) must be a name of letters, digits, -, ., _ or ~, without #{...}: %s";
+    private static final String INVALID_TOKEN_PARAMETER = "@SecurityConfig(tokenParameter) must be a name of letters, digits, -, ., _ or ~: %s";
     private static final Pattern TOKEN_PARAMETER = Pattern.compile("[A-Za-z0-9._~-]+");
     private static final String INVALID_BOOLEAN = "@SecurityConfig(%s) must be true or false: %s";
     private static final int TOTP_SECRET_KEY_BYTES = 32;
@@ -342,7 +342,9 @@ public final class SecuritySettings {
             }
         }
 
-        checkTokenParameter();
+        if (!resolved.tokenParameter().hasEL()) {
+            getTokenParameter();
+        }
 
         if (!resolved.emailVerificationRequired().hasEL()) {
             isEmailVerificationRequired();
@@ -589,20 +591,19 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns the name of the request parameter with the token of a link, see {@link SecurityConfig#tokenParameter()}. {@link #resolve()} checks it.
+     * Returns the name of the request parameter with the token of a link, see {@link SecurityConfig#tokenParameter()}.
      *
      * @return The name of the request parameter with the token of a link.
+     * @throws IllegalStateException When it has another character than a letter, digit, {@code -}, {@code .}, {@code _} or {@code ~}, or is empty.
      */
     String getTokenParameter() {
-        return expressions().tokenParameter().evaluate();
-    }
+        var parameter = expressions().tokenParameter().evaluate();
 
-    private void checkTokenParameter() {
-        var expression = expressions().tokenParameter();
-
-        if (expression.hasEL() || !TOKEN_PARAMETER.matcher(expression.evaluate()).matches()) {
-            throw new IllegalStateException(String.format(INVALID_TOKEN_PARAMETER, config.tokenParameter()));
+        if (!TOKEN_PARAMETER.matcher(parameter).matches()) {
+            throw new IllegalStateException(String.format(INVALID_TOKEN_PARAMETER, parameter));
         }
+
+        return parameter;
     }
 
     /**
@@ -649,8 +650,8 @@ public final class SecuritySettings {
      *
      * @param kind The kind of link.
      * @return The start of a link of the given kind.
-     * @throws IllegalStateException When {@link #getBaseURL()} throws, or the page does not start with a slash, or the start of the link is no valid URI
-     * without fragment.
+     * @throws IllegalStateException When {@link #getBaseURL()} or {@link #getTokenParameter()} throws, or the page does not start with a slash, or the start of
+     * the link is no valid URI without fragment.
      */
     String getLinkPrefix(LinkKind kind) {
         return getBaseURL() + getLinkPageURI(kind) + getTokenParameter() + "=";

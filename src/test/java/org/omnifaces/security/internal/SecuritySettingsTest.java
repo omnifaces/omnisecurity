@@ -901,13 +901,16 @@ class SecuritySettingsTest {
     }
 
     @Test
-    void invalidOrELTokenParameterFailsAtStartup() {
-        for (var type : List.of(InvalidTokenParameter.class, ELTokenParameter.class)) {
-            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
-            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
-            assertTrue(exception.getMessage().contains("tokenParameter"), exception.getMessage());
-            settings.unregister();
-        }
+    void invalidTokenParameterFailsAtStartup() {
+        var settings = register(servletContext(), InvalidTokenParameter.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains("tokenParameter"), exception.getMessage());
+    }
+
+    @Test
+    void tokenParameterWithELIsNotCheckedAtStartup() {
+        var settings = register(servletContext(), ELTokenParameter.class.getAnnotation(SecurityConfig.class));
+        assertDoesNotThrow(() -> settings.resolve());
     }
 
     @Test
