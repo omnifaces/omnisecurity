@@ -103,6 +103,7 @@ A request for a protected page then goes to the login page.
 With Faces, the OmniSecurity-provided `#{security}` bean does the login, the logout and the current user.
 After login, it returns to the page which asked for login, else to the landing page.
 A failed login shows the login failed message as a global `FacesMessage`.
+Every message which the `#{security}` bean shows is a setting of `@SecurityConfig`, e.g. `loginFailedMessage`.
 The `loginForm` is a `@Named @RequestScoped` bean of your application with `email` and `password` properties.
 
 ```xml
@@ -125,7 +126,7 @@ The `loginForm` is a `@Named @RequestScoped` bean of your application with `emai
 <p>#{security.user.email}</p>
 ```
 
-To give the bean another name, e.g. because your application has a `#{security}` bean of its own, set `beanName`.
+To give the bean another name, e.g. because your application has a `#{security}` bean of its own, set `@SecurityConfig(beanName)`.
 
 ```java
 @SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/", beanName = "sec")
@@ -163,7 +164,7 @@ public class LoginServlet extends HttpServlet {
 }
 ```
 
-Its `logoutAndRedirect` logs out and redirects to the configured `logoutPage`.
+Its `logoutAndRedirect` logs out and redirects to the page of `@SecurityConfig(logoutPage)`.
 
 ```java
 @WebServlet("/logout")
@@ -349,7 +350,7 @@ That also happens when the response with the new token did not reach the browser
 The old token stays in the token store until it expires, for this detection.
 Logout deletes the token; its cookie is removed on logout or on its next use.
 A login with remember me lasts 30 days by default.
-Configure it by `rememberMeMaxAge`, as `java.time.Duration` takes it, from one day to one year, e.g. 14 days.
+Configure it by `@SecurityConfig(rememberMeMaxAge)`, as `java.time.Duration` takes it, from one day to one year, e.g. 14 days.
 
 ```java
 @SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/", rememberMeMaxAge = "P14D")
@@ -361,7 +362,7 @@ Let your token entity implement [`SecurityToken`](src/main/java/org/omnifaces/se
 Let your token service implement [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java); its javadoc shows the recommended JPA service.
 
 To make every remember me of a user stop working, e.g. when the user asks to forget all devices, call `forgetRememberMe(user)` of `SecurityAuthenticator`.
-A session which is logged in already stays logged in; to log out every session as well, change the password: with `refreshLoginOnUserChange`, the default, that logs them out on their next request, see [Logged-in sessions](#logged-in-sessions).
+A session which is logged in already stays logged in; to log out every session as well, change the password: with `@SecurityConfig(refreshLoginOnUserChange)`, `true` by default, that logs them out on their next request, see [Logged-in sessions](#logged-in-sessions).
 A password reset forgets every remember me by itself, and a password change by `changePassword` every one except the one of the current device.
 When your application changes the password hash by itself, call `forgetRememberMe(user)` as well: a session which is logged out because of the new password hash would else log in again by its remember me cookie.
 
@@ -373,7 +374,7 @@ Jakarta Security offers no `SameSite` for it, so the default of the browser appl
 ### Links by mail
 
 Email verification, password reset and magic links are links with a one-time token, which OmniSecurity mails to the user.
-Configure the absolute URL of your application by `baseURL`.
+Configure the absolute URL of your application by `@SecurityConfig(baseURL)`.
 OmniSecurity builds the links from it, never from the request.
 Use `https` in production, because a link proves control of the email, and a magic link logs in; `http` on a host which is not local logs a warning.
 
@@ -418,7 +419,7 @@ The background work runs in a transaction of its own, so send a link only after 
 Each call mails the user and replaces the earlier link of that kind, and counts for the [rate limits](#rate-limits).
 
 A link opens its page, by default the login page, with the token as request parameter `token`.
-When the page has a request parameter `token` of its own, configure another name by `tokenParameter`, e.g. `code`, and read `param.code` on the page.
+When the page has a request parameter `token` of its own, configure another name by `@SecurityConfig(tokenParameter)`, e.g. `code`, and read `param.code` on the page.
 The page gets `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
 It also forbids any page, also of your application itself, to show it in a frame, so that its button cannot be clicked through a disguise.
 A link works once, and only for the email it was sent to, so a link which was sent to an earlier email no longer works.
@@ -445,7 +446,7 @@ A form with this button also lets the user ask for a new link.
 <h:messages globalOnly="true" />
 ```
 
-The link opens the `emailVerificationPage`, by default the login page, with the token as request parameter `token`.
+The link opens the page of `@SecurityConfig(emailVerificationPage)`, by default the login page, with the token as request parameter `token`.
 Configure a page of its own, e.g. `/verify.xhtml`, when the login page also handles another kind of link, so that each page tells about its own link.
 A button on that page verifies the email, so that a mail scanner which opens the link does not use it up.
 It neither logs in nor logs out: whoever signed up chose the password, so the link only proves that the user controls the email.
@@ -470,7 +471,7 @@ On success, `verifyEmail(token)` redirects to the login page, or, when the calle
 
 Without Faces, `verifyEmail(token)` of `SecurityAuthenticator` returns whether it verified the email, and `getEmailVerificationUser(token)` returns an `Optional`.
 
-A link works for one day by default: configure it by `emailVerificationMaxAge`, from one minute to seven days.
+A link works for one day by default: configure it by `@SecurityConfig(emailVerificationMaxAge)`, from one minute to seven days.
 When the email of a user changes, let `isEmailVerified()` return `false` again, and send a new link.
 A link which was sent to the old email no longer works.
 Until the new email is verified, the user cannot log in, also not by a remember me cookie.
@@ -490,7 +491,7 @@ It goes also to a user whose email is not verified: that is how such a user reco
 <h:messages globalOnly="true" />
 ```
 
-The link opens the `passwordResetPage`, by default the login page, with the token as request parameter `token`.
+The link opens the page of `@SecurityConfig(passwordResetPage)`, by default the login page, with the token as request parameter `token`.
 Configure a page of its own, e.g. `/reset.xhtml`.
 A form on that page sets the new password by `resetPassword(token, newPassword)`.
 Check the strength of the password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one.
@@ -522,7 +523,7 @@ Every session of the user is logged out on its next request, see [Logged-in sess
 
 Without Faces, `resetPassword(token, newPassword)` of `SecurityAuthenticator` returns whether it reset the password, and `getPasswordResetUser(token)` returns an `Optional`.
 
-A link works for one hour by default: configure it by `passwordResetMaxAge`, from one minute to one day.
+A link works for one hour by default: configure it by `@SecurityConfig(passwordResetMaxAge)`, from one minute to one day.
 
 ### Magic link
 
@@ -543,7 +544,7 @@ A message about its format tells nothing about whether the email is registered.
 
 Without Faces, it is `sendMagicLink(email)` on the injected `SecurityAuthenticator`.
 
-The link opens the `magicLinkPage`, by default the login page, with the token as request parameter `token`.
+The link opens the page of `@SecurityConfig(magicLinkPage)`, by default the login page, with the token as request parameter `token`.
 A button on that page logs in by it, so that a mail scanner which opens the link does not use it up.
 On failure, `loginByMagicLink(token)` shows the login failed message.
 It logs out a caller who is logged in already first, as the login by password does; a link which is used or expired leaves the login alone, unless it is used up at the same time.
@@ -577,13 +578,13 @@ This has two risks, which the button avoids.
 A mail scanner which opens the link uses it up before the user does.
 And one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker (login CSRF).
 
-A link works for 15 minutes by default: configure it by `magicLinkMaxAge`, from one minute to one day.
+A link works for 15 minutes by default: configure it by `@SecurityConfig(magicLinkMaxAge)`, from one minute to one day.
 It logs in without remember me.
-With `emailVerificationRequired`, the default, a user whose email is not verified gets no magic link, and cannot log in by one, see [Email verification](#email-verification).
+With `@SecurityConfig(emailVerificationRequired)`, `true` by default, a user whose email is not verified gets no magic link, and cannot log in by one, see [Email verification](#email-verification).
 
 ### MFA
 
-A user can protect its login by a second step: a 6-digit code of an authenticator app, such as Google Authenticator, by TOTP, time-based one-time password (RFC 6238).
+A user can protect its login by a second step: a 6-digit code of an authenticator app, such as [Google Authenticator](https://support.google.com/accounts/answer/1066447), by TOTP, time-based one-time password (RFC 6238).
 A login by password or magic link then asks for a code.
 Ten recovery codes stand in for the app when the phone is lost, each once.
 
@@ -605,8 +606,8 @@ MFA needs a key for that: 32 random bytes as Base64, e.g. of `openssl rand -base
 Keep the key out of the database and the source code, and make a backup of it.
 With another key, the stored secrets cannot be decrypted any more: a code of the authenticator app then fails with an exception, and only recovery codes work.
 
-After the password or the magic link, OmniSecurity goes to the page of `mfaPage`, by default the login page.
-Nobody is logged in yet: the login waits in the session, for 10 minutes by default, see `mfaMaxAge`.
+After the password or the magic link, OmniSecurity goes to the page of `@SecurityConfig(mfaPage)`, by default the login page.
+Nobody is logged in yet: the login waits in the session, for 10 minutes by default, see `@SecurityConfig(mfaMaxAge)`.
 Let the page ask for the code when `#{security.mfaPending}`.
 A recovery code goes in the same field.
 After the code, it returns to the page which asked for login, as any login does.
@@ -667,6 +668,7 @@ Put it at the end of the page.
 
 A script in this page can read the secret, so keep the `integrity` attribute: the browser then refuses a changed file.
 Better still, serve the file from your own application.
+A component which needs no JavaScript, [`<o:qrCode>`](https://github.com/omnifaces/omnifaces/issues/1051), is planned for OmniFaces.
 
 The recovery codes show once, in the response of the button which made them.
 That response, and each with the secret, gets `Cache-Control: no-store`.
@@ -695,7 +697,7 @@ public boolean isMfaRequired() {
 ```
 
 Such a user who has no MFA yet sets it up before the login is finished.
-Let the page of `mfaPage` offer that when `#{security.mfaSetupPending}`, by `#{security.enableMfa(code)}` without password.
+Let the page of `@SecurityConfig(mfaPage)` offer that when `#{security.mfaSetupPending}`, by `#{security.enableMfa(code)}` without password.
 The user is then logged in, and sees the recovery codes; the last button goes to the page which asked for login.
 
 ```xml
@@ -716,9 +718,9 @@ The user is then logged in, and sees the recovery codes; the last button goes to
 ```
 
 Until then, whoever has the password of such a user can set up an authenticator app of their own.
-When MFA becomes required for a user who is logged in without it, its sessions end on their next request with `refreshLoginOnUserChange`, the default, and its remember me stops working.
+When MFA becomes required for a user who is logged in without it, its sessions end on their next request with `@SecurityConfig(refreshLoginOnUserChange)`, `true` by default, and its remember me stops working.
 
-Without Faces, `loginAndRedirect` goes to `mfaPage` as well, and `loginByCodeAndRedirect(code)` finishes the login.
+Without Faces, `loginAndRedirect` goes to the page of `@SecurityConfig(mfaPage)` as well, and `loginByCodeAndRedirect(code)` finishes the login.
 A REST endpoint gets `SEND_FAILURE` of `login`; `isMfaPending()` of `SecurityAuthenticator` then tells that a code is needed, and `loginByCode(code)` in the same session finishes the login.
 `isMfaSetupPending()`, `getTotpSetup()`, `enableMfa`, `disableMfa` and `replaceRecoveryCodes` do the rest.
 
@@ -729,6 +731,7 @@ Whoever knows the password can use it up, and so keep the user out; a password r
 ### Rate limits
 
 OmniSecurity limits the attempts per client, per email and per user, so that a script cannot try passwords and codes or flood a mailbox.
+Configure the limits by these settings of `@SecurityConfig`:
 
 | Setting | Default | Counts |
 |---|---|---|
