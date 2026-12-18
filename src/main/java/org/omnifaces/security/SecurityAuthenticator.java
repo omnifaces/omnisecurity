@@ -596,9 +596,10 @@ public class SecurityAuthenticator {
      * user. The response gets {@code Cache-Control: no-store}, so call it before the response is written, or set that header earlier.
      *
      * @return The setup; empty when nobody can set up MFA in the current request, also because the user has it already.
-     * @throws IllegalStateException When a user can set up MFA but {@link SecurityConfig#totpSecretKey()} is missing or invalid, when
-     * {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid, when the current thread handles no request, or
-     * when the response is committed already without that header in the Faces project stage {@code Development}; in any other stage, the latter logs a warning.
+     * @throws IllegalStateException When a user can set up MFA but the application has no {@link SecurityTokenStore}, or {@link SecurityConfig#totpSecretKey()}
+     * is missing or invalid, when {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid, when the current
+     * thread handles no request, or when the response is committed already without that header in the Faces project stage {@code Development}; in any other
+     * stage, the latter logs a warning.
      */
     public Optional<SecurityTotpSetup> getTotpSetup() {
         var setup = mfa.getSetup(CurrentExchange.request(), getUser());
@@ -632,7 +633,7 @@ public class SecurityAuthenticator {
      * @return The recovery codes; empty when nobody can set up MFA in the current request, the password is wrong, the code is not valid, or a rate limit
      * refuses it.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
-     * or when the current thread handles no request.
+     * when {@link SecurityUser#getTotpSecret()} does not return the stored secret, or when the current thread handles no request.
      * @throws UnsupportedOperationException When the {@link SecurityUserStore} does not support MFA.
      */
     public List<String> enableMfa(String currentPassword, String code) {
@@ -662,7 +663,7 @@ public class SecurityAuthenticator {
      * @param code The code of the authenticator app, as the user typed it.
      * @return The recovery codes, as {@link #enableMfa(String, String)} returns them.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
-     * or when the current thread handles no request.
+     * when {@link SecurityUser#getTotpSecret()} does not return the stored secret, or when the current thread handles no request.
      * @throws UnsupportedOperationException When the {@link SecurityUserStore} does not support MFA.
      */
     public List<String> enableMfa(String code) {

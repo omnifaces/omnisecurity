@@ -33,6 +33,7 @@ import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityTokenType;
 import org.omnifaces.security.SecurityTotpSetup;
 import org.omnifaces.security.SecurityUser;
+import org.omnifaces.security.SecurityUserStore;
 
 /**
  * The second step of a login, by a {@link Totp} code or a recovery code: holds a login back until it is done, verifies the codes, and turns MFA on and off.
@@ -46,7 +47,10 @@ public class Mfa {
         + Totp.TIME_STEP_SECONDS;
     private static final String PLUS = "+";
     private static final String ENCODED_SPACE = "%20";
-    private static final Duration RECOVERY_CODE_MAX_AGE = Duration.ofDays(3_650);
+    private static final Duration RECOVERY_CODE_MAX_AGE = Duration.ofDays(36_500);
+    private static final long BEFORE_ANY_TIME_STEP = 0;
+    private static final String SECRET_NOT_RETURNED = "Right after SecurityUserStore#createTotpSecret, SecurityUserStore#findByCallerName must return a user"
+        + " whose SecurityUser#getTotpSecret returns the secret as it was given, but it did not. User: %s.";
 
     @Inject
     private UserStores userStores;
@@ -222,12 +226,13 @@ public class Mfa {
      * @param request The request.
      * @param loggedIn The logged-in user, if any.
      * @return The secret and its URI, if a user can set up MFA in the given request.
-     * @throws IllegalStateException When a user can set up MFA but {@link SecurityConfig#totpSecretKey()} is missing or invalid, or when
-     * {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid.
+     * @throws IllegalStateException When a user can set up MFA but the application has no {@link SecurityTokenStore}, or {@link SecurityConfig#totpSecretKey()}
+     * is missing or invalid, or when {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid.
      */
     public Optional<SecurityTotpSetup> getSetup(HttpServletRequest request, Optional<SecurityUser> loggedIn) {
         return findSetupUser(request, loggedIn).map(user -> {
-            secretKey(request); // Nobody scans a secret which cannot be stored.
+            tokenStores.require(); // Nobody scans a secret with which MFA cannot be turned on.
+            secretKey(request);
             var secret = findSecret(request, user).orElseGet(() -> {
                 var generated = Totp.generateSecret();
                 request.getSession().setAttribute(SETUP_KEY, new Setup(user.getCallerName(), generated));
@@ -260,15 +265,17 @@ public class Mfa {
      * Turns MFA on for the user who can set it up in the given request, when the given code confirms the secret of {@link #getSetup}. A logged-in user who has
      * a password must give it. It stores the secret encrypted, unless another request did so first, gives the login of the session the new stamp, so that only
      * the other sessions of the user are logged out, changes the session ID, stores new recovery codes, and forgets every login with remember me of the user,
-     * except the one of the given request. When a store throws after the secret is stored, it deletes the secret again, and the exception propagates.
+     * except the one of the given request. When a store throws after the secret is stored, or the user does not return it, it deletes the secret again, and the
+     * exception propagates.
      *
      * @param request The request.
      * @param loggedIn The logged-in user, if any.
      * @param currentPassword The current password, for a logged-in user who has one.
      * @param code The code, as the user typed it.
      * @return The outcome, or empty when it is refused.
-     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, or when {@link SecurityConfig#totpSecretKey()} is missing or
-     * invalid.
+     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
+     * or when {@link SecurityUser#getTotpSecret()} does not return the stored secret.
+     * @throws UnsupportedOperationException When the {@link SecurityUserStore} does not support MFA.
      */
     public Optional<Enabled> enable(HttpServletRequest request, Optional<SecurityUser> loggedIn, String currentPassword, String code) {
         var tokenStore = tokenStores.get();
@@ -295,12 +302,13 @@ public class Mfa {
 
         var encrypted = TotpSecrets.encrypt(secretKey, secret.get());
 
-        if (!userStores.get().createTotpSecret(user, encrypted, confirmed.getAsLong())) {
+        if (!storeSecret(userStores.get(), user, encrypted, confirmed.getAsLong())) {
             return Optional.empty();
         }
 
         try {
             SessionLoginInterceptor.restamp(request, user.getPasswordHash(), encrypted);
+            checkSecret(userStores.get(), user, encrypted);
             var recoveryCodes = storeRecoveryCodes(tokenStore, user);
             rememberMeStore.forgetOthers(tokenStore, user);
             request.getSession().removeAttribute(SETUP_KEY);
@@ -420,6 +428,26 @@ public class Mfa {
         var hashes = recoveryCodes.stream().map(MfaCodes::normalize).map(Tokens::hash).toList();
         tokenStore.replace(user, hashes, SecurityTokenType.RECOVERY_CODE, expires);
         return recoveryCodes;
+    }
+
+    /**
+     * Stores the given encrypted secret, and returns whether it did. A store which does not implement the change of the time step throws before the secret is
+     * stored, as no login by a code would work. It is asked for a change which applies to no user.
+     */
+    static boolean storeSecret(SecurityUserStore<SecurityUser> userStore, SecurityUser user, String encrypted, long timeStep) {
+        userStore.updateTotpTimeStep(user, BEFORE_ANY_TIME_STEP);
+        return userStore.createTotpSecret(user, encrypted, timeStep);
+    }
+
+    /**
+     * Checks that the given user, as stored now, returns the given encrypted secret.
+     *
+     * @throws IllegalStateException When it does not.
+     */
+    static void checkSecret(SecurityUserStore<SecurityUser> userStore, SecurityUser user, String encrypted) {
+        if (userStore.findByCallerName(user.getCallerName()).filter(stored -> encrypted.equals(stored.getTotpSecret())).isEmpty()) {
+            throw new IllegalStateException(String.format(SECRET_NOT_RETURNED, user.getClass().getName()));
+        }
     }
 
     private static boolean isRecoveryCodeOf(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String hash) {

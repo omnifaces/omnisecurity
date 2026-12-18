@@ -336,9 +336,9 @@ public class SecurityFacade {
      * the page renders, e.g. by the {@code CacheControlFilter} of OmniFaces.
      *
      * @return The setup, or {@code null} when nobody can set up MFA in the current request, also because the user has it already.
-     * @throws IllegalStateException When a user can set up MFA but {@link SecurityConfig#totpSecretKey()} is missing or invalid, or when
-     * {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid, or when the response is committed already
-     * without that header in the Faces project stage {@code Development}; in any other stage, the latter logs a warning.
+     * @throws IllegalStateException When a user can set up MFA but the application has no {@link SecurityTokenStore}, or {@link SecurityConfig#totpSecretKey()}
+     * is missing or invalid, when {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid, or when the
+     * response is committed already without that header in the Faces project stage {@code Development}; in any other stage, the latter logs a warning.
      */
     public SecurityTotpSetup getTotpSetup() {
         if (totpSetup == null && !mfaEnabled) {
@@ -356,8 +356,8 @@ public class SecurityFacade {
      *
      * @param currentPassword The current password as the user typed it; ignored when the user has no password, or when the login waits for the setup.
      * @param code The code of the authenticator app, as the user typed it.
-     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, or when {@link SecurityConfig#totpSecretKey()} is missing or
-     * invalid.
+     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
+     * or when {@link SecurityUser#getTotpSecret()} does not return the stored secret.
      */
     public void enableMfa(String currentPassword, String code) {
         recoveryCodes = authenticator.enableMfa(currentPassword, code);
@@ -378,8 +378,8 @@ public class SecurityFacade {
      * Turns MFA on for a login which waits for the setup, or for a logged-in user without a password: {@link #enableMfa(String, String)} without password.
      *
      * @param code The code of the authenticator app, as the user typed it.
-     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, or when {@link SecurityConfig#totpSecretKey()} is missing or
-     * invalid.
+     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
+     * or when {@link SecurityUser#getTotpSecret()} does not return the stored secret.
      */
     public void enableMfa(String code) {
         enableMfa(null, code);

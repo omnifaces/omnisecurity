@@ -80,7 +80,7 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     public void deleteTotpSecret(User user) {
- *         entityManager.find(User.class, user.getId()).setTotpSecret(null);
+ *         entityManager.createQuery("UPDATE User u SET u.totpSecret = NULL WHERE u.id = :id").setParameter("id", user.getId()).executeUpdate();
  *     }
  *
  * }
@@ -144,8 +144,10 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * Gives the given user, who has no secret yet, the secret which it shares with its authenticator app, and the last used time step, see
      * {@link #updateTotpTimeStep(SecurityUser, long)}. OmniSecurity calls it when the user turns MFA on. It must check and store the secret at once, e.g. by an
      * {@code UPDATE ... WHERE totp_secret IS NULL} as in the example above, so that one of two calls at the same time stores its secret, and return whether it
-     * did. The default throws {@link UnsupportedOperationException}: an application which offers MFA must override it, {@link #deleteTotpSecret(SecurityUser)},
-     * {@link #updateTotpTimeStep(SecurityUser, long)} and {@link SecurityUser#getTotpSecret()}.
+     * did. From then on, also within the same request, {@link #findByCallerName(String)} must return a user with this secret, else turning MFA on fails: when
+     * an {@code EntityManager} lives longer than one call of the store, refresh the user in it. The default throws {@link UnsupportedOperationException}: an
+     * application which offers MFA must override it, {@link #deleteTotpSecret(SecurityUser)}, {@link #updateTotpTimeStep(SecurityUser, long)} and
+     * {@link SecurityUser#getTotpSecret()}.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *
@@ -161,8 +163,9 @@ public interface SecurityUserStore<U extends SecurityUser> {
     /**
      * Changes the last used time step of the given user, if it is lower than the given one. A code of an authenticator app is accepted only when this changed
      * it, so a code works once, also when it is sent twice at the same time. It must therefore compare and change the time step at once, e.g. by one
-     * {@code UPDATE ... WHERE totp_time_step < :timeStep} as in the example above, and return whether that changed a row. The default throws
-     * {@link UnsupportedOperationException}, see {@link #createTotpSecret(SecurityUser, String, long)}.
+     * {@code UPDATE ... WHERE totp_time_step < :timeStep} as in the example above, and return whether that changed a row. OmniSecurity also calls it right
+     * before {@link #createTotpSecret(SecurityUser, String, long)}, with time step 0, which changes nothing: so MFA cannot be turned on without it. The default
+     * throws {@link UnsupportedOperationException}.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *

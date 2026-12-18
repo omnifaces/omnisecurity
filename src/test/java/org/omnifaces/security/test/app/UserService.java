@@ -83,7 +83,7 @@ public class UserService implements SecurityUserStore<User> {
 
     @Override
     public void deleteTotpSecret(User user) {
-        entityManager.find(User.class, user.getId()).setTotpSecret(null);
+        entityManager.createQuery("UPDATE User u SET u.totpSecret = NULL WHERE u.id = :id").setParameter("id", user.getId()).executeUpdate();
     }
 
     public void markEmailUnverified(String email) {

@@ -588,12 +588,30 @@ A user can protect its login by a second step: a 6-digit code of an authenticato
 A login by password or magic link then asks for a code.
 Ten recovery codes stand in for the app when the phone is lost, each once.
 
+Your application supports MFA once it has all of these; there is no single setting which enables it:
+
+1. the columns of the secret and the last used time step in the user table, and `getTotpSecret` of your user entity;
+2. `createTotpSecret`, `updateTotpTimeStep` and `deleteTotpSecret` of your user service;
+3. a `SecurityTokenStore`, for the recovery codes;
+4. a key, by `@SecurityConfig(totpSecretKey)`;
+5. the page of `@SecurityConfig(mfaPage)`, which asks for the code, and a page where a user turns MFA on.
+
+Each user then [turns it on](#turn-mfa-on-and-off) for their own login, by scanning a QR code and entering the first code.
+When you [require MFA](#require-mfa), a user must do so at the next login.
+When a part of 1 to 4 is missing, turning it on fails with an exception, and the login of the user stays without MFA; a user who must have MFA then cannot log in.
+Only a missing `deleteTotpSecret` shows later: when the user turns MFA off, or when turning it on fails halfway, which then leaves the secret stored.
+Part 5 is not checked: without a page which asks for the code, a user with MFA cannot log in.
+
+#### Store the secret
+
 Add the columns of the secret and the last used time step to your user table, and let your user entity implement `getTotpSecret`; the javadoc of [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) describes them.
 Let your user service implement `createTotpSecret`, `updateTotpTimeStep` and `deleteTotpSecret`; the javadoc of [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) shows the recommended JPA service.
 `updateTotpTimeStep` makes a code work once, so it must compare and change the time step by one `UPDATE`.
 `createTotpSecret` must not replace a secret, also when two requests turn MFA on at the same time.
 The recovery codes need a `SecurityTokenStore`, as remember me does; it only gets their hashes.
 Override its `replace` to run in one transaction, as its javadoc shows, so that a failure halfway leaves the old codes.
+
+#### Configure the key
 
 The server must be able to read the secret, so it cannot be hashed.
 OmniSecurity encrypts it, so that a leaked database does not leak it, and your user service stores the encrypted text as is.
@@ -605,6 +623,8 @@ MFA needs a key for that: 32 random bytes as Base64, e.g. of `openssl rand -base
 
 Keep the key out of the database and the source code, and make a backup of it.
 With another key, the stored secrets cannot be decrypted any more: a code of the authenticator app then fails with an exception, and only recovery codes work.
+
+#### Ask for the code
 
 After the password or the magic link, OmniSecurity goes to the page of `@SecurityConfig(mfaPage)`, by default the login page.
 Nobody is logged in yet: the login waits in the session, for 10 minutes by default, see `@SecurityConfig(mfaMaxAge)`.
@@ -622,7 +642,13 @@ After the code, it returns to the page which asked for login, as any login does.
 <h:messages globalOnly="true" />
 ```
 
-On a page for logged-in users, let the user turn MFA on and off.
+The codes have a limit of their own, `mfaRateLimit`, see [Rate limits](#rate-limits).
+It slows down guessing, but does not turn MFA off after a number of failures, as NIST SP 800-63B-4 asks after 100 in a row.
+Whoever knows the password can use it up, and so keep the user out; a password reset ends that.
+
+#### Turn MFA on and off
+
+On a page for logged-in users, let the user turn MFA on and off for their own login.
 `#{security.totpSetup}` has the `uri` to scan and the `secret` to type.
 Draw the QR code of the `uri` yourself, by a JavaScript library in the page, as below, or by a library on the server.
 Never send it to a web service which draws QR codes, because it holds the secret.
@@ -687,6 +713,8 @@ NIST SP 800-63B-4 advises a full login at least every 24 hours for two factors, 
 A password reset leaves MFA on, and neither the reset nor the email verification logs in a user with MFA, whatever `passwordResetAutoLogin` and `emailVerificationAutoLogin` say.
 When a user lost both the phone and the recovery codes, let an administrator check who it is, and delete the secret.
 
+#### Require MFA
+
 To require MFA, let your user entity return `true` for `isMfaRequired`, or e.g. only for administrators:
 
 ```java
@@ -720,13 +748,11 @@ The user is then logged in, and sees the recovery codes; the last button goes to
 Until then, whoever has the password of such a user can set up an authenticator app of their own.
 When MFA becomes required for a user who is logged in without it, its sessions end on their next request with `@SecurityConfig(refreshLoginOnUserChange)`, `true` by default, and its remember me stops working.
 
+#### MFA without Faces
+
 Without Faces, `loginAndRedirect` goes to the page of `@SecurityConfig(mfaPage)` as well, and `loginByCodeAndRedirect(code)` finishes the login.
 A REST endpoint gets `SEND_FAILURE` of `login`; `isMfaPending()` of `SecurityAuthenticator` then tells that a code is needed, and `loginByCode(code)` in the same session finishes the login.
 `isMfaSetupPending()`, `getTotpSetup()`, `enableMfa`, `disableMfa` and `replaceRecoveryCodes` do the rest.
-
-The codes have a limit of their own, `mfaRateLimit`, see [Rate limits](#rate-limits).
-It slows down guessing, but does not turn MFA off after a number of failures, as NIST SP 800-63B-4 asks after 100 in a row.
-Whoever knows the password can use it up, and so keep the user out; a password reset ends that.
 
 ### Rate limits
 

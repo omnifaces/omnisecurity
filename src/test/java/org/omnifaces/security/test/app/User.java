@@ -102,14 +102,6 @@ public class User implements SecurityUser {
         return totpSecret;
     }
 
-    public void setTotpSecret(String totpSecret) {
-        this.totpSecret = totpSecret;
-    }
-
-    public void setTotpTimeStep(long totpTimeStep) {
-        this.totpTimeStep = totpTimeStep;
-    }
-
     @Override
     public boolean isMfaRequired() {
         return callerGroups.contains(MFA_GROUP);

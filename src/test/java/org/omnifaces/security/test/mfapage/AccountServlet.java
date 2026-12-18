@@ -32,7 +32,7 @@ import org.omnifaces.security.test.app.UserService;
  * Creates the user of the {@code email} parameter, and calls {@link SecurityAuthenticator}. Prints the outcome, unless it redirects. A GET prints the path.
  */
 @WebServlet(
-    { "/create", "/require", "/createlink", "/failonce", "/totpkey", "/storedsecret", "/changepasswordonce", "/login", "/code", "/setup", "/enable",
+    { "/create", "/require", "/createlink", "/failonce", "/totpkey", "/missing", "/storedsecret", "/changepasswordonce", "/login", "/code", "/setup", "/enable",
         "/recoverycodes", "/open",
         "/user/whoami", "/user/other" }
 )
@@ -60,6 +60,9 @@ public class AccountServlet extends HttpServlet {
     private FailingTokenService tokenService;
 
     @Inject
+    private HalfMfaUserService halfMfaUserService;
+
+    @Inject
     private TotpKey totpKey;
 
     @Override
@@ -78,6 +81,7 @@ public class AccountServlet extends HttpServlet {
             case "/require" -> userService.addGroup(email, User.MFA_GROUP);
             case "/changepasswordonce" -> tokenService.changePasswordOnce(passwords.hash(PASSWORD));
             case "/totpkey" -> totpKey.setValue(request.getParameter("value"));
+            case "/missing" -> halfMfaUserService.setMissing(HalfMfaUserService.Part.valueOf(request.getParameter("part")));
             case "/storedsecret" -> response.getWriter().print(userService.findByEmail(email).orElseThrow().getTotpSecret());
             case "/failonce" ->
                 tokenService.failOnce(SecurityTokenType.valueOf(request.getParameter("type")), Boolean.parseBoolean(request.getParameter("checked")));

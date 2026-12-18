@@ -33,8 +33,8 @@ import org.omnifaces.security.test.mfa.AuthenticatorApp;
 
 /**
  * Without Faces, a login which needs a code goes to the configured MFA page, also when a magic link logs in by itself, and from there to the page which needed
- * login. When the token store fails halfway, turning MFA on leaves it off, and replacing the recovery codes leaves the old ones. A password change during a
- * login ends the session of that login.
+ * login. When the token store fails halfway, turning MFA on leaves it off, and replacing the recovery codes leaves the old ones. When the application
+ * implements only a part of MFA, turning it on leaves it off as well. A password change during a login ends the session of that login.
  */
 public class MfaPageIT extends OmniSecurityIT {
 
@@ -54,8 +54,9 @@ public class MfaPageIT extends OmniSecurityIT {
     }
 
     @AfterEach
-    void restoreTotpKey() {
+    void restoreApplication() {
         setTotpKey(TOTP_SECRET_KEY);
+        setMissing(HalfMfaUserService.Part.NONE);
     }
 
     @Test
@@ -165,7 +166,28 @@ public class MfaPageIT extends OmniSecurityIT {
         setTotpKey("");
         assertEquals(ERROR, post("setup", Map.of()).statusCode());
         assertEquals(ERROR, enable(code).statusCode());
-        restoreTotpKey();
+        setTotpKey(TOTP_SECRET_KEY);
+        assertEquals(RECOVERY_CODES, enable(code).body().split(",").length);
+    }
+
+    @Test
+    void mfaStaysOffWhenUserDoesNotReturnSecretAsIs() {
+        assertMfaStaysOffWithout(HalfMfaUserService.Part.SECRET_AS_IS);
+    }
+
+    @Test
+    void mfaStaysOffWhenTimeStepCannotBeUpdated() {
+        assertMfaStaysOffWithout(HalfMfaUserService.Part.UPDATE_TOTP_TIME_STEP);
+    }
+
+    private void assertMfaStaysOffWithout(HalfMfaUserService.Part part) {
+        var email = createUser();
+        login(email);
+        var code = scan().nextCode();
+        setMissing(part);
+        assertEquals(ERROR, enable(code).statusCode());
+        setMissing(HalfMfaUserService.Part.NONE);
+        assertEquals(LANDING_PAGE + " " + email, get(LANDING_PAGE).body());
         assertEquals(RECOVERY_CODES, enable(code).body().split(",").length);
     }
 
@@ -213,6 +235,10 @@ public class MfaPageIT extends OmniSecurityIT {
 
     private void setTotpKey(String value) {
         post("totpkey", Map.of("value", value));
+    }
+
+    private void setMissing(HalfMfaUserService.Part part) {
+        post("missing", Map.of("part", part.name()));
     }
 
     private String createUser() {
