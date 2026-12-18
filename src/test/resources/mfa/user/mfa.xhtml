@@ -20,9 +20,9 @@
 <h:body>
     <h:form id="form">
         <p>MFA is #{security.mfaEnabled ? 'on' : 'off'}.</p>
-        <h:panelGroup rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
+        <ui:fragment rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
             <p id="uri">#{security.totpSetup.uri}</p>
-        </h:panelGroup>
+        </ui:fragment>
         <h:inputSecret id="password" value="#{mfaForm.password}" />
         <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />
         <h:commandButton id="enable" value="Turn on" action="#{security.enableMfa(mfaForm.password, mfaForm.code)}" />

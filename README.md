@@ -630,18 +630,18 @@ Never send it to a web service which draws QR codes, because it holds the secret
 
 ```xml
 <h:form>
-    <h:panelGroup layout="block" rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
+    <ui:fragment rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
         <div class="qrcode" data-uri="#{security.totpSetup.uri}"></div>
         <p>Or type this key: #{security.totpSetup.secret}</p>
         <h:inputSecret value="#{mfaForm.password}" />
         <h:inputText value="#{mfaForm.enableCode}" autocomplete="one-time-code" />
         <h:commandButton value="Turn on" action="#{security.enableMfa(mfaForm.password, mfaForm.enableCode)}" />
-    </h:panelGroup>
-    <h:panelGroup layout="block" rendered="#{security.mfaEnabled}">
+    </ui:fragment>
+    <ui:fragment rendered="#{security.mfaEnabled}">
         <h:inputText value="#{mfaForm.code}" autocomplete="one-time-code" />
         <h:commandButton value="Turn off" action="#{security.disableMfa(mfaForm.code)}" />
         <h:commandButton value="New recovery codes" action="#{security.replaceRecoveryCodes(mfaForm.code)}" />
-    </h:panelGroup>
+    </ui:fragment>
 </h:form>
 <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
     <code>#{recoveryCode}</code>
