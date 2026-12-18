@@ -35,7 +35,12 @@ jobs:
       with:
         java-version: '21'
         distribution: 'temurin'
-        cache: maven
+    - name: Cache Maven repository of this server
+      uses: actions/cache@v6.1.0
+      with:
+        path: ~/.m2/repository
+        key: maven-${{matrix.server}}-${{hashFiles('pom.xml')}}
+        restore-keys: maven-${{matrix.server}}-
     - name: Test with Maven
       run: mvn -B verify -DskipUTs=false -DskipITs=false -Dmaven.javadoc.skip=true -P ${{matrix.server}}
 
