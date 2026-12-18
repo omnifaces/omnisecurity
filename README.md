@@ -30,15 +30,15 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset, magic link and MFA settings; optional |
 | User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash; for MFA also the secret, and whether it is required |
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified; for MFA also change the secret and the last used time step |
-| Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | hash and verify passwords by another algorithm than the built-in PBKDF2; optional |
+| Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | fully optional: hash and verify passwords by another algorithm than the built-in PBKDF2 |
 | Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me, email verification, password reset, magic links and MFA |
 | Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, magic links and MFA |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
-| Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | count attempts in a store which every node of a cluster shares; optional, else each node counts in memory |
+| Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | fully optional: count attempts in a store which every node of a cluster shares, else each node counts in memory |
 | Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
 | Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Bean Validation of a password after NIST SP 800-63B; optional |
 | Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links, MFA; for servlets, REST and filters |
-| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, MFA, current user, messages; renamed by `beanName` |
+| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
 
 To store a password, e.g. on sign-up, inject [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) and store `hash(password)` as the password hash.
 
@@ -54,7 +54,7 @@ public class ApplicationConfig {
 }
 ```
 
-The attributes take expressions too, e.g. a landing page by role.
+The attributes take EL expressions too, e.g. a landing page by role.
 Declare the role, by `<security-role>` in `web.xml` or by `@DeclareRoles`.
 
 ```java
@@ -223,7 +223,9 @@ The form below lets the user type the new password twice, and checks that both a
 ```xml
 <h:form>
     <h:inputSecret id="currentPassword" value="#{changeForm.currentPassword}" required="true" />
+    <h:message for="currentPassword" />
     <h:inputSecret id="newPassword" value="#{changeForm.newPassword}" required="true" />
+    <h:message for="newPassword" />
     <h:inputSecret id="confirmPassword" required="true" />
     <o:validateEqual components="newPassword confirmPassword" showMessageFor="confirmPassword" message="The new passwords are not equal." />
     <h:message for="confirmPassword" />
@@ -235,7 +237,7 @@ The form below lets the user type the new password twice, and checks that both a
 It logs out every other login of the user: each other session on its next request, see [Logged-in sessions](#logged-in-sessions), and each remember me, except the one of the current device.
 It also forgets all magic links of the user.
 The current session stays logged in, with a new session ID.
-With `refreshLoginOnUserChange = "false"`, the other sessions stay logged in until they expire.
+With `@SecurityConfig(refreshLoginOnUserChange = "false")`, the other sessions stay logged in until they expire.
 It counts as a password login for the [rate limits](#rate-limits).
 
 ### Password strength
@@ -248,7 +250,7 @@ It refuses a password which:
 - is made of repeats, sequences or keyboard walks on QWERTY, AZERTY, QWERTZ, ЙЦУКЕН or the numeric keypad, such as `passwordpassword`, `123456789`, `qwerty123456`, `azerty` or `789456123`, each switched by `rejectRepeats`, `rejectSequences` and `rejectKeyboardWalks`;
 - is made of common words in English, French, German, Dutch, Spanish, Portuguese, Italian, Russian, Ukrainian and Belarusian, such as `p4ssw0rd`, `Welcome2024!` or `iloveyoudragon`, switched by `rejectCommonWords`, and of the words of `additionalCommonWords`, such as the name of the application;
 - is made of the email of the logged-in user, or of the user of the password reset link in the request, or the part of that email before the `@`;
-- is made of the host of `baseURL`, or one of its labels but the last.
+- is made of the host of `@SecurityConfig(baseURL)`, or one of its labels but the last.
 
 It checks the entire password, without regard to case, after NFC normalization.
 Runs and words may follow each other, such as `password123456`.
@@ -265,7 +267,7 @@ private String newPassword;
 ```
 
 The default `min` of 8 is what NIST allows when the password is only one factor of multi-factor authentication.
-Set `min = 15` when the password is the only factor, as NIST requires.
+Set `@SecurePassword(min = 15)` when the password is the only factor, as NIST requires.
 Use it on the forms which set a password: sign-up, password change and password reset, never on the login form.
 
 On sign-up, no user exists yet.
@@ -292,18 +294,24 @@ public class SignUpForm {
 In Faces, OmniFaces `<o:validateBean value="#{signUpBacking.form}">` runs it, anywhere in the form.
 It validates a copy of the form, so keep the form a plain object, held by a backing bean: on TomEE, the copy of a CDI bean is a copy of its proxy, whose getters fail.
 `<o:validateEqual>` checks the confirmation of the password.
+With `showMessageFor="@violating"`, the message of `<o:validateBean>` shows at the field which is wrong.
+Use an `<h:message>` per field, which shows only the first message: a password which is too short has the same message twice, once of the field and once of the form.
 
 ```xml
 <h:form>
     <h:inputText id="email" value="#{signUpBacking.form.email}" required="true" />
+    <h:message for="email" />
     <h:inputText id="name" value="#{signUpBacking.form.name}" required="true" />
+    <h:message for="name" />
     <h:inputSecret id="password" value="#{signUpBacking.form.password}" required="true" />
+    <h:message for="password" />
     <h:inputSecret id="confirm" required="true" />
+    <h:message for="confirm" />
     <o:validateEqual components="password confirm" message="Repeat the same password." showMessageFor="confirm" />
-    <o:validateBean value="#{signUpBacking.form}" />
+    <o:validateBean value="#{signUpBacking.form}" showMessageFor="@violating" />
     <h:commandButton value="Sign up" action="#{signUpBacking.signUp}" />
 </h:form>
-<h:messages />
+<h:messages globalOnly="true" />
 ```
 
 Without OmniFaces, `<f:validateWholeBean>` runs it, after the inputs, with the context parameter `jakarta.faces.validator.ENABLE_VALIDATE_WHOLE_BEAN` set to `true` in `web.xml`.
@@ -327,7 +335,7 @@ A password change or reset thus logs out the other sessions of the user.
 A change of the email logs out every session of the user, its own included, because the email is the caller name by default: override `getCallerName` of the user entity, and `findByCallerName`, to keep the sessions.
 This costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap.
 In a cluster, use a cache which every node sees changed, else a session on another node sees a change only once its cache entry expires.
-With `refreshLoginOnUserChange = "false"`, a session keeps the groups of its login until it is logged out or expires.
+With `@SecurityConfig(refreshLoginOnUserChange = "false")`, a session keeps the groups of its login until it is logged out or expires.
 
 ### Remember me
 
@@ -384,7 +392,7 @@ public class ApplicationConfig {
 }
 ```
 
-The links need a `SecurityTokenStore`, as remember me does: with a `baseURL` but no token store, your application fails to start.
+The links need a `SecurityTokenStore`, as remember me does: with `@SecurityConfig(baseURL)` but no token store, your application fails to start.
 Implement [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) to mail them.
 
 ```java
@@ -432,7 +440,7 @@ Someone who signs up with the email of another person thus cannot log in, as lon
 On the verification page, ask therefore only whoever signed up to verify, e.g. "Did you sign up? Then verify your email. Else ignore this link."
 Only when the password matches, the `#{security}` bean shows `emailNotVerifiedMessage` instead of `loginFailedMessage`, so the message tells nothing to whoever does not know the password.
 Without Faces, `login` returns `SEND_FAILURE` in both cases.
-With `emailVerificationRequired = "false"`, the logins do not check it, and your application decides what such a user may do, e.g. by `#{security.user.emailVerified}`.
+With `@SecurityConfig(emailVerificationRequired = "false")`, the logins do not check it, and your application decides what such a user may do, e.g. by `#{security.user.emailVerified}`.
 
 Store the user unverified on sign-up, commit, and then send the link by `sendEmailVerification(email)` of the `#{security}` bean or of the injected `SecurityAuthenticator`.
 It sends nothing for an unknown email, or one which is verified already, and shows the same message, `emailVerificationSentMessage`, in every case, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
@@ -450,7 +458,7 @@ The link opens the page of `@SecurityConfig(emailVerificationPage)`, by default 
 Configure a page of its own, e.g. `/verify.xhtml`, when the login page also handles another kind of link, so that each page tells about its own link.
 A button on that page verifies the email, so that a mail scanner which opens the link does not use it up.
 It neither logs in nor logs out: whoever signed up chose the password, so the link only proves that the user controls the email.
-`emailVerificationAutoLogin = "true"` lets it log in as well, but that is discouraged: whoever signed up with the email of another person would get that person logged in to an account of which they know the password, and the login would skip the login form, with any second factor of your application there.
+`@SecurityConfig(emailVerificationAutoLogin = "true")` lets it log in as well, but that is discouraged: whoever signed up with the email of another person would get that person logged in to an account of which they know the password, and the login would skip the login form, with any second factor of your application there.
 On success, `verifyEmail(token)` redirects to the login page, or, when the caller is logged in, to the page which needed login, else the landing page, and shows `emailVerifiedMessage` there.
 `getEmailVerificationUser(token)` tells whose email the link verifies, without using it up, or `null` when the link is used or expired.
 
@@ -506,7 +514,8 @@ Check the strength of the password in the form, e.g. by [`@SecurePassword`](#pas
     <h:form>
         <p>Set a new password for #{resetUser.email}.</p>
         <input type="hidden" name="token" value="#{param.token}" />
-        <h:inputSecret value="#{resetForm.password}" required="true" />
+        <h:inputSecret id="password" value="#{resetForm.password}" required="true" />
+        <h:message for="password" />
         <h:commandButton value="Reset" action="#{security.resetPassword(param.token, resetForm.password)}" />
     </h:form>
 </c:if>
@@ -518,7 +527,7 @@ It forgets every login with remember me of the user, and its magic links.
 It does not log in, as the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) advises: it redirects to the login page, or, when the caller is logged in, to the page which needed login, else the landing page, and shows `passwordResetMessage` there.
 A caller who is logged in as the user is logged out at once, and so goes to the login page.
 The user then logs in with the new password, which also lets the browser offer to save it.
-`passwordResetAutoLogin = "true"` lets it log in as well, but that is discouraged: the login would skip the login form, with any second factor of your application there, so whoever can read the mail could take over the account.
+`@SecurityConfig(passwordResetAutoLogin = "true")` lets it log in as well, but that is discouraged: the login would skip the login form, with any second factor of your application there, so whoever can read the mail could take over the account.
 Every session of the user is logged out on its next request, see [Logged-in sessions](#logged-in-sessions).
 
 Without Faces, `resetPassword(token, newPassword)` of `SecurityAuthenticator` returns whether it reset the password, and `getPasswordResetUser(token)` returns an `Optional`.
@@ -572,7 +581,7 @@ On the example page below, a link which is used up between showing the page and 
 
 Without Faces, it is `loginByMagicLinkAndRedirect(token)` or `loginByMagicLink(token)` on the injected `SecurityAuthenticator`, and `getMagicLinkUser(token)` returns an `Optional`.
 
-With `magicLinkAutoLogin = "true"`, opening the link logs in by itself, and redirects as the login does.
+With `@SecurityConfig(magicLinkAutoLogin = "true")`, opening the link logs in by itself, and redirects as the login does.
 A caller who is logged in already is logged out first; with an invalid token, the page renders, and the caller stays logged in, unless the same link is used up at the same time.
 This has two risks, which the button avoids.
 A mail scanner which opens the link uses it up before the user does.
@@ -642,7 +651,7 @@ After the code, it returns to the page which asked for login, as any login does.
 <h:messages globalOnly="true" />
 ```
 
-The codes have a limit of their own, `mfaRateLimit`, see [Rate limits](#rate-limits).
+The codes have a limit of their own, `@SecurityConfig(mfaRateLimit)`, see [Rate limits](#rate-limits).
 It slows down guessing, but does not turn MFA off after a number of failures, as NIST SP 800-63B-4 asks after 100 in a row.
 Whoever knows the password can use it up, and so keep the user out; a password reset ends that.
 
@@ -710,7 +719,7 @@ Turning MFA on or off logs out the other sessions of the user, see [Logged-in se
 Turning it on also forgets every other remember me.
 A login by remember me cookie asks for no code, because the cookie only comes with a login by code, or is the one of the device on which the user turned MFA on.
 NIST SP 800-63B-4 advises a full login at least every 24 hours for two factors, so leave remember me out when you want to follow that.
-A password reset leaves MFA on, and neither the reset nor the email verification logs in a user with MFA, whatever `passwordResetAutoLogin` and `emailVerificationAutoLogin` say.
+A password reset leaves MFA on, and neither the reset nor the email verification logs in a user with MFA, whatever `@SecurityConfig(passwordResetAutoLogin)` and `@SecurityConfig(emailVerificationAutoLogin)` say.
 When a user lost both the phone and the recovery codes, let an administrator check who it is, and delete the secret.
 
 #### Require MFA
@@ -804,7 +813,7 @@ RequestHeader set X-Forwarded-For "expr=%{REMOTE_ADDR}"
 ```
 
 Each node counts in its own memory, so with several nodes a client gets each limit once per node.
-It keeps at most `rateLimitMaxCounters` counters, at least 1000: one per client, per email, per user and per limit, and a password login or the sending of a link may take two per email.
+It keeps at most `@SecurityConfig(rateLimitMaxCounters)` counters, at least 1000: one per client, per email, per user and per limit, and a password login or the sending of a link may take two per email.
 When they are all in use and none has expired, an attempt which needs a new counter is refused, so that filling them does not bypass a limit, while the clients and emails which have a counter go on as usual.
 Whoever has many IP addresses can so lock out new clients until the counters expire, at most the longest window.
 To count in a store which every node shares, provide a CDI bean of [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java).

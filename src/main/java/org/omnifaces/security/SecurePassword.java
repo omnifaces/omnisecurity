@@ -72,14 +72,14 @@ public @interface SecurePassword {
      * Returns the least number of Unicode code points. NIST requires 15 when the password is the only factor of authentication, and allows 8 when it is only
      * part of multi-factor authentication.
      *
-     * @return The least number of Unicode code points, at least 8.
+     * @return The least number of Unicode code points, at least 8. Defaults to {@code 8}.
      */
     int min() default 8;
 
     /**
      * Returns the most number of Unicode code points. NIST advises to permit at least 64.
      *
-     * @return The most number of Unicode code points, at least 64.
+     * @return The most number of Unicode code points, at least 64. Defaults to {@code 64}.
      */
     int max() default 64;
 
@@ -126,35 +126,35 @@ public @interface SecurePassword {
     /**
      * Returns the message when the password has fewer than {@link #min()} Unicode code points. It may refer to {@code {min}} and {@code {max}}.
      *
-     * @return The message when the password is too short.
+     * @return The message when the password is too short. Defaults to {@code Use at least {min} characters.}
      */
     String tooShortMessage() default "Use at least {min} characters.";
 
     /**
      * Returns the message when the password has more than {@link #max()} Unicode code points. It may refer to {@code {min}} and {@code {max}}.
      *
-     * @return The message when the password is too long.
+     * @return The message when the password is too long. Defaults to {@code Use at most {max} characters.}
      */
     String tooLongMessage() default "Use at most {max} characters.";
 
     /**
      * Returns the message when the password is made of repeats, sequences, keyboard walks, common words or words of the context.
      *
-     * @return The message when the password is too easy to guess.
+     * @return The message when the password is too easy to guess. Defaults to {@code This password is too easy to guess.}
      */
     String message() default PasswordRules.GUESSABLE_MESSAGE;
 
     /**
      * Returns the validation groups.
      *
-     * @return The validation groups.
+     * @return The validation groups. Defaults to none.
      */
     Class<?>[] groups() default {};
 
     /**
      * Returns the payload.
      *
-     * @return The payload.
+     * @return The payload. Defaults to none.
      */
     Class<? extends Payload>[] payload() default {};
 
@@ -208,21 +208,21 @@ public @interface SecurePassword {
         /**
          * Returns the message when the password is made of the {@link #words()}.
          *
-         * @return The message when the password is too easy to guess.
+         * @return The message when the password is too easy to guess. Defaults to {@code This password is too easy to guess.}
          */
         String message() default PasswordRules.GUESSABLE_MESSAGE;
 
         /**
          * Returns the validation groups.
          *
-         * @return The validation groups.
+         * @return The validation groups. Defaults to none.
          */
         Class<?>[] groups() default {};
 
         /**
          * Returns the payload.
          *
-         * @return The payload.
+         * @return The payload. Defaults to none.
          */
         Class<? extends Payload>[] payload() default {};
 

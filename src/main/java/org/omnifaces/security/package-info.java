@@ -14,12 +14,24 @@
 /**
  * Utilities which take the boilerplate out of Jakarta Security.
  * <p>
- * The settings are on one class of the application, annotated with {@link SecurityConfig}; each has a default. The application implements {@link SecurityUser}
- * on its user entity, and provides a CDI bean of {@link SecurityUserStore}. To store a password, it injects {@link SecurityPasswords} and stores its
- * {@code hash(password)} as the password hash. {@link SecurePassword} checks the strength of a new password by Bean Validation. For remember me, email
- * verification, password reset, magic links and MFA, it implements {@link SecurityToken} on its token entity, and provides a CDI bean of
- * {@link SecurityTokenStore}. To mail the links, it provides a CDI bean of {@link SecurityMailer}. Optionally, a CDI bean of {@link SecurityPasswordHasher}
- * hashes passwords by another algorithm, and one of {@link SecurityRateLimiter} counts the attempts in a store which every node of a cluster shares. Code
- * without Faces injects {@link SecurityAuthenticator}; Faces pages use the {@code security} bean, see {@link SecurityFacade}.
+ * The application provides:
+ * <ul>
+ * <li>{@link SecurityConfig} on one of its classes, for the settings; each has a default.</li>
+ * <li>{@link SecurityUser} on its user entity, and a CDI bean of {@link SecurityUserStore}.</li>
+ * <li>{@link SecurityToken} on its token entity, and a CDI bean of {@link SecurityTokenStore}: only for remember me, email verification, password reset, magic
+ * links and MFA.</li>
+ * <li>A CDI bean of {@link SecurityMailer}: only to mail the security token based links: email verification, password reset and magic links.</li>
+ * <li>A CDI bean of {@link SecurityPasswordHasher}: fully optional, to hash passwords by another algorithm than the built-in PBKDF2.</li>
+ * <li>A CDI bean of {@link SecurityRateLimiter}: fully optional, to count attempts in a store which every node of a cluster shares; else each node counts in
+ * memory.</li>
+ * </ul>
+ * <p>
+ * The application uses:
+ * <ul>
+ * <li>The {@code security} bean in Faces pages, see {@link SecurityFacade}.</li>
+ * <li>{@link SecurityAuthenticator} in code without Faces.</li>
+ * <li>{@link SecurityPasswords} to hash a password to store, e.g. on sign-up.</li>
+ * <li>{@link SecurePassword} to check the strength of a new password by Bean Validation.</li>
+ * </ul>
  */
 package org.omnifaces.security;

@@ -55,30 +55,30 @@ import jakarta.servlet.http.HttpServletRequest;
 public @interface SecurityConfig {
 
     /**
-     * Returns the EL name of the bean with the login, logout and current user, see {@link SecurityFacade}. CDI needs it before any bean exists, so it may hold
-     * {@code ${config:...}}, {@code ${env:...}} and {@code ${sys:...}}, but no EL: neither {@code ${...}} nor {@code #{...}}. CDI can only find this annotation
-     * because it is a stereotype: it makes the annotated class a bean.
+     * Returns the EL name of the bean with the login, logout and current user, see {@link SecurityFacade}. The default is {@code security}. CDI needs it before
+     * any bean exists, so it may hold {@code ${config:...}}, {@code ${env:...}} and {@code ${sys:...}}, but no EL: neither {@code ${...}} nor {@code #{...}}.
+     * CDI can only find this annotation because it is a stereotype: it makes the annotated class a bean.
      *
      * @return The EL name of the {@code security} bean.
      */
     String beanName() default "security";
 
     /**
-     * Returns the path of the login page, relative to the context root. OmniSecurity redirects to it when a browser navigates without login to a resource which
-     * needs login: by {@code Sec-Fetch-Mode: navigate}, else by {@code Accept: text/html}. Any other such request, such as a script, a subresource, a Jakarta
-     * REST client or {@code curl}, gets status 401 instead. When the navigation was a GET request for a page, so not for a frame, the {@code security} bean and
-     * {@link SecurityAuthenticator#loginAndRedirect} redirect back to it after login; elsewhere, {@link SecurityAuthenticator#consumeContinueURL()} returns it.
-     * A Faces ajax request gets a partial response which redirects to the login page, and returns to its page, by {@code Referer}, after login.
-     * {@link HttpServletRequest#authenticate} without login asks for login the same way; when it returns {@code false}, the response is written already, so a
-     * Faces action must then call {@code FacesContext#responseComplete()}.
+     * Returns the path of the login page, relative to the context root. The default is {@code /login.xhtml}. OmniSecurity redirects to it when a browser
+     * navigates without login to a resource which needs login: by {@code Sec-Fetch-Mode: navigate}, else by {@code Accept: text/html}. Any other such request,
+     * such as a script, a subresource, a Jakarta REST client or {@code curl}, gets status 401 instead. When the navigation was a GET request for a page, so not
+     * for a frame, the {@code security} bean and {@link SecurityAuthenticator#loginAndRedirect} redirect back to it after login; elsewhere,
+     * {@link SecurityAuthenticator#consumeContinueURL()} returns it. A Faces ajax request gets a partial response which redirects to the login page, and
+     * returns to its page, by {@code Referer}, after login. {@link HttpServletRequest#authenticate} without login asks for login the same way; when it returns
+     * {@code false}, the response is written already, so a Faces action must then call {@code FacesContext#responseComplete()}.
      *
      * @return The path of the login page.
      */
     String loginPage() default "/login.xhtml";
 
     /**
-     * Returns the path to redirect to after login, relative to the context root, when no page which needs login was requested before. It is evaluated after the
-     * login, so a {@code #{...}} expression can depend on the logged-in caller, e.g.:
+     * Returns the path to redirect to after login, relative to the context root, when no page which needs login was requested before. The default is {@code /}.
+     * It is evaluated after the login, so a {@code #{...}} expression can depend on the logged-in caller, e.g.:
      *
      * <pre>
      * landingPage = "#{request.isUserInRole('ADMIN') ? '/admin/' : '/user/'}"
@@ -92,15 +92,15 @@ public @interface SecurityConfig {
 
     /**
      * Returns the path to redirect to after logout by the {@code security} bean or by {@link SecurityAuthenticator#logoutAndRedirect}, relative to the context
-     * root.
+     * root. The default is {@code /}.
      *
      * @return The path to redirect to after logout.
      */
     String logoutPage() default "/";
 
     /**
-     * Returns the message which the {@code security} bean shows when login fails. When evaluating it fails, the default is shown, and a warning is logged the
-     * first time.
+     * Returns the message which the {@code security} bean shows when login fails. The default is {@code Login failed.} When evaluating it fails, the default is
+     * shown, and a warning is logged the first time.
      *
      * @return The message which the {@code security} bean shows when login fails.
      */
@@ -108,19 +108,19 @@ public @interface SecurityConfig {
 
     /**
      * Returns the message which the {@code security} bean shows when a rate limit refuses an attempt: a login, a password change, a code, the sending of a link
-     * or the use of a link, see {@link #clientRateLimit()}, {@link #loginRateLimit()}, {@link #mfaRateLimit()} and {@link #linkRateLimit()}. It tells nothing
-     * about whether an email is registered: unknown emails count as well. When evaluating it fails, the default is shown, and a warning is logged the first
-     * time.
+     * or the use of a link, see {@link #clientRateLimit()}, {@link #loginRateLimit()}, {@link #mfaRateLimit()} and {@link #linkRateLimit()}. The default is
+     * {@code Too many attempts. Try again later.} It tells nothing about whether an email is registered: unknown emails count as well. When evaluating it
+     * fails, the default is shown, and a warning is logged the first time.
      *
      * @return The message which the {@code security} bean shows when a rate limit refuses an attempt.
      */
     String tooManyAttemptsMessage() default "Too many attempts. Try again later.";
 
     /**
-     * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default follows
-     * OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login. It must be at least 1,024, as Jakarta
-     * Security requires of {@code Pbkdf2PasswordHash}; this is checked when the application starts, also when the application has its own
-     * {@link SecurityPasswordHasher}.
+     * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default is
+     * {@code 600000}, after OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login. It must be at
+     * least 1,024, as Jakarta Security requires of {@code Pbkdf2PasswordHash}; this is checked when the application starts, also when the application has its
+     * own {@link SecurityPasswordHasher}.
      *
      * @return The iterations of the PBKDF2 hashes.
      */
@@ -139,12 +139,13 @@ public @interface SecurityConfig {
      * every request of a logged-in session.
      *
      * @return Whether every request of a logged-in session finds the user again.
+     * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
      */
     String refreshLoginOnUserChange() default "true";
 
     /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#changePassword(String, String)} changed the password. When
-     * evaluating it fails, the default is shown, and a warning is logged the first time.
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#changePassword(String, String)} changed the password. The default
+     * is {@code Your password is changed.} When evaluating it fails, the default is shown, and a warning is logged the first time.
      *
      * @return The message which the {@code security} bean shows after the password is changed.
      */
@@ -152,7 +153,7 @@ public @interface SecurityConfig {
 
     /**
      * Returns the message which the {@code security} bean shows when {@link SecurityFacade#changePassword(String, String)} failed, because the current password
-     * is wrong. When evaluating it fails, the default is shown, and a warning is logged the first time.
+     * is wrong. The default is {@code The current password is wrong.} When evaluating it fails, the default is shown, and a warning is logged the first time.
      *
      * @return The message which the {@code security} bean shows when the password change failed.
      */
@@ -196,10 +197,10 @@ public @interface SecurityConfig {
     /**
      * Returns the most counters which OmniSecurity keeps in the memory of each node for the rate limits, when the application has no
      * {@link SecurityRateLimiter}: one per client, per email, per user and per limit, and a password login or the sending of a link may take two per email, see
-     * {@link #loginRateLimit()} and {@link #linkRateLimit()}. When that many are in use and none has expired, an attempt which needs a new counter is refused,
-     * so that filling the counters does not bypass a limit, while the clients and emails which have a counter go on as usual. Whoever has many IP addresses can
-     * so lock out new clients until the counters expire. Raise it on a large site, or count in a store which every node shares. It must be at least 1,000; this
-     * is checked when the application starts, also when the application has its own {@link SecurityRateLimiter}.
+     * {@link #loginRateLimit()} and {@link #linkRateLimit()}. The default is {@code 100000}. When that many are in use and none has expired, an attempt which
+     * needs a new counter is refused, so that filling the counters does not bypass a limit, while the clients and emails which have a counter go on as usual.
+     * Whoever has many IP addresses can so lock out new clients until the counters expire. Raise it on a large site, or count in a store which every node
+     * shares. It must be at least 1,000; this is checked when the application starts, also when the application has its own {@link SecurityRateLimiter}.
      *
      * @return The most counters which OmniSecurity keeps in memory for the rate limits.
      */
@@ -228,12 +229,12 @@ public @interface SecurityConfig {
     /**
      * Returns the absolute URL of the application, e.g. {@code https://example.com/app}, which the links of
      * {@link SecurityAuthenticator#sendEmailVerification(String)}, {@link SecurityAuthenticator#sendPasswordReset(String)} and
-     * {@link SecurityAuthenticator#sendMagicLink(String)} start with. OmniSecurity never takes it from the request, whose {@code Host} header the client
-     * chooses. A {@code #{...}} in it is evaluated on the thread which calls them, which may handle no request. It must be an absolute {@code http} or
-     * {@code https} URL without query, fragment or user info; trailing slashes are dropped. A value without {@code #{...}} is checked when the application
-     * starts. Without it, no link can be created. With it, the application must have a {@link SecurityTokenStore}, which is checked when the application
-     * starts. Use {@code https} in production: a magic link logs in, so it must not travel in clear text. An {@code http} URL on a host which is not local,
-     * such as {@code localhost} or a private network address, logs a warning.
+     * {@link SecurityAuthenticator#sendMagicLink(String)} start with. There is none by default. OmniSecurity never takes it from the request, whose
+     * {@code Host} header the client chooses. A {@code #{...}} in it is evaluated on the thread which calls them, which may handle no request. It must be an
+     * absolute {@code http} or {@code https} URL without query, fragment or user info; trailing slashes are dropped. A value without {@code #{...}} is checked
+     * when the application starts. Without it, no link can be created. With it, the application must have a {@link SecurityTokenStore}, which is checked when
+     * the application starts. Use {@code https} in production: a magic link logs in, so it must not travel in clear text. An {@code http} URL on a host which
+     * is not local, such as {@code localhost} or a private network address, logs a warning.
      *
      * @return The absolute URL of the application.
      */
@@ -273,6 +274,7 @@ public @interface SecurityConfig {
      * in it is evaluated on the thread which logs in, and on the thread which calls {@link SecurityAuthenticator#sendMagicLink(String)}.
      *
      * @return Whether a login needs a verified email.
+     * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
      */
     String emailVerificationRequired() default "true";
 
@@ -306,14 +308,16 @@ public @interface SecurityConfig {
 
     /**
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendEmailVerification(String)}, whether the email is registered and
-     * not verified yet or not, unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}.
+     * not verified yet or not, unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}. The default is
+     * {@code When the email is registered and not verified yet, a verification link is on its way.}
      *
      * @return The message which the {@code security} bean shows after it sends an email verification link.
      */
     String emailVerificationSentMessage() default "When the email is registered and not verified yet, a verification link is on its way.";
 
     /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#verifyEmail(String)} verified the email.
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#verifyEmail(String)} verified the email. The default is
+     * {@code Your email is verified.}
      *
      * @return The message which the {@code security} bean shows after it verified the email.
      */
@@ -321,7 +325,8 @@ public @interface SecurityConfig {
 
     /**
      * Returns the message which the {@code security} bean shows when a password login fails because the email is not verified, see
-     * {@link #emailVerificationRequired()}. It shows only when the password matches, so it tells nothing to a caller who does not know the password.
+     * {@link #emailVerificationRequired()}. The default is {@code Your email is not verified yet. Open the link in the verification mail.} It shows only when
+     * the password matches, so it tells nothing to a caller who does not know the password.
      *
      * @return The message which the {@code security} bean shows when the email is not verified.
      */
@@ -344,6 +349,7 @@ public @interface SecurityConfig {
      * </ul>
      *
      * @return Whether verifying the email by a link also logs in.
+     * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
      */
     String emailVerificationAutoLogin() default "false";
 
@@ -378,14 +384,16 @@ public @interface SecurityConfig {
 
     /**
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendPasswordReset(String)}, whether the email is registered or not,
-     * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}.
+     * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}. The default is
+     * {@code When the email is registered, a password reset link is on its way.}
      *
      * @return The message which the {@code security} bean shows after it sends a password reset link.
      */
     String passwordResetSentMessage() default "When the email is registered, a password reset link is on its way.";
 
     /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#resetPassword(String, String)} set the new password.
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#resetPassword(String, String)} set the new password. The default is
+     * {@code Your password is reset.}
      *
      * @return The message which the {@code security} bean shows after it set the new password.
      */
@@ -409,6 +417,7 @@ public @interface SecurityConfig {
      * With {@code false}, the user logs in by the login form with the new password, which also lets the browser offer to save it.
      *
      * @return Whether setting a new password by a link also logs in.
+     * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
      */
     String passwordResetAutoLogin() default "false";
 
@@ -445,7 +454,7 @@ public @interface SecurityConfig {
 
     /**
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendMagicLink(String)}, whether the email is registered or not,
-     * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}.
+     * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}. The default is {@code When the email is registered, a login link is on its way.}
      *
      * @return The message which the {@code security} bean shows after it sends a magic link.
      */
@@ -462,6 +471,7 @@ public @interface SecurityConfig {
      * (login CSRF).
      *
      * @return Whether opening a magic link logs in by itself.
+     * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
      */
     String magicLinkAutoLogin() default "false";
 
@@ -497,6 +507,7 @@ public @interface SecurityConfig {
 
     /**
      * Returns the message which the {@code security} bean shows when a code is refused, unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}.
+     * The default is {@code The code is wrong or expired.}
      *
      * @return The message which the {@code security} bean shows when a code is refused.
      */

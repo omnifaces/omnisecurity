@@ -100,16 +100,16 @@ public class SecurePasswordIT extends OmniSecurityIT {
 
     @Test
     void signUpPageRefusesNamedPropertiesByWholeBean() {
-        assertShows(GUESSABLE, signUp(BOB, BOB_NAME, BOB_NAME.toLowerCase()));
-        assertShows(GUESSABLE, signUp(BOB, BOB_NAME, "bob.the.builder"));
-        assertShows(TOO_SHORT, signUp(BOB, BOB_NAME, "short"));
-        assertShows(GUESSABLE, signUp(BOB, BOB_NAME, "PasswordPassword"));
-        assertShows(PasswordForm.ACCEPTED, signUp(BOB, BOB_NAME, GOOD));
+        assertShowsOnce(GUESSABLE, signUp(BOB, BOB_NAME, BOB_NAME.toLowerCase()));
+        assertShowsOnce(GUESSABLE, signUp(BOB, BOB_NAME, "bob.the.builder"));
+        assertShowsOnce(TOO_SHORT, signUp(BOB, BOB_NAME, "short"));
+        assertShowsOnce(GUESSABLE, signUp(BOB, BOB_NAME, "PasswordPassword"));
+        assertShowsOnce(PasswordForm.ACCEPTED, signUp(BOB, BOB_NAME, GOOD));
     }
 
     @Test
     void signUpPageRefusesOtherConfirmation() {
-        assertShows(NOT_CONFIRMED, signUp(BOB, BOB_NAME, GOOD, GOOD.toUpperCase()));
+        assertShowsOnce(NOT_CONFIRMED, signUp(BOB, BOB_NAME, GOOD, GOOD.toUpperCase()));
     }
 
     @Test
@@ -143,6 +143,11 @@ public class SecurePasswordIT extends OmniSecurityIT {
 
     private static void assertShows(String message, String body) {
         assertTrue(body.contains(message), body);
+    }
+
+    private static void assertShowsOnce(String message, String body) {
+        assertShows(message, body);
+        assertEquals(body.indexOf(message), body.lastIndexOf(message), body);
     }
 
 }
