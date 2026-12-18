@@ -73,6 +73,7 @@ public abstract class OmniSecurityIT {
 
     /** The value which turns a rate limit of {@code @SecurityConfig} off, for a test which makes more attempts than the default limits let through. */
     public static final String NO_RATE_LIMIT = "0";
+    public static final String TOTP_SECRET_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
     protected static final String ACCEPT = "Accept";
     protected static final String SESSION_COOKIE = "JSESSIONID";
     protected static final String REMEMBER_ME_COOKIE = "JREMEMBERMEID";
@@ -223,11 +224,13 @@ public abstract class OmniSecurityIT {
      * Returns the response to a POST request as a browser without {@code Sec-Fetch-*} headers submits a form: with {@code Accept: text/html}.
      */
     protected HttpResponse<String> post(String path, Map<String, String> fields, String... headers) {
-        return send(
-            withHeaders(HttpRequest.newBuilder(resolve(path)).header(ACCEPT, BROWSER_ACCEPT), headers)
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(encode(fields))).build()
-        );
+        return send(formRequest(path, fields, headers));
+    }
+
+    private HttpRequest formRequest(String path, Map<String, String> fields, String... headers) {
+        return withHeaders(HttpRequest.newBuilder(resolve(path)).header(ACCEPT, BROWSER_ACCEPT), headers)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .POST(HttpRequest.BodyPublishers.ofString(encode(fields))).build();
     }
 
     /**
@@ -334,6 +337,18 @@ public abstract class OmniSecurityIT {
     }
 
     private HttpResponse<String> send(HttpRequest request) {
+        return send(client, request);
+    }
+
+    /**
+     * Returns the body of the response to a POST request by the given browser, whichever is the current one, e.g. to send requests of several browsers at the
+     * same time.
+     */
+    protected String postBy(Browser browser, String path, Map<String, String> fields) {
+        return send(browser.client(), formRequest(path, fields)).body();
+    }
+
+    private static HttpResponse<String> send(HttpClient client, HttpRequest request) {
         try {
             return client.send(request, BodyHandlers.ofString());
         }

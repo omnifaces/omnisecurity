@@ -1,0 +1,51 @@
+<!--
+
+    Copyright OmniFaces
+
+    Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+    the License. You may obtain a copy of the License at
+
+        https://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+    an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+    specific language governing permissions and limitations under the License.
+
+-->
+<!DOCTYPE html>
+<html xmlns:h="jakarta.faces.html" xmlns:ui="jakarta.faces.facelets" xmlns:c="jakarta.tags.core">
+<h:head>
+    <title>Login</title>
+</h:head>
+<h:body>
+    <c:set var="step" value="#{security.mfaPending ? 'code' : security.mfaSetupPending ? 'setup' : 'password'}" scope="request" />
+    <c:if test="#{step eq 'password' and empty security.user}">
+        <h:form id="form">
+            <h:inputText id="email" value="#{mfaForm.email}" />
+            <h:inputSecret id="password" value="#{mfaForm.password}" />
+            <h:commandButton id="login" value="Login" action="#{security.login(mfaForm.email, mfaForm.password)}" />
+        </h:form>
+    </c:if>
+    <c:if test="#{step eq 'code'}">
+        <h:form id="codeForm">
+            <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />
+            <h:commandButton id="loginByCode" value="Login" action="#{security.loginByCode(mfaForm.code)}" />
+        </h:form>
+    </c:if>
+    <c:if test="#{step eq 'setup'}">
+        <h:form id="setupForm" rendered="#{empty security.recoveryCodes}">
+            <p id="uri">#{security.totpSetup.uri}</p>
+            <p>#{security.totpSetup.secret}</p>
+            <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />
+            <h:commandButton id="enable" value="Turn on" action="#{security.enableMfa(mfaForm.code)}" />
+        </h:form>
+    </c:if>
+    <h:form id="doneForm" rendered="#{not empty security.recoveryCodes or not empty security.user}">
+        <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
+            <code>#{recoveryCode}</code>
+        </ui:repeat>
+        <h:commandButton id="continue" value="Continue" action="#{security.redirectAfterLogin}" />
+    </h:form>
+    <h:messages globalOnly="true" />
+</h:body>
+</html>

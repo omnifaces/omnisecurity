@@ -63,6 +63,29 @@ public class UserService implements SecurityUserStore<User> {
         entityManager.find(User.class, user.getId()).setEmailVerified(true);
     }
 
+    @Override
+    public boolean createTotpSecret(User user, String totpSecret, long timeStep) {
+        return entityManager
+            .createQuery("UPDATE User u SET u.totpSecret = :totpSecret, u.totpTimeStep = :timeStep WHERE u.id = :id AND u.totpSecret IS NULL")
+            .setParameter("totpSecret", totpSecret)
+            .setParameter("timeStep", timeStep)
+            .setParameter("id", user.getId())
+            .executeUpdate() > 0;
+    }
+
+    @Override
+    public boolean updateTotpTimeStep(User user, long timeStep) {
+        return entityManager.createQuery("UPDATE User u SET u.totpTimeStep = :timeStep WHERE u.id = :id AND u.totpTimeStep < :timeStep")
+            .setParameter("timeStep", timeStep)
+            .setParameter("id", user.getId())
+            .executeUpdate() > 0;
+    }
+
+    @Override
+    public void deleteTotpSecret(User user) {
+        entityManager.find(User.class, user.getId()).setTotpSecret(null);
+    }
+
     public void markEmailUnverified(String email) {
         findByEmail(email).orElseThrow().setEmailVerified(false);
     }

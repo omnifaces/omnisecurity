@@ -23,10 +23,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.SecurityAuthenticator;
 
 /**
- * Logs in, sends a magic link, logs in by a magic link, changes the password, sends a password reset link, or resets the password by
- * {@link SecurityAuthenticator}, and prints the outcome; or sets the {@link Limits#getClient()}.
+ * Logs in, sends a magic link, logs in by a magic link, changes the password, sends a password reset link, resets the password, or turns MFA on and off and
+ * logs in by its code, by {@link SecurityAuthenticator}, and prints the outcome; or sets the {@link Limits#getClient()}.
  */
-@WebServlet({ "/login", "/send", "/use", "/changepassword", "/sendreset", "/reset", "/limits" })
+@WebServlet({ "/login", "/send", "/use", "/changepassword", "/sendreset", "/reset", "/setup", "/enable", "/code", "/disable", "/limits" })
 public class AccountServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
@@ -48,6 +48,10 @@ public class AccountServlet extends HttpServlet {
             case "/changepassword" -> writer.print(authenticator.changePassword(request.getParameter("current"), request.getParameter("password")));
             case "/sendreset" -> writer.print(authenticator.sendPasswordReset(request.getParameter("email")));
             case "/reset" -> writer.print(authenticator.resetPassword(request.getParameter("token"), request.getParameter("password")));
+            case "/setup" -> writer.print(authenticator.getTotpSetup().orElseThrow().getUri());
+            case "/enable" -> writer.print(String.join(",", authenticator.enableMfa(request.getParameter("current"), request.getParameter("code"))));
+            case "/code" -> writer.print(authenticator.loginByCode(request.getParameter("code")).name());
+            case "/disable" -> writer.print(authenticator.disableMfa(request.getParameter("code")));
             case "/limits" -> limits.setClient(request.getParameter("client"));
             default -> throw new IllegalArgumentException(request.getServletPath());
         }

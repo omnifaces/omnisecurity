@@ -31,10 +31,11 @@ import org.omnifaces.security.SecurityRateLimiter;
 
 /**
  * Applies the rate limits of {@link SecurityConfig}: {@link SecurityConfig#clientRateLimit()} to every attempt, {@link SecurityConfig#loginRateLimit()} also to
- * a password login, and {@link SecurityConfig#linkRateLimit()} also to the sending of a link. It counts by the {@link SecurityRateLimiter} of the application,
- * else in memory, see {@link MemoryRateLimiter}. A limit per email counts by the given email, and also, silently, by the email of the found user; for a login,
- * by the given email when no user is found. A refusal by the latter does not mark the request, so that it tells nothing about whether the email is registered.
- * It marks a request whose attempt a limit by the client or by the given email refused.
+ * a password login, {@link SecurityConfig#mfaRateLimit()} also to a code, and {@link SecurityConfig#linkRateLimit()} also to the sending of a link. It counts
+ * by the {@link SecurityRateLimiter} of the application, else in memory, see {@link MemoryRateLimiter}. A limit per email counts by the given email, and also,
+ * silently, by the email of the found user; for a login, by the given email when no user is found. A refusal by the latter does not mark the request, so that
+ * it tells nothing about whether the email is registered. It marks a request whose attempt a limit by the client, by the given email or by the user of a code
+ * refused.
  */
 @ApplicationScoped
 public class RateLimits {
@@ -43,6 +44,7 @@ public class RateLimits {
     private static final String CLIENT = "omnisecurity:client:";
     private static final String LOGIN = "omnisecurity:login:";
     private static final String LOGIN_USER = "omnisecurity:login-user:";
+    private static final String MFA = "omnisecurity:mfa:";
     private static final String LINK = "omnisecurity:link:";
     private static final String LINK_USER = "omnisecurity:link-user:";
     private static final int MAX_EMAIL_LENGTH = 254;
@@ -108,6 +110,18 @@ public class RateLimits {
      */
     boolean allowsLoginOfUser(Optional<SecuritySettings.RateLimit> limit, String email) {
         return allowsEmail(null, limit, LOGIN_USER, email);
+    }
+
+    /**
+     * Counts a code of the user with the given caller name in the given request, and returns whether {@link SecurityConfig#mfaRateLimit()} lets it through.
+     *
+     * @param request The request with the code.
+     * @param callerName The caller name of the user.
+     * @return Whether {@link SecurityConfig#mfaRateLimit()} lets it through.
+     * @throws AmbiguousResolutionException When the application has more than one {@link SecurityRateLimiter}.
+     */
+    boolean allowsMfa(HttpServletRequest request, String callerName) {
+        return allows(request, SecuritySettings.of(request.getServletContext()).getMfaRateLimit(), MFA + Tokens.hash(callerName));
     }
 
     /**

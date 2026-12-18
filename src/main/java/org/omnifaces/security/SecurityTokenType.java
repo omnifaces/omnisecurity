@@ -42,6 +42,12 @@ public enum SecurityTokenType {
      */
     PASSWORD_RESET,
 
+    /**
+     * Stands in once for the code of an authenticator app, see {@link SecurityAuthenticator#enableMfa(String, String)}. Lives ten years, and is deleted on use,
+     * when the user gets new ones, and when MFA is turned off.
+     */
+    RECOVERY_CODE,
+
     /** Logs in once by a link, see {@link SecurityAuthenticator#sendMagicLink(String)}. Lives short and is deleted on use. */
     MAGIC_LINK;
 

@@ -31,6 +31,9 @@ import org.omnifaces.security.SecurityUser;
 @Table(name = "users")
 public class User implements SecurityUser {
 
+    /** The group whose users must have MFA. */
+    public static final String MFA_GROUP = "MFA";
+
     @Id
     @GeneratedValue
     private Long id;
@@ -43,6 +46,12 @@ public class User implements SecurityUser {
 
     @Column(length = 255)
     private String passwordHash;
+
+    @Column(length = 255)
+    private String totpSecret;
+
+    @Column(nullable = false)
+    private long totpTimeStep;
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "user_groups", joinColumns = @JoinColumn(name = "user_id"))
@@ -86,6 +95,24 @@ public class User implements SecurityUser {
 
     public void setPasswordHash(String passwordHash) {
         this.passwordHash = passwordHash;
+    }
+
+    @Override
+    public String getTotpSecret() {
+        return totpSecret;
+    }
+
+    public void setTotpSecret(String totpSecret) {
+        this.totpSecret = totpSecret;
+    }
+
+    public void setTotpTimeStep(long totpTimeStep) {
+        this.totpTimeStep = totpTimeStep;
+    }
+
+    @Override
+    public boolean isMfaRequired() {
+        return callerGroups.contains(MFA_GROUP);
     }
 
     @Override

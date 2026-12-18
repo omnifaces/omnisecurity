@@ -13,6 +13,7 @@
 package org.omnifaces.security;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
@@ -25,6 +26,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.servlet.ServletContext;
 
+import org.omnifaces.security.internal.Mfa;
 import org.omnifaces.security.internal.RateLimits;
 import org.omnifaces.security.internal.SecuritySettings;
 import org.omnifaces.security.internal.UnverifiedLogin;
@@ -48,6 +50,9 @@ public class SecurityFacade {
     private SecurityAuthenticator authenticator;
 
     private SecurityUser user;
+    private boolean mfaEnabled;
+    private SecurityTotpSetup totpSetup;
+    private List<String> recoveryCodes = List.of();
     private final LinkUser emailVerificationUser = new LinkUser();
     private final LinkUser passwordResetUser = new LinkUser();
     private final LinkUser magicLinkUser = new LinkUser();
@@ -80,14 +85,15 @@ public class SecurityFacade {
     @PostConstruct
     void init() {
         user = authenticator.getUser().orElse(null);
+        mfaEnabled = user != null && user.getTotpSecret() != null;
     }
 
     /**
-     * Logs in by email and password. On success, it redirects to the page which needed login, else to the configured {@link SecurityConfig#landingPage()}. On
-     * failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message, or the
-     * {@link SecurityConfig#emailNotVerifiedMessage()} when only the email is not verified, see {@link SecurityConfig#emailVerificationRequired()}, or the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it. When a mechanism of the application wrote the response already, it
-     * completes the Faces response.
+     * Logs in by email and password. On success, it redirects to the page which needed login, else to the configured {@link SecurityConfig#landingPage()}. When
+     * the user has MFA or must have it, it redirects to the {@link SecurityConfig#mfaPage()} for the second step. On failure, it adds the configured
+     * {@link SecurityConfig#loginFailedMessage()} as a global error message, or the {@link SecurityConfig#emailNotVerifiedMessage()} when only the email is not
+     * verified, see {@link SecurityConfig#emailVerificationRequired()}, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     * When a mechanism of the application wrote the response already, it completes the Faces response.
      *
      * @param email The email.
      * @param password The password as the user typed it.
@@ -280,6 +286,158 @@ public class SecurityFacade {
         }
     }
 
+    /**
+     * Returns whether a login waits for a code, see {@link SecurityAuthenticator#isMfaPending()}: the {@link SecurityConfig#mfaPage()} then asks for it.
+     *
+     * @return Whether a login waits for a code.
+     */
+    public boolean isMfaPending() {
+        return authenticator.isMfaPending();
+    }
+
+    /**
+     * Returns whether a login waits for the setup of MFA, see {@link SecurityAuthenticator#isMfaSetupPending()}: the {@link SecurityConfig#mfaPage()} then
+     * offers it.
+     *
+     * @return Whether a login waits for the setup of MFA.
+     */
+    public boolean isMfaSetupPending() {
+        return authenticator.isMfaSetupPending();
+    }
+
+    /**
+     * Returns whether the logged-in user has MFA.
+     *
+     * @return Whether the logged-in user has MFA.
+     */
+    public boolean isMfaEnabled() {
+        return mfaEnabled;
+    }
+
+    /**
+     * Finishes a login by a code, see {@link SecurityAuthenticator#loginByCodeAndRedirect(String)}. On success, it redirects as {@link #login(String, String)}
+     * does. On failure, it adds the configured {@link SecurityConfig#mfaFailedMessage()} as a global error message, or the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     *
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalStateException When a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another
+     * one than the secret was stored with.
+     */
+    public void loginByCode(String code) throws IOException {
+        if (!authenticator.loginByCodeAndRedirect(code)) {
+            addMfaFailedMessage();
+        }
+    }
+
+    /**
+     * Returns what the user needs to add the application to an authenticator app, see {@link SecurityAuthenticator#getTotpSetup()}. It looks the user up once
+     * per request. The response gets {@code Cache-Control: no-store}. On a long page, which is sent partly already, that is too late: set that header before
+     * the page renders, e.g. by the {@code CacheControlFilter} of OmniFaces.
+     *
+     * @return The setup, or {@code null} when nobody can set up MFA in the current request, also because the user has it already.
+     * @throws IllegalStateException When a user can set up MFA but {@link SecurityConfig#totpSecretKey()} is missing or invalid, or when
+     * {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid, or when the response is committed already
+     * without that header in the Faces project stage {@code Development}; in any other stage, the latter logs a warning.
+     */
+    public SecurityTotpSetup getTotpSetup() {
+        if (totpSetup == null && !mfaEnabled) {
+            totpSetup = authenticator.getTotpSetup().orElse(null);
+        }
+
+        return totpSetup;
+    }
+
+    /**
+     * Turns MFA on, see {@link SecurityAuthenticator#enableMfa(String, String)}. On success, {@link #getRecoveryCodes()} returns the recovery codes for the
+     * rest of the request: let the page show them, and after a login which waited for the setup, go on by {@link #redirectAfterLogin()}. On failure, it adds
+     * the configured {@link SecurityConfig#passwordChangeFailedMessage()} as a global error message when the password is wrong, or the
+     * {@link SecurityConfig#mfaFailedMessage()}, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     *
+     * @param currentPassword The current password as the user typed it; ignored when the user has no password, or when the login waits for the setup.
+     * @param code The code of the authenticator app, as the user typed it.
+     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, or when {@link SecurityConfig#totpSecretKey()} is missing or
+     * invalid.
+     */
+    public void enableMfa(String currentPassword, String code) {
+        recoveryCodes = authenticator.enableMfa(currentPassword, code);
+
+        if (!recoveryCodes.isEmpty()) {
+            mfaEnabled = true;
+            totpSetup = null;
+        }
+        else if (Mfa.isWrongPassword()) {
+            addFailureMessage(settings().getPasswordChangeFailedMessage());
+        }
+        else {
+            addMfaFailedMessage();
+        }
+    }
+
+    /**
+     * Turns MFA on for a login which waits for the setup, or for a logged-in user without a password: {@link #enableMfa(String, String)} without password.
+     *
+     * @param code The code of the authenticator app, as the user typed it.
+     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, or when {@link SecurityConfig#totpSecretKey()} is missing or
+     * invalid.
+     */
+    public void enableMfa(String code) {
+        enableMfa(null, code);
+    }
+
+    /**
+     * Returns the recovery codes which {@link #enableMfa(String, String)} or {@link #replaceRecoveryCodes(String)} made in the current request. They cannot be
+     * read again.
+     *
+     * @return The recovery codes; empty when none were made in the current request.
+     */
+    public List<String> getRecoveryCodes() {
+        return recoveryCodes;
+    }
+
+    /**
+     * Redirects to the page which needed login, else to the configured {@link SecurityConfig#landingPage()}, as {@link #login(String, String)} does: after a
+     * login which waited for the setup of MFA, once the user saw the recovery codes.
+     *
+     * @throws IOException When the redirect fails.
+     */
+    public void redirectAfterLogin() throws IOException {
+        SecurityAuthenticator.redirect(authenticator.consumeContinueURL());
+    }
+
+    /**
+     * Turns MFA off, see {@link SecurityAuthenticator#disableMfa(String)}. On failure, it adds the configured {@link SecurityConfig#mfaFailedMessage()} as a
+     * global error message, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     *
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it.
+     * @throws IllegalStateException When no user is logged in, or when a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is
+     * missing, invalid or another one than the secret was stored with.
+     */
+    public void disableMfa(String code) {
+        if (authenticator.disableMfa(code)) {
+            mfaEnabled = false;
+        }
+        else {
+            addMfaFailedMessage();
+        }
+    }
+
+    /**
+     * Replaces the recovery codes, see {@link SecurityAuthenticator#replaceRecoveryCodes(String)}. On success, {@link #getRecoveryCodes()} returns the new ones
+     * for the rest of the request. On failure, it adds a message as {@link #disableMfa(String)} does.
+     *
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it.
+     * @throws IllegalStateException When no user is logged in, when the application has no {@link SecurityTokenStore}, or when a code of an authenticator app
+     * is given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another one than the secret was stored with.
+     */
+    public void replaceRecoveryCodes(String code) {
+        recoveryCodes = authenticator.replaceRecoveryCodes(code);
+
+        if (recoveryCodes.isEmpty()) {
+            addMfaFailedMessage();
+        }
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     private static void redirectAfterLink(String message) throws IOException {
@@ -294,6 +452,10 @@ public class SecurityFacade {
 
     private static void addLoginFailedMessage() {
         addFailureMessage(settings().getLoginFailedMessage());
+    }
+
+    private static void addMfaFailedMessage() {
+        addFailureMessage(settings().getMfaFailedMessage());
     }
 
     /**

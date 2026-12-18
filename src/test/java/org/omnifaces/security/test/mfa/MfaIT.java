@@ -1,0 +1,604 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.test.mfa;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.omnifaces.security.test.mfa.AccountServlet.NONE;
+import static org.omnifaces.security.test.mfa.AccountServlet.OUTDATED;
+import static org.omnifaces.security.test.mfa.AccountServlet.PASSWORD;
+import static org.omnifaces.security.test.mfa.AccountServlet.PENDING;
+import static org.omnifaces.security.test.mfa.AccountServlet.SETUP_PENDING;
+
+import java.net.http.HttpResponse;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import jakarta.security.enterprise.AuthenticationStatus;
+
+import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.spec.WebArchive;
+import org.junit.jupiter.api.Test;
+import org.omnifaces.security.internal.LinkKind;
+import org.omnifaces.security.test.OmniSecurityIT;
+
+/**
+ * A user with MFA is logged in only after a code of its authenticator app or a recovery code, each of which works once. Until then, the login waits in the
+ * session, reaches no protected page, and sets no remember me cookie. A user who must have MFA and has none sets it up first. Turning MFA on or off logs out
+ * the other sessions of the user. Each test has a user of its own, as the codes are limited per user.
+ */
+public class MfaIT extends OmniSecurityIT {
+
+    private static final String SUCCESS = AuthenticationStatus.SUCCESS.name();
+    private static final String SEND_FAILURE = AuthenticationStatus.SEND_FAILURE.name();
+    private static final String WRONG_CODE = "000000";
+    private static final String NEW_PASSWORD = "new secret";
+    private static final String WHOAMI = "user/whoami";
+    private static final String OTHER_PAGE = "/user/other";
+    private static final String LOGIN_PAGE = "/login.xhtml";
+    private static final String MFA_PAGE = "/user/mfa.xhtml";
+    private static final String CODE_FAILED = "The code is wrong or expired.";
+    private static final String PASSWORD_FAILED = "The current password is wrong.";
+    private static final String TOO_MANY_ATTEMPTS = "Too many attempts. Try again later.";
+    private static final int MAX_CODES = 5;
+    private static final int PARALLEL_LOGINS = 4;
+    private static final int RECOVERY_CODES = 10;
+    private static final Pattern URI = Pattern.compile("otpauth://[^<\\s]+");
+    private static final Pattern RECOVERY_CODE = Pattern.compile("[A-Z2-7]{4}(?:-[A-Z2-7]{4}){5}(?=[,<]|$)");
+
+    private final AtomicInteger users = new AtomicInteger();
+
+    /**
+     * A user with MFA, which is logged in by the current browser.
+     */
+    private record MfaUser(String email, AuthenticatorApp app, List<String> recoveryCodes) {
+    }
+
+    @Deployment(testable = false)
+    public static WebArchive createDeployment() {
+        return createWebArchiveWithApp(MfaIT.class);
+    }
+
+    @Test
+    void loginWaitsForCode() {
+        var user = createMfaUser();
+        newBrowser();
+        assertEquals(SEND_FAILURE, login(user.email()));
+        assertEquals(PENDING, pending());
+        assertNotLoggedIn();
+        assertEquals(SEND_FAILURE, code(WRONG_CODE));
+        assertEquals(PENDING, pending());
+        assertNotLoggedIn();
+        assertEquals(SUCCESS, code(user.app().nextCode()));
+        assertEquals(NONE, pending());
+        assertLoggedIn(user.email());
+    }
+
+    @Test
+    void wrongPasswordDoesNotWaitForCode() {
+        var user = createMfaUser();
+        newBrowser();
+        assertEquals(SEND_FAILURE, login(user.email(), "wrong", false).body());
+        assertEquals(NONE, pending());
+        login(user.email());
+        assertEquals(PENDING, pending());
+        assertEquals(SEND_FAILURE, login(user.email(), "wrong", false).body());
+        assertEquals(NONE, pending());
+    }
+
+    @Test
+    void userWithoutMfaLogsInAtOnce() {
+        var email = createUser(PASSWORD);
+        assertEquals(SUCCESS, login(email));
+        assertEquals(NONE, pending());
+    }
+
+    @Test
+    void codeWithoutWaitingLoginFails() {
+        var user = createMfaUser();
+        newBrowser();
+        assertEquals(SEND_FAILURE, code(user.app().nextCode()));
+        assertNotLoggedIn();
+    }
+
+    @Test
+    void sessionIdChangesOnBothSteps() {
+        var user = createMfaUser();
+        newBrowser();
+        get(LOGIN_PAGE);
+        var first = cookies().get(SESSION_COOKIE);
+        login(user.email());
+        var second = cookies().get(SESSION_COOKIE);
+        code(user.app().nextCode());
+        var third = cookies().get(SESSION_COOKIE);
+        assertNotEquals(first, second);
+        assertNotEquals(second, third);
+    }
+
+    @Test
+    void sessionIdChangesWhenTurnedOnAndOff() {
+        var email = createUser(PASSWORD);
+        login(email);
+        var app = scan();
+        var first = cookies().get(SESSION_COOKIE);
+        post("enable", Map.of("password", PASSWORD, "code", app.nextCode()));
+        var second = cookies().get(SESSION_COOKIE);
+        assertEquals("true", post("disable", Map.of("code", app.nextCode())).body());
+        assertNotEquals(first, second);
+        assertNotEquals(second, cookies().get(SESSION_COOKIE));
+    }
+
+    @Test
+    void logoutForgetsWaitingLogin() {
+        var user = createMfaUser();
+        newBrowser();
+        login(user.email());
+        assertEquals(PENDING, pending());
+        post("logout", Map.of());
+        assertEquals(NONE, pending());
+        assertEquals(SEND_FAILURE, code(user.app().nextCode()));
+    }
+
+    @Test
+    void codeWorksOnce() {
+        var user = createMfaUser();
+        var code = user.app().nextCode();
+        newBrowser();
+        login(user.email());
+        assertEquals(SUCCESS, code(code));
+        newBrowser();
+        login(user.email());
+        assertEquals(SEND_FAILURE, code(code));
+        assertNotLoggedIn();
+    }
+
+    @Test
+    void codeWhichIsSentTwiceAtTheSameTimeWorksOnce() {
+        var user = createMfaUser();
+        var code = Map.of("code", user.app().nextCode());
+        var browsers = Stream.generate(() -> {
+            newBrowser();
+            login(user.email());
+            return browser();
+        }).limit(PARALLEL_LOGINS).toList();
+        var attempts = browsers.stream().map(browser -> CompletableFuture.supplyAsync(() -> postBy(browser, "code", code))).toList();
+        assertEquals(1, attempts.stream().map(CompletableFuture::join).filter(SUCCESS::equals).count());
+    }
+
+    @Test
+    void recoveryCodeWorksOnceInAnyForm() {
+        var user = createMfaUser();
+        assertEquals(RECOVERY_CODES, user.recoveryCodes().size());
+        var recoveryCode = user.recoveryCodes().get(0);
+        newBrowser();
+        login(user.email());
+        assertEquals(SUCCESS, code(recoveryCode.toLowerCase().replace('-', ' ')));
+        assertLoggedIn(user.email());
+        newBrowser();
+        login(user.email());
+        assertEquals(SEND_FAILURE, code(recoveryCode));
+        assertEquals(SUCCESS, code(user.recoveryCodes().get(1)));
+    }
+
+    @Test
+    void recoveryCodeOfAnotherUserFails() {
+        var user = createMfaUser();
+        newBrowser();
+        var other = createMfaUser();
+        newBrowser();
+        login(user.email());
+        assertEquals(SEND_FAILURE, code(other.recoveryCodes().get(0)));
+        login(other.email());
+        assertEquals(SUCCESS, code(other.recoveryCodes().get(0)));
+    }
+
+    @Test
+    void codesAreLimitedPerUser() {
+        var user = createMfaUser();
+        newBrowser();
+        login(user.email());
+
+        for (var attempt = 2; attempt <= MAX_CODES; attempt++) { // Turning MFA on took the first.
+            assertEquals(SEND_FAILURE, code(WRONG_CODE));
+        }
+
+        assertEquals(SEND_FAILURE + " LIMITED", code(user.recoveryCodes().get(0)));
+        assertNotLoggedIn();
+    }
+
+    @Test
+    void rememberMeCookieComesWithCodeAndLogsInWithoutCode() {
+        var user = createMfaUser();
+        newBrowser();
+        assertFalse(setsCookie(login(user.email(), PASSWORD, true), REMEMBER_ME_COOKIE));
+        assertTrue(setsCookie(post("code", Map.of("code", user.app().nextCode())), REMEMBER_ME_COOKIE));
+        expireSession();
+        assertLoggedIn(user.email());
+    }
+
+    @Test
+    void passwordChangeEndsWaitingLogin() {
+        var user = createMfaUser();
+        newBrowser();
+        login(user.email());
+        post("sethash", Map.of("email", user.email(), "password", NEW_PASSWORD));
+        assertEquals(SEND_FAILURE, code(user.app().nextCode()));
+        assertEquals(NONE, pending());
+        assertNotLoggedIn();
+    }
+
+    @Test
+    void unverifiedEmailEndsWaitingLogin() {
+        var user = createMfaUser();
+        newBrowser();
+        login(user.email());
+        post("unverify", Map.of("email", user.email()));
+        assertEquals(SEND_FAILURE, code(user.app().nextCode()));
+        assertEquals(NONE, pending());
+    }
+
+    @Test
+    void loginWhichReplacesOutdatedPasswordHashWaitsForCode() {
+        var email = createUser(PASSWORD);
+        login(email);
+        var user = enable(email, PASSWORD);
+        post("sethash", Map.of("email", email, "password", OUTDATED));
+        newBrowser();
+        login(email, OUTDATED, false);
+        assertEquals(PENDING, pending());
+        assertEquals(SUCCESS, code(user.app().nextCode()));
+    }
+
+    @Test
+    void logoutOtherSessionsAndForgetTheirRememberMeWhenTurnedOn() {
+        var email = createUser(PASSWORD);
+        login(email, PASSWORD, true);
+        var other = browser();
+        newBrowser();
+        login(email, PASSWORD, true);
+        enable(email, PASSWORD);
+        assertLoggedIn(email);
+        expireSession();
+        assertLoggedIn(email);
+        switchTo(other);
+        assertNotLoggedIn();
+    }
+
+    @Test
+    void turningOnNeedsCurrentPasswordAndCode() {
+        var email = createUser(PASSWORD);
+        login(email);
+        var code = scan().nextCode();
+        assertEquals("", post("enable", Map.of("code", code)).body());
+        assertEquals("", post("enable", Map.of("password", "wrong", "code", code)).body());
+        assertEquals("", post("enable", Map.of("password", PASSWORD, "code", WRONG_CODE)).body());
+        assertNotEquals("", post("enable", Map.of("password", PASSWORD, "code", code)).body());
+        assertEquals(NONE, post("setup", Map.of()).body());
+    }
+
+    @Test
+    void turningOnTwiceAtTheSameTimeWorksOnce() {
+        var email = createUser(PASSWORD);
+        login(email);
+        var app = scan();
+        var fields = Map.of("password", PASSWORD, "code", app.nextCode());
+        var browser = browser();
+        var attempts = Stream.generate(() -> CompletableFuture.supplyAsync(() -> postBy(browser, "enable", fields))).limit(2).toList();
+        var shown = attempts.stream().map(CompletableFuture::join).map(MfaIT::findRecoveryCodes).filter(codes -> !codes.isEmpty()).toList();
+        assertEquals(1, shown.size());
+        newBrowser();
+        login(email);
+        assertEquals(SUCCESS, code(shown.get(0).get(0)));
+    }
+
+    @Test
+    void responsesWithSecretOrRecoveryCodesAreNotCached() {
+        login(createUser(PASSWORD));
+        var setup = post("setup", Map.of());
+        var enabled = post("enable", Map.of("password", PASSWORD, "code", new AuthenticatorApp(setup.body()).nextCode()));
+        var replaced = post("recoverycodes", Map.of("code", findRecoveryCodes(enabled.body()).get(0)));
+        assertEquals(RECOVERY_CODES, findRecoveryCodes(replaced.body()).size());
+        newBrowser();
+        login(createUser(PASSWORD));
+        Stream.of(setup, enabled, replaced, get(MFA_PAGE))
+            .forEach(response -> assertTrue(response.headers().allValues("Cache-Control").toString().contains("no-store"), response.headers().map()::toString));
+    }
+
+    @Test
+    void userCanSetUpMfaWhenResponseIsCommittedAlready() {
+        login(createUser(PASSWORD));
+        var setup = post("latesetup", Map.of()).body();
+        var enabled = post("enable", Map.of("password", PASSWORD, "code", new AuthenticatorApp(setup).nextCode()));
+        assertEquals(RECOVERY_CODES, findRecoveryCodes(enabled.body()).size());
+    }
+
+    @Test
+    void userWithoutPasswordTurnsOnByCodeAlone() {
+        var email = createUser(null);
+        assertEquals(SUCCESS, post("link", Map.of("token", createToken(LinkKind.MAGIC_LINK, email))).body());
+        assertNotEquals("", post("enable", Map.of("code", scan().nextCode())).body());
+    }
+
+    @Test
+    void setupNeedsLogin() {
+        assertEquals(NONE, post("setup", Map.of()).body());
+        assertEquals("", post("enable", Map.of("password", PASSWORD, "code", WRONG_CODE)).body());
+    }
+
+    @Test
+    void setupUriNamesIssuerAndEmailAndStaysTheSame() {
+        var email = createUser(PASSWORD);
+        login(email);
+        var uri = post("setup", Map.of()).body();
+        assertTrue(uri.startsWith("otpauth://totp/Test%20app:" + email.replace("@", "%40") + "?secret="), uri);
+        assertTrue(uri.endsWith("&issuer=Test%20app&algorithm=SHA1&digits=6&period=30"), uri);
+        assertEquals(uri, post("setup", Map.of()).body());
+    }
+
+    @Test
+    void sessionOffersEachUserItsOwnSecret() {
+        var first = createRequiredUser();
+        var second = createRequiredUser();
+        login(first);
+        var secret = scan().secret();
+        login(second);
+        assertNotEquals(secret, scan().secret());
+    }
+
+    @Test
+    void turningOffNeedsCodeAndLogsOutOtherSessions() {
+        var user = createMfaUser();
+        var current = browser();
+        newBrowser();
+        login(user.email());
+        code(user.recoveryCodes().get(0));
+        assertLoggedIn(user.email());
+        var other = browser();
+        switchTo(current);
+        assertEquals("false", post("disable", Map.of("code", WRONG_CODE)).body());
+        assertEquals("true", post("disable", Map.of("code", user.app().nextCode())).body());
+        assertLoggedIn(user.email());
+        switchTo(other);
+        assertNotLoggedIn();
+        assertEquals(SUCCESS, login(user.email()));
+    }
+
+    @Test
+    void newRecoveryCodesReplaceOldOnes() {
+        var user = createMfaUser();
+        assertEquals("", post("recoverycodes", Map.of("code", WRONG_CODE)).body());
+        var recoveryCodes = post("recoverycodes", Map.of("code", user.app().nextCode())).body().split(",");
+        assertEquals(RECOVERY_CODES, recoveryCodes.length);
+        newBrowser();
+        login(user.email());
+        assertEquals(SEND_FAILURE, code(user.recoveryCodes().get(0)));
+        assertEquals(SUCCESS, code(recoveryCodes[0]));
+    }
+
+    @Test
+    void passwordChangeKeepsMfaAndCurrentSession() {
+        var user = createMfaUser();
+        assertEquals("true", post("changepassword", Map.of("password", PASSWORD, "newPassword", NEW_PASSWORD)).body());
+        assertLoggedIn(user.email());
+        newBrowser();
+        assertEquals(SEND_FAILURE, login(user.email(), NEW_PASSWORD, false).body());
+        assertEquals(PENDING, pending());
+    }
+
+    @Test
+    void magicLinkWaitsForCode() {
+        var user = createMfaUser();
+        newBrowser();
+        assertEquals(SEND_FAILURE, post("link", Map.of("token", createToken(LinkKind.MAGIC_LINK, user.email()))).body());
+        assertEquals(PENDING, pending());
+        assertEquals(SUCCESS, code(user.app().nextCode()));
+        assertLoggedIn(user.email());
+    }
+
+    @Test
+    void autoLoginOfOtherLinksDoesNotLogInWithMfa() {
+        var user = createMfaUser();
+        newBrowser();
+        assertEquals("true", post("reset", Map.of("token", createToken(LinkKind.PASSWORD_RESET, user.email()), "password", NEW_PASSWORD)).body());
+        assertNotLoggedIn();
+        assertEquals(NONE, pending());
+        login(user.email(), NEW_PASSWORD, false);
+        assertEquals(PENDING, pending());
+        post("unverify", Map.of("email", user.email()));
+        newBrowser();
+        assertEquals("true", post("verify", Map.of("token", createToken(LinkKind.EMAIL_VERIFICATION, user.email()))).body());
+        assertNotLoggedIn();
+        assertEquals(NONE, pending());
+    }
+
+    @Test
+    void autoLoginOfOtherLinksLogsInWithoutMfa() {
+        var email = createUser(PASSWORD);
+        assertEquals("true", post("reset", Map.of("token", createToken(LinkKind.PASSWORD_RESET, email), "password", NEW_PASSWORD)).body());
+        assertLoggedIn(email);
+    }
+
+    @Test
+    void userWhoMustHaveMfaSetsItUpBeforeLogin() {
+        var email = createRequiredUser();
+        assertEquals(SEND_FAILURE, login(email, PASSWORD, true).body());
+        assertEquals(SETUP_PENDING, pending());
+        assertNotLoggedIn();
+        assertEquals(SEND_FAILURE, code(WRONG_CODE));
+        var app = scan();
+        assertEquals("", post("enable", Map.of("code", WRONG_CODE)).body());
+        assertNotLoggedIn();
+        var response = post("enable", Map.of("code", app.nextCode()));
+        assertEquals(RECOVERY_CODES, response.body().split(",").length);
+        assertTrue(setsCookie(response, REMEMBER_ME_COOKIE));
+        assertLoggedIn(email);
+        newBrowser();
+        login(email);
+        assertEquals(PENDING, pending());
+    }
+
+    @Test
+    void sessionAndRememberMeEndWhenMfaBecomesRequired() {
+        var email = createUser(PASSWORD);
+        login(email, PASSWORD, true);
+        assertLoggedIn(email);
+        post("require", Map.of("email", email));
+        assertNotLoggedIn();
+    }
+
+    @Test
+    void turningOffRequiredMfaLogsOutAndAsksForNewSetup() {
+        var user = createMfaUser();
+        post("require", Map.of("email", user.email()));
+        assertLoggedIn(user.email());
+        assertEquals("true", post("disable", Map.of("code", user.app().nextCode())).body());
+        assertNotLoggedIn();
+        login(user.email());
+        assertEquals(SETUP_PENDING, pending());
+    }
+
+    @Test
+    void facesPageAsksForCodeAndReturnsToPageWhichNeededLogin() {
+        var user = createMfaUser();
+        newBrowser();
+        assertEquals(LOGIN_PAGE, redirectPath(get(OTHER_PAGE)));
+        assertEquals(LOGIN_PAGE, redirectPath(submit(LOGIN_PAGE, Map.of("email", user.email(), "password", PASSWORD), "login")));
+        var refused = submit(LOGIN_PAGE, Map.of("code", WRONG_CODE), "loginByCode");
+        assertTrue(refused.body().contains(CODE_FAILED), refused.body());
+        assertEquals(OTHER_PAGE, redirectPath(submit(LOGIN_PAGE, Map.of("code", user.app().nextCode()), "loginByCode")));
+        assertLoggedIn(user.email());
+    }
+
+    @Test
+    void facesPageSetsUpRequiredMfaAndReturnsToPageWhichNeededLogin() {
+        var email = createRequiredUser();
+        assertEquals(LOGIN_PAGE, redirectPath(get(OTHER_PAGE)));
+        assertEquals(LOGIN_PAGE, redirectPath(submit(LOGIN_PAGE, Map.of("email", email, "password", PASSWORD), "login")));
+        var app = new AuthenticatorApp(findUri(get(LOGIN_PAGE).body()));
+        var enabled = submit(LOGIN_PAGE, Map.of("code", app.nextCode()), "enable");
+        assertEquals(RECOVERY_CODES, findRecoveryCodes(enabled.body()).size(), enabled.body());
+        assertEquals(OTHER_PAGE, redirectPath(submit(LOGIN_PAGE, Map.of(), "continue")));
+        assertLoggedIn(email);
+    }
+
+    @Test
+    void facesPageTurnsMfaOnAndOff() {
+        var email = createUser(PASSWORD);
+        login(email);
+        var app = new AuthenticatorApp(findUri(get(MFA_PAGE).body()));
+        var code = app.nextCode();
+        var wrongPassword = submit(MFA_PAGE, Map.of("password", "wrong", "code", code), "enable").body();
+        assertTrue(wrongPassword.contains(PASSWORD_FAILED), wrongPassword);
+        assertFalse(wrongPassword.contains(CODE_FAILED), wrongPassword);
+        var enabled = submit(MFA_PAGE, Map.of("password", PASSWORD, "code", code), "enable").body();
+        assertTrue(enabled.contains("MFA is on."), enabled);
+        var recoveryCodes = findRecoveryCodes(enabled);
+        assertEquals(RECOVERY_CODES, recoveryCodes.size(), enabled);
+        var replaced = submit(MFA_PAGE, Map.of("code", recoveryCodes.get(0)), "replace").body();
+        assertEquals(RECOVERY_CODES, findRecoveryCodes(replaced).size(), replaced);
+        var refused = submit(MFA_PAGE, Map.of("code", recoveryCodes.get(1)), "disable").body();
+        assertTrue(refused.contains(CODE_FAILED), refused);
+        var disabled = submit(MFA_PAGE, Map.of("code", app.nextCode()), "disable").body();
+        assertTrue(disabled.contains("MFA is off."), disabled);
+        var limited = submit(MFA_PAGE, Map.of("password", PASSWORD, "code", WRONG_CODE), "enable").body();
+        assertTrue(limited.contains(CODE_FAILED), limited);
+        limited = submit(MFA_PAGE, Map.of("password", PASSWORD, "code", WRONG_CODE), "enable").body();
+        assertTrue(limited.contains(TOO_MANY_ATTEMPTS), limited);
+    }
+
+    // Helpers ---------------------------------------------------------------------------------------------------------
+
+    private String createUser(String password) {
+        var email = "user" + users.incrementAndGet() + "@example.com";
+        var fields = new HashMap<>(Map.of("email", email));
+
+        if (password != null) {
+            fields.put("password", password);
+        }
+
+        assertEquals(200, post("create", fields).statusCode());
+        return email;
+    }
+
+    private String createRequiredUser() {
+        var email = createUser(PASSWORD);
+        post("require", Map.of("email", email));
+        return email;
+    }
+
+    private MfaUser createMfaUser() {
+        var email = createUser(PASSWORD);
+        login(email);
+        return enable(email, PASSWORD);
+    }
+
+    /**
+     * Turns MFA on for the user with the given email, which is logged in by the current browser.
+     */
+    private MfaUser enable(String email, String password) {
+        var app = scan();
+        var recoveryCodes = findRecoveryCodes(post("enable", Map.of("password", password, "code", app.nextCode())).body());
+        assertEquals(RECOVERY_CODES, recoveryCodes.size());
+        return new MfaUser(email, app, recoveryCodes);
+    }
+
+    private AuthenticatorApp scan() {
+        return new AuthenticatorApp(post("setup", Map.of()).body());
+    }
+
+    private String createToken(LinkKind kind, String email) {
+        return tokenOf(post("createlink", Map.of("kind", kind.name(), "email", email)).body());
+    }
+
+    private HttpResponse<String> login(String email, String password, boolean rememberMe) {
+        return post("login", Map.of("email", email, "password", password, "rememberMe", String.valueOf(rememberMe)));
+    }
+
+    private String login(String email) {
+        return login(email, PASSWORD, false).body();
+    }
+
+    private String code(String code) {
+        return post("code", Map.of("code", code)).body();
+    }
+
+    private String pending() {
+        return post("pending", Map.of()).body();
+    }
+
+    private void assertLoggedIn(String email) {
+        assertEquals(email, get(WHOAMI).body());
+    }
+
+    private void assertNotLoggedIn() {
+        assertEquals(LOGIN_PAGE, redirectPath(get(WHOAMI)));
+    }
+
+    private static String findUri(String body) {
+        var uri = URI.matcher(body);
+        assertTrue(uri.find(), body);
+        return uri.group().replace("&amp;", "&");
+    }
+
+    private static List<String> findRecoveryCodes(String body) {
+        return RECOVERY_CODE.matcher(body).results().map(result -> result.group()).toList();
+    }
+
+}

@@ -13,9 +13,12 @@
 package org.omnifaces.security;
 
 import static jakarta.security.enterprise.authentication.mechanism.http.AuthenticationParameters.withParams;
+import static java.util.logging.Level.WARNING;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Optional;
+import java.util.logging.Logger;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -25,10 +28,13 @@ import jakarta.security.enterprise.credential.Credential;
 import jakarta.security.enterprise.credential.UsernamePasswordCredential;
 import jakarta.servlet.ServletException;
 
+import org.omnifaces.security.internal.Caching;
 import org.omnifaces.security.internal.CurrentExchange;
 import org.omnifaces.security.internal.LinkCredential;
 import org.omnifaces.security.internal.LinkKind;
+import org.omnifaces.security.internal.Mfa;
 import org.omnifaces.security.internal.PasswordChanger;
+import org.omnifaces.security.internal.PendingLoginCredential;
 import org.omnifaces.security.internal.RateLimits;
 import org.omnifaces.security.internal.Redirects;
 import org.omnifaces.security.internal.RememberMeStore;
@@ -51,8 +57,12 @@ import org.omnifaces.security.internal.UserStores;
 @ApplicationScoped
 public class SecurityAuthenticator {
 
+    private static final Logger logger = Logger.getLogger(SecurityAuthenticator.class.getName());
+
     private static final String MISSING_PASSWORD = "The new password must not be null or empty.";
     private static final String NOT_LOGGED_IN = "Changing the password needs a logged-in user.";
+    private static final String LOGIN_AFTER_SETUP_FAILED = "The login after turning MFA on failed; the user can log in again.";
+    private static final String MFA_NOT_LOGGED_IN = "Turning MFA off and replacing recovery codes need a logged-in user.";
 
     @Inject
     private SecurityContext securityContext;
@@ -75,6 +85,9 @@ public class SecurityAuthenticator {
     @Inject
     private RateLimits rateLimits;
 
+    @Inject
+    private Mfa mfa;
+
     /**
      * Creates the bean. CDI creates it: inject it rather than create it.
      */
@@ -82,7 +95,8 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Logs in by the given credential: logs out first when logged in, keeps the page which needed login, and changes the session ID on success.
+     * Logs in by the given credential: logs out first when logged in, forgets a login which waits for its second step, keeps the page which needed login, and
+     * changes the session ID on success.
      */
     private AuthenticationStatus authenticate(Credential credential, boolean rememberMe) {
         var request = CurrentExchange.request();
@@ -93,6 +107,8 @@ public class SecurityAuthenticator {
             logout();
             savedRequest.ifPresent(url -> SavedRequest.save(request, url));
         }
+
+        mfa.forgetPending(request);
 
         var status = securityContext
             .authenticate(
@@ -125,14 +141,17 @@ public class SecurityAuthenticator {
      * Logs in by email and password. A caller who is logged in already is logged out first. On success, the session ID changes, so that an ID which leaked
      * before login is of no use. The page which needed login stays available to {@link #consumeContinueURL()}. It counts for
      * {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#loginRateLimit()}; when one refuses it, the password is not checked.
+     * <p>
+     * A user who has MFA, or must have it, is not logged in yet when the password matches: it returns {@link AuthenticationStatus#SEND_FAILURE}, and the login
+     * waits in the session for its second step, for {@link SecurityConfig#mfaMaxAge()}. Check {@link #isMfaPending()} and {@link #isMfaSetupPending()} then.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed: it is verified against {@link SecurityUser#getPasswordHash()}.
      * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
      * @return {@link AuthenticationStatus#SUCCESS} when logged in; {@link AuthenticationStatus#SEND_FAILURE} when the credentials are invalid or no mechanism
-     * logged the caller in, without telling whether the email or the password was wrong, and when a rate limit refuses it;
-     * {@link AuthenticationStatus#SEND_CONTINUE} when a mechanism of the application wrote the response already, also on a server whose {@code SecurityContext}
-     * reports that as a failure, which the caller must then leave alone. Never {@link AuthenticationStatus#NOT_DONE}.
+     * logged the caller in, without telling whether the email or the password was wrong, when a rate limit refuses it, and when the login waits for its second
+     * step; {@link AuthenticationStatus#SEND_CONTINUE} when a mechanism of the application wrote the response already, also on a server whose
+     * {@code SecurityContext} reports that as a failure, which the caller must then leave alone. Never {@link AuthenticationStatus#NOT_DONE}.
      * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, or when the current thread handles no
      * request.
      */
@@ -207,20 +226,28 @@ public class SecurityAuthenticator {
                 Redirects.completeFacesResponse();
                 yield true;
             }
-            default -> false;
+            default -> {
+                var waits = mfa.isStarted(CurrentExchange.request());
+
+                if (waits) {
+                    redirect(SecuritySettings.urlOf(CurrentExchange.request(), SecuritySettings::getMfaPage));
+                }
+
+                yield waits;
+            }
         };
     }
 
     /**
-     * Logs in by email and password as {@link #login(String, String, boolean)} does, and on success redirects to {@link #consumeContinueURL()}. A Faces ajax
-     * request gets a partial redirect. Within a Faces request, Faces redirects, and the Faces response is completed whenever the response is handled, so a
-     * Faces action can call it.
+     * Logs in by email and password as {@link #login(String, String, boolean)} does, and on success redirects to {@link #consumeContinueURL()}. When the login
+     * waits for its second step, it redirects to the {@link SecurityConfig#mfaPage()}. A Faces ajax request gets a partial redirect. Within a Faces request,
+     * Faces redirects, and the Faces response is completed whenever the response is handled, so a Faces action can call it.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed.
      * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
-     * @return {@code true} when the response is handled: redirected after login, or written by a mechanism of the application; {@code false} when the login
-     * failed, with the response left alone, so the caller can show the login form again.
+     * @return {@code true} when the response is handled: redirected after login or to its second step, or written by a mechanism of the application;
+     * {@code false} when the login failed, with the response left alone, so the caller can show the login form again.
      * @throws IOException When the redirect fails.
      * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, or when the current thread handles no
      * request.
@@ -265,6 +292,10 @@ public class SecurityAuthenticator {
         return callerName == null ? Optional.empty() : userStores.get().findByCallerName(callerName);
     }
 
+    private SecurityUser requireUser(String message) {
+        return getUser().orElseThrow(() -> new IllegalStateException(message));
+    }
+
     /**
      * Changes the password of the logged-in user, when the given current password matches. It stores the hash of the new password by
      * {@link SecurityUserStore#updatePasswordHash(SecurityUser, String)}, forgets every login with remember me of the user, as
@@ -286,14 +317,14 @@ public class SecurityAuthenticator {
      */
     public boolean changePassword(String currentPassword, String newPassword) {
         requireNewPassword(newPassword);
-        var user = getUser().orElseThrow(() -> new IllegalStateException(NOT_LOGGED_IN));
+        var user = requireUser(NOT_LOGGED_IN);
         return currentPassword != null && passwordChanger.change(CurrentExchange.request(), user, currentPassword, newPassword);
     }
 
     /**
      * Forgets every login with remember me of the given user, on all devices: deletes all its remember me tokens, so that no cookie logs in again. A session
      * which is logged in already stays logged in until it is logged out or expires. Call it e.g. when the user asks to forget all devices;
-     * {@link #changePassword(String, String)} and {@link #resetPassword(String, String)} do it by themselves.
+     * {@link #changePassword(String, String)}, {@link #resetPassword(String, String)} and {@link #enableMfa(String, String)} do it by themselves.
      *
      * @param user The user.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}.
@@ -303,17 +334,17 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Uses the given token of a link of the given kind: logs in by it when {@link TokenLinks#logsIn(LinkKind)}, else only verifies it, and logs out a caller
-     * whose password it reset. A token which is not valid, or a use which {@link SecurityConfig#clientRateLimit()} refuses, leaves a login alone, unless the
-     * same link is used up at the same time. When a mechanism of the application wrote the response, it completes the Faces response, and returns
-     * {@code false}.
+     * Uses the given token of a link of the given kind: logs in by it when {@link TokenLinks#logsIn(LinkKind)} and its user needs no MFA, else only verifies
+     * it, and logs out a caller whose password it reset. A token which is not valid, or a use which {@link SecurityConfig#clientRateLimit()} refuses, leaves a
+     * login alone, unless the same link is used up at the same time. When a mechanism of the application wrote the response, it completes the Faces response,
+     * and returns {@code false}.
      */
     private boolean use(LinkKind kind, String token, String password) {
         if (!rateLimits.allowsLinkUse()) {
             return false;
         }
 
-        if (!tokenLinks.logsIn(kind)) {
+        if (!tokenLinks.logsIn(kind) || tokenLinks.find(kind, token).filter(mfa::isNeeded).isPresent()) {
             var user = tokenLinks.verify(kind, token, password);
             user.filter(found -> kind == LinkKind.PASSWORD_RESET && isCaller(found)).ifPresent(found -> logout());
             return user.isPresent();
@@ -369,8 +400,8 @@ public class SecurityAuthenticator {
      * fails, or the server answers with status 500.
      * <p>
      * By default, it neither logs in nor logs out: whoever signed up chose the password, so the link only proves that the user controls the email. With
-     * {@link SecurityConfig#emailVerificationAutoLogin()}, it also logs in, as {@link #loginByMagicLink(String)} does; that setting explains why it is
-     * discouraged.
+     * {@link SecurityConfig#emailVerificationAutoLogin()}, it also logs in, as {@link #loginByMagicLink(String)} does, unless the user has MFA or must have it;
+     * that setting explains why it is discouraged.
      *
      * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#emailVerificationPage()}.
@@ -423,7 +454,7 @@ public class SecurityAuthenticator {
      * <p>
      * By default, it does not log in: the user logs in by the login form with the new password, as the OWASP Forgot Password Cheat Sheet advises. A caller who
      * is logged in as the user is logged out at once. With {@link SecurityConfig#passwordResetAutoLogin()}, it also logs in, as
-     * {@link #loginByMagicLink(String)} does; that setting explains why it is discouraged.
+     * {@link #loginByMagicLink(String)} does, unless the user has MFA or must have it; that setting explains why it is discouraged. MFA stays on.
      * <p>
      * It checks only that the password is not empty: let the application check its strength, e.g. by {@link SecurePassword} on its form, before calling this.
      *
@@ -475,8 +506,8 @@ public class SecurityAuthenticator {
 
     /**
      * Logs in by the token of a magic link of {@link #sendMagicLink(String)}, and deletes the token, as {@link #login(String, String, boolean)} does without
-     * remember me. A token which is not valid, or a use which {@link SecurityConfig#clientRateLimit()} refuses, leaves a login alone, unless the same link is
-     * used up at the same time.
+     * remember me, the second step included. A token which is not valid, or a use which {@link SecurityConfig#clientRateLimit()} refuses, leaves a login alone,
+     * unless the same link is used up at the same time.
      *
      * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @return The status, as {@link #login(String, String, boolean)} returns it; {@link AuthenticationStatus#SEND_FAILURE} when the token is unknown, used or
@@ -504,10 +535,177 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Returns whether a rate limit refused an attempt in the current request: a login, a password change, the sending of a link, or the use of a link, see
-     * {@link SecurityConfig#clientRateLimit()}, {@link SecurityConfig#loginRateLimit()} and {@link SecurityConfig#linkRateLimit()}. It tells such a refusal
-     * apart from another failure, e.g. to answer a REST client with status 429. It tells nothing about whether an email is registered: the limits count unknown
-     * emails as well, and a refusal by the limit per email of a found user looks like a wrong password.
+     * Returns whether a login waits for a code in the current session: its user has MFA, and the password or magic link was valid. Ask for a code then, and
+     * call {@link #loginByCode(String)}; {@link #logout()} forgets the login. Nobody is logged in yet.
+     *
+     * @return Whether a login waits for a code in the current session.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public boolean isMfaPending() {
+        return mfa.isPending(CurrentExchange.request());
+    }
+
+    /**
+     * Returns whether a login waits for the setup of MFA in the current session: its user has none, but must have it, see {@link SecurityUser#isMfaRequired()},
+     * and the password or magic link was valid. Offer the setup then, see {@link #getTotpSetup()}; {@link #logout()} forgets the login. Nobody is logged in
+     * yet.
+     *
+     * @return Whether a login waits for the setup of MFA in the current session.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public boolean isMfaSetupPending() {
+        return mfa.isSetupPending(CurrentExchange.request());
+    }
+
+    /**
+     * Finishes the login which waits for a code in the current session, see {@link #isMfaPending()}, as {@link #login(String, String, boolean)} does, with
+     * remember me when that login asked for it. Each code works once. When the code is not valid, the login keeps waiting. When the password or the MFA of the
+     * user changed since, it is forgotten. It counts for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#mfaRateLimit()}.
+     *
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it: in any case, and with any spaces and dashes.
+     * @return The status, as {@link #login(String, String, boolean)} returns it; {@link AuthenticationStatus#SEND_FAILURE} when no login waits for a code, the
+     * code is not valid, or a rate limit refuses it.
+     * @throws IllegalStateException When a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another
+     * one than the secret was stored with, or when the current thread handles no request.
+     */
+    public AuthenticationStatus loginByCode(String code) {
+        return mfa.verifyPending(CurrentExchange.request(), code).map(this::finish).orElse(AuthenticationStatus.SEND_FAILURE);
+    }
+
+    private AuthenticationStatus finish(PendingLoginCredential credential) {
+        return authenticate(credential, credential.rememberMe());
+    }
+
+    /**
+     * Finishes a login by a code as {@link #loginByCode(String)} does, and redirects as {@link #loginAndRedirect(String, String, boolean)} does.
+     *
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it.
+     * @return Whether the response is handled, as {@link #loginAndRedirect(String, String, boolean)} returns it.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalStateException When a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another
+     * one than the secret was stored with, or when the current thread handles no request.
+     */
+    public boolean loginByCodeAndRedirect(String code) throws IOException {
+        return redirectAfter(loginByCode(code));
+    }
+
+    /**
+     * Returns what the user needs to add the application to an authenticator app: the logged-in user, or the one whose login waits for the setup, see
+     * {@link #isMfaSetupPending()}. Show its URI as QR code, drawn by the page or the application itself, and its secret as text. The session keeps the same
+     * secret until {@link #enableMfa(String, String)} confirms it. The authenticator app shows the {@link SecurityConfig#totpIssuer()} and the email of the
+     * user. The response gets {@code Cache-Control: no-store}, so call it before the response is written, or set that header earlier.
+     *
+     * @return The setup; empty when nobody can set up MFA in the current request, also because the user has it already.
+     * @throws IllegalStateException When a user can set up MFA but {@link SecurityConfig#totpSecretKey()} is missing or invalid, when
+     * {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid, when the current thread handles no request, or
+     * when the response is committed already without that header in the Faces project stage {@code Development}; in any other stage, the latter logs a warning.
+     */
+    public Optional<SecurityTotpSetup> getTotpSetup() {
+        var setup = mfa.getSetup(CurrentExchange.request(), getUser());
+
+        if (setup.isPresent()) {
+            forbidCaching();
+        }
+
+        return setup;
+    }
+
+    /**
+     * Turns MFA on for the user of {@link #getTotpSetup()}, when the given code of the authenticator app matches: from now on, a login by password or magic
+     * link also needs a code. It stores the encrypted secret by {@link SecurityUserStore#createTotpSecret(SecurityUser, String, long)}, and the hashes of ten
+     * recovery codes by the {@link SecurityTokenStore}. Show the recovery codes to the user: each stands in once for a code when the authenticator app is gone,
+     * and they cannot be read again.
+     * <p>
+     * A logged-in user stays logged in, with a new session ID. It forgets every login with remember me of the user, except the one of the current device, and
+     * with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on their next request. A login which waits for the
+     * setup is finished, without redirect: go on by {@link #consumeContinueURL()}. When a store throws, MFA stays off, and the exception propagates; when only
+     * finishing the login fails, MFA is on, it logs a warning, and the user logs in again. A store which throws within that login may make the server answer
+     * with status 500 in place of the recovery codes; the user then gets new ones by {@link #replaceRecoveryCodes(String)}. The response gets
+     * {@code Cache-Control: no-store}, as by {@link #getTotpSetup()}, which tells what happens when it is committed already.
+     * <p>
+     * The stores must commit by themselves, so do not call it within a transaction of the application. It counts for {@link SecurityConfig#clientRateLimit()}
+     * and {@link SecurityConfig#mfaRateLimit()}, and the password also for {@link SecurityConfig#loginRateLimit()}.
+     *
+     * @param currentPassword The current password as the user typed it, not hashed, so that a stolen session cannot lock out the user. It is ignored when the
+     * user has no password, or when the login waits for the setup.
+     * @param code The code of the authenticator app, as the user typed it.
+     * @return The recovery codes; empty when nobody can set up MFA in the current request, the password is wrong, the code is not valid, or a rate limit
+     * refuses it.
+     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
+     * or when the current thread handles no request.
+     * @throws UnsupportedOperationException When the {@link SecurityUserStore} does not support MFA.
+     */
+    public List<String> enableMfa(String currentPassword, String code) {
+        forbidCaching();
+        var enabled = mfa.enable(CurrentExchange.request(), getUser(), currentPassword, code);
+        enabled.flatMap(Mfa.Enabled::login).ifPresent(this::finishAfterSetup);
+        return enabled.map(Mfa.Enabled::recoveryCodes).orElse(List.of());
+    }
+
+    /**
+     * Finishes a login after the setup of MFA. A failure is only logged: the user must see the recovery codes, and can log in again.
+     */
+    private void finishAfterSetup(PendingLoginCredential credential) {
+        try {
+            if (finish(credential) == AuthenticationStatus.SEND_FAILURE) {
+                logger.warning(LOGIN_AFTER_SETUP_FAILED);
+            }
+        }
+        catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
+            logger.log(WARNING, LOGIN_AFTER_SETUP_FAILED, e);
+        }
+    }
+
+    /**
+     * Turns MFA on for a login which waits for the setup, or for a logged-in user without a password: {@link #enableMfa(String, String)} without password.
+     *
+     * @param code The code of the authenticator app, as the user typed it.
+     * @return The recovery codes, as {@link #enableMfa(String, String)} returns them.
+     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
+     * or when the current thread handles no request.
+     * @throws UnsupportedOperationException When the {@link SecurityUserStore} does not support MFA.
+     */
+    public List<String> enableMfa(String code) {
+        return enableMfa(null, code);
+    }
+
+    /**
+     * Turns MFA off for the logged-in user, when the given code is valid: deletes the secret and the recovery codes. The current session stays logged in, with
+     * a new session ID; with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on their next request, and also
+     * the current one when {@link SecurityUser#isMfaRequired()}: the next login then asks for a new setup. It is also how a user moves to another phone: turn
+     * MFA off, and on again. It counts for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#mfaRateLimit()}.
+     *
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it.
+     * @return Whether MFA is turned off; {@code false} when it was not on, the code is not valid, or a rate limit refuses it.
+     * @throws IllegalStateException When no user is logged in, when a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is
+     * missing, invalid or another one than the secret was stored with, or when the current thread handles no request.
+     */
+    public boolean disableMfa(String code) {
+        return mfa.disable(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code);
+    }
+
+    /**
+     * Replaces the recovery codes of the logged-in user by ten new ones, when the given code is valid: the old ones no longer work. It counts for
+     * {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#mfaRateLimit()}. The response gets {@code Cache-Control: no-store}, as by
+     * {@link #getTotpSetup()}, which tells what happens when it is committed already.
+     *
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it.
+     * @return The new recovery codes; empty when MFA is not on, the code is not valid, or a rate limit refuses it.
+     * @throws IllegalStateException When no user is logged in, when the application has no {@link SecurityTokenStore}, when a code of an authenticator app is
+     * given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another one than the secret was stored with, or when the current thread handles
+     * no request.
+     */
+    public List<String> replaceRecoveryCodes(String code) {
+        forbidCaching();
+        return mfa.replaceRecoveryCodes(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code);
+    }
+
+    /**
+     * Returns whether a rate limit refused an attempt in the current request: a login, a password change, a code, the sending of a link, or the use of a link,
+     * see {@link SecurityConfig#clientRateLimit()}, {@link SecurityConfig#loginRateLimit()}, {@link SecurityConfig#mfaRateLimit()} and
+     * {@link SecurityConfig#linkRateLimit()}. It tells such a refusal apart from another failure, e.g. to answer a REST client with status 429. It tells
+     * nothing about whether an email is registered: the limits count unknown emails as well, and a refusal by the limit per email of a found user looks like a
+     * wrong password.
      *
      * @return Whether a rate limit refused an attempt in the current request.
      * @throws IllegalStateException When the current thread handles no request.
@@ -518,6 +716,10 @@ public class SecurityAuthenticator {
 
     // Helpers ---------------------------------------------------------------------------------------------------------
 
+    private static void forbidCaching() {
+        Caching.forbid(CurrentExchange.request(), CurrentExchange.response());
+    }
+
     /**
      * Redirects after {@link #verifyEmail(String)} or {@link #resetPassword(String, String)}: to the {@link SecurityConfig#loginPage()}, or to
      * {@link #consumeContinueURL()} when logged in.
@@ -527,7 +729,7 @@ public class SecurityAuthenticator {
         redirect(request.getRemoteUser() != null ? SavedRequest.consumeContinueURL(request) : SecuritySettings.urlOf(request, SecuritySettings::getLoginPage));
     }
 
-    private static void redirect(String url) throws IOException {
+    static void redirect(String url) throws IOException {
         Redirects.redirect(CurrentExchange.request(), CurrentExchange.response(), url);
     }
 

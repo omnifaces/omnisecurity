@@ -13,6 +13,7 @@
 package org.omnifaces.security.test.ratelimit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.ratelimit.TestUsers.ANN;
 import static org.omnifaces.security.test.ratelimit.TestUsers.BEN;
@@ -27,6 +28,8 @@ import static org.omnifaces.security.test.ratelimit.TestUsers.JAY;
 import static org.omnifaces.security.test.ratelimit.TestUsers.KIM;
 import static org.omnifaces.security.test.ratelimit.TestUsers.LEO;
 import static org.omnifaces.security.test.ratelimit.TestUsers.MIA;
+import static org.omnifaces.security.test.ratelimit.TestUsers.NED;
+import static org.omnifaces.security.test.ratelimit.TestUsers.OLA_WITHOUT_PASSWORD;
 import static org.omnifaces.security.test.ratelimit.TestUsers.PASSWORD;
 import static org.omnifaces.security.test.ratelimit.TestUsers.WRONG_PASSWORD;
 
@@ -39,6 +42,7 @@ import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
+import org.omnifaces.security.test.mfa.AuthenticatorApp;
 
 /**
  * The rate limits, counted in memory: per email for password logins, also by a password change, and for the sending of links, apart from each other, and per
@@ -55,6 +59,7 @@ public class RateLimitIT extends OmniSecurityIT {
     private static final String TOO_MANY_ATTEMPTS_MESSAGE = "Too many attempts. Try again later.";
     private static final String CLIENT_RATE_LIMIT = "3/PT1H";
     private static final String NEW_PASSWORD = "new-secret";
+    private static final String NO_RECOVERY_CODES = "";
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
@@ -203,6 +208,66 @@ public class RateLimitIT extends OmniSecurityIT {
         assertEquals(SEND_FAILURE, login(MIA, NEW_PASSWORD));
         assertEquals("true", reset(token));
         assertEquals(SUCCESS, login(MIA, NEW_PASSWORD));
+    }
+
+    @Test
+    void loginLimitCountsWrongPasswordsWhenTurningMfaOn() {
+        assertEquals(SUCCESS, login(NED, PASSWORD));
+        var code = scan().nextCode();
+
+        for (var i = 1; i < TestConfig.MAX_LOGINS; i++) {
+            assertEquals(NO_RECOVERY_CODES, enable(WRONG_PASSWORD, code));
+        }
+
+        assertEquals(NO_RECOVERY_CODES, enable(PASSWORD, code));
+        assertEquals(SEND_FAILURE, login(NED, PASSWORD));
+    }
+
+    @Test
+    void clientLimitRefusesCodes() {
+        assertEquals("true", send(OLA_WITHOUT_PASSWORD));
+        assertEquals(SUCCESS, use(tokenOf(awaitMail(OLA_WITHOUT_PASSWORD))));
+        var app = scan();
+        var code = app.nextCode();
+        exhaustClientLimit();
+        assertEquals(NO_RECOVERY_CODES, enable("", code));
+        turnClientLimitOff();
+        var recoveryCode = enable("", code).split(",")[0];
+        assertNotEquals(NO_RECOVERY_CODES, recoveryCode);
+
+        newBrowser();
+        assertEquals("true", send(OLA_WITHOUT_PASSWORD));
+        assertEquals(SEND_FAILURE, use(tokenOf(awaitMail(OLA_WITHOUT_PASSWORD))));
+        code = app.nextCode();
+        exhaustClientLimit();
+        assertEquals(SEND_FAILURE, code(code));
+        turnClientLimitOff();
+        assertEquals(SUCCESS, code(code));
+
+        exhaustClientLimit();
+        assertEquals("false", post("disable", Map.of("code", recoveryCode)).body());
+        turnClientLimitOff();
+        assertEquals("true", post("disable", Map.of("code", recoveryCode)).body());
+    }
+
+    /**
+     * Sets a client limit of one and uses it up by a link for an unknown email.
+     */
+    private void exhaustClientLimit() {
+        post("limits", Map.of("client", "1/PT1H"));
+        send("unknown@example.com");
+    }
+
+    private AuthenticatorApp scan() {
+        return new AuthenticatorApp(post("setup", Map.of()).body());
+    }
+
+    private String enable(String current, String code) {
+        return post("enable", Map.of("current", current, "code", code)).body();
+    }
+
+    private String code(String code) {
+        return post("code", Map.of("code", code)).body();
     }
 
     private String login(String email, String password) {

@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -73,6 +74,12 @@ public class TokenService implements SecurityTokenStore<User> {
             .setParameter("now", now())
             .setParameter("type", type)
             .executeUpdate();
+    }
+
+    @Override
+    @Transactional(rollbackOn = Exception.class)
+    public void replace(User user, Collection<String> hashes, SecurityTokenType type, Instant expires) {
+        SecurityTokenStore.super.replace(user, hashes, type, expires);
     }
 
     public long countUnexpired() {

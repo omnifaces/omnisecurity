@@ -50,6 +50,18 @@ import java.util.Set;
  * <td>nullable</td>
  * <td>{@link #getPasswordHash()}; leaves room for the format of any {@code PasswordHash}</td>
  * </tr>
+ * <tr>
+ * <td>{@code totp_secret}</td>
+ * <td>{@code VARCHAR(255)}</td>
+ * <td>nullable</td>
+ * <td>{@link #getTotpSecret()}, encrypted; only for MFA</td>
+ * </tr>
+ * <tr>
+ * <td>{@code totp_time_step}</td>
+ * <td>{@code BIGINT}</td>
+ * <td>not null, default 0</td>
+ * <td>{@link SecurityUserStore#updateTotpTimeStep(SecurityUser, long)}; only for MFA</td>
+ * </tr>
  * </table>
  * <p>
  * The groups of {@link #getCallerGroups()} typically come from a separate table with {@code user_id} and {@code group_name}, unique together. When
@@ -74,6 +86,14 @@ import java.util.Set;
  *
  *     &#64;Column(length = 255)
  *     private String passwordHash;
+ *
+ *     // Only for MFA.
+ *
+ *     &#64;Column(length = 255)
+ *     private String totpSecret;
+ *
+ *     &#64;Column(nullable = false)
+ *     private long totpTimeStep;
  *
  *     &#64;ElementCollection(fetch = FetchType.EAGER)
  *     &#64;Column(name = "group_name")
@@ -126,5 +146,30 @@ public interface SecurityUser {
      * @return The hash of the password of this user, or {@code null} when this user has no password.
      */
     String getPasswordHash();
+
+    /**
+     * Returns the TOTP (time-based one-time password) secret, which this user shares with its authenticator app, as
+     * {@link SecurityUserStore#createTotpSecret(SecurityUser, String, long)} got it. When it is not {@code null}, the user has MFA: a login by password or
+     * magic link also needs a code, see {@link SecurityAuthenticator#loginByCode(String)}. The default returns {@code null}.
+     * <p>
+     * The secret is encrypted with {@link SecurityConfig#totpSecretKey()}. Return it as it was stored.
+     *
+     * @return The encrypted secret, or {@code null} when this user has no MFA.
+     */
+    default String getTotpSecret() {
+        return null;
+    }
+
+    /**
+     * Returns whether this user must have MFA, e.g. {@code true} for every user, or {@code getCallerGroups().contains("ADMIN")} for administrators only. Such a
+     * user who has none yet is logged in by password or magic link only after setting it up, see {@link SecurityAuthenticator#isMfaSetupPending()}. Its
+     * remember me cookie no longer logs in, and with {@link SecurityConfig#refreshLoginOnUserChange()}, its sessions are logged out on their next request. The
+     * default returns {@code false}.
+     *
+     * @return Whether this user must have MFA.
+     */
+    default boolean isMfaRequired() {
+        return false;
+    }
 
 }

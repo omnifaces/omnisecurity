@@ -13,9 +13,10 @@
 package org.omnifaces.security.test.ratelimit;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.test.OmniSecurityIT;
 
 @SecurityConfig(
-    baseURL = TestConfig.BASE_URL, clientRateLimit = "#{limits.client}", loginRateLimit = TestConfig.LOGIN_RATE_LIMIT, linkRateLimit = TestConfig.LINK_RATE_LIMIT
+    baseURL = TestConfig.BASE_URL, clientRateLimit = "#{limits.client}", loginRateLimit = TestConfig.LOGIN_RATE_LIMIT, linkRateLimit = TestConfig.LINK_RATE_LIMIT, totpSecretKey = OmniSecurityIT.TOTP_SECRET_KEY
 )
 public class TestConfig {
 

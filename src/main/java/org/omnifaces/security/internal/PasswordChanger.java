@@ -42,6 +42,20 @@ public class PasswordChanger {
     private RateLimits rateLimits;
 
     /**
+     * Returns whether the given password is the current one of the given user, who is logged in by the given request. It counts as a password login for the
+     * rate limits, see {@link RateLimits#allowsClient(HttpServletRequest)} and {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @param password The password.
+     * @return Whether the rate limits let the attempt through, and the given password is the current one.
+     */
+    boolean isCurrent(HttpServletRequest request, SecurityUser user, String password) {
+        return rateLimits.allowsClient(request) && rateLimits.allowsLogin(request, rateLimits.loginRateLimit(request), user.getEmail())
+            && passwordHashing.verify(password, user.getPasswordHash()) != PasswordHashing.Verification.MISMATCH;
+    }
+
+    /**
      * Changes the password of the given user, who is logged in by the given request, when the given current password matches. It stores the hash of the new
      * password, gives the login of the session the new password hash, so that only the other sessions of the user are logged out, changes the session ID, and
      * forgets every login with remember me of the user, except the one of the given request, and it also forgets all magic links of the user. It counts as a
@@ -55,28 +69,18 @@ public class PasswordChanger {
      * @return Whether the password is changed; {@code false} when a rate limit refuses it, or the current password does not match.
      */
     public boolean change(HttpServletRequest request, SecurityUser user, String currentPassword, String newPassword) {
-        if (
-            !rateLimits.allowsClient(request) || !rateLimits.allowsLogin(request, rateLimits.loginRateLimit(request), user.getEmail())
-                || passwordHashing.verify(currentPassword, user.getPasswordHash()) == PasswordHashing.Verification.MISMATCH
-        ) {
+        if (!isCurrent(request, user, currentPassword)) {
             return false;
         }
 
         var passwordHash = passwordHashing.hash(newPassword);
         userStores.get().updatePasswordHash(user, passwordHash);
-        SessionLoginInterceptor.restamp(request, passwordHash);
-        Sessions.changeIdIfAny(request);
-        tokenStores.find().ifPresent(tokenStore -> forgetOtherLogins(tokenStore, user));
+        SessionLoginInterceptor.restamp(request, passwordHash, user.getTotpSecret());
+        tokenStores.find().ifPresent(tokenStore -> {
+            rememberMeStore.forgetOthers(tokenStore, user);
+            tokenStore.deleteStale(user, SecurityTokenType.MAGIC_LINK);
+        });
         return true;
-    }
-
-    /**
-     * Forgets the logins of the given user as {@link #forgetLogins(SecurityTokenStore, SecurityUser)} does, but keeps the remember me of the current request.
-     */
-    private void forgetOtherLogins(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
-        var own = rememberMeStore.findOwn(tokenStore, user);
-        forgetLogins(tokenStore, user);
-        own.ifPresent(token -> tokenStore.persist(user, token.hash(), SecurityTokenType.REMEMBER_ME, token.expires()));
     }
 
     /**

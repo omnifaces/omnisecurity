@@ -107,9 +107,10 @@ public @interface SecurityConfig {
     String loginFailedMessage() default "Login failed.";
 
     /**
-     * Returns the message which the {@code security} bean shows when a rate limit refuses an attempt: a login, a password change, the sending of a link or the
-     * use of a link, see {@link #clientRateLimit()}, {@link #loginRateLimit()} and {@link #linkRateLimit()}. It tells nothing about whether an email is
-     * registered: unknown emails count as well. When evaluating it fails, the default is shown, and a warning is logged the first time.
+     * Returns the message which the {@code security} bean shows when a rate limit refuses an attempt: a login, a password change, a code, the sending of a link
+     * or the use of a link, see {@link #clientRateLimit()}, {@link #loginRateLimit()}, {@link #mfaRateLimit()} and {@link #linkRateLimit()}. It tells nothing
+     * about whether an email is registered: unknown emails count as well. When evaluating it fails, the default is shown, and a warning is logged the first
+     * time.
      *
      * @return The message which the {@code security} bean shows when a rate limit refuses an attempt.
      */
@@ -128,13 +129,14 @@ public @interface SecurityConfig {
     /**
      * Returns whether every request of a logged-in session finds the user again, by {@link SecurityUserStore#findByCallerName(String)}: {@code true} or
      * {@code false}, checked when the application starts unless it has {@code #{...}}. When {@code true}, the default, a change of the groups of a user applies
-     * from the next request of each of its sessions, and a session is logged out on its next request when its user is gone, has another password hash, or has
-     * an email which is no longer verified while {@link #emailVerificationRequired()}. So a password change or reset logs out the other sessions of the user.
-     * That costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap; in a cluster, use a cache which every
-     * node sees changed, else a session on another node sees a change only once its cache entry expires. The password hash changes also when a login replaces
-     * an outdated one, see {@link #passwordHashIterations()}: the other sessions of the user are then logged out as well. The caller name changes with the
-     * email by default, see {@link SecurityUser#getCallerName()}: every session of the user, its own included, is then logged out. When {@code false}, a
-     * session keeps the groups of its login until it is logged out or expires. A {@code #{...}} in it is evaluated on every request of a logged-in session.
+     * from the next request of each of its sessions, and a session is logged out on its next request when its user is gone, has another password hash or MFA
+     * secret, has an email which is no longer verified while {@link #emailVerificationRequired()}, or must have MFA and has none. So a password change or reset
+     * logs out the other sessions of the user. That costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it
+     * cheap; in a cluster, use a cache which every node sees changed, else a session on another node sees a change only once its cache entry expires. The
+     * password hash changes also when a login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the user are then logged
+     * out as well. The caller name changes with the email by default, see {@link SecurityUser#getCallerName()}: every session of the user, its own included, is
+     * then logged out. When {@code false}, a session keeps the groups of its login until it is logged out or expires. A {@code #{...}} in it is evaluated on
+     * every request of a logged-in session.
      *
      * @return Whether every request of a logged-in session finds the user again.
      */
@@ -157,13 +159,13 @@ public @interface SecurityConfig {
     String passwordChangeFailedMessage() default "The current password is wrong.";
 
     /**
-     * Returns the most attempts per client within a time window, as a number, a slash and a duration as {@link Duration#parse(CharSequence)} takes it, e.g.
-     * {@code 20/PT1M} for 20 per minute, or {@code 0} for no limit. It allows at most 1,000 attempts per window; for more, set it to {@code 0} and limit in
-     * front of the application. It counts every password login, also by {@link SecurityAuthenticator#changePassword(String, String)}, every sending of a link,
-     * and every use of a link, together, by the IP address of the client, {@code HttpServletRequest#getRemoteAddr()}: an IPv6 address by its {@code /56}
-     * network prefix, which one client usually has as a whole, and an IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4
-     * address. It caps the work which one client causes: a password check costs a lot of CPU on purpose, see {@link #passwordHashIterations()}. Users behind
-     * one router share one IP address, so keep it generous.
+     * Returns the most attempts per client within a time window, as a number, a slash and a duration as {@link Duration#parse(CharSequence)} takes it, or
+     * {@code 0} for no limit. The default is {@code 20/PT1M}, 20 per minute. It allows at most 1,000 attempts per window; for more, set it to {@code 0} and
+     * limit in front of the application. It counts every password login, also by {@link SecurityAuthenticator#changePassword(String, String)} and
+     * {@link SecurityAuthenticator#enableMfa(String, String)}, every code, every sending of a link, and every use of a link, together, by the IP address of the
+     * client, {@code HttpServletRequest#getRemoteAddr()}: an IPv6 address by its {@code /56} network prefix, which one client usually has as a whole, and an
+     * IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4 address. It caps the work which one client causes: a password
+     * check costs a lot of CPU on purpose, see {@link #passwordHashIterations()}. Users behind one router share one IP address, so keep it generous.
      * <p>
      * OmniSecurity never reads the {@code X-Forwarded-For} header itself: the client chooses it. Behind a reverse proxy, let the server take the IP address of
      * the client from that header, and let the proxy overwrite the header rather than append to it, else all clients share the address of the proxy, or a
@@ -176,15 +178,16 @@ public @interface SecurityConfig {
     String clientRateLimit() default "20/PT1M";
 
     /**
-     * Returns the most password logins per email within a time window, also by {@link SecurityAuthenticator#changePassword(String, String)}, in the format of
-     * {@link #clientRateLimit()}, e.g. {@code 10/PT1M}, or {@code 0} for no limit. It stops an attacker who tries many passwords for one account from many IP
-     * addresses. It counts by the given email, and also by the email of the user it finds, so that every spelling which the {@link SecurityUserStore} finds for
-     * one user counts together; the latter refuses as a wrong password does, so that it tells nothing about whether an email is registered. Unknown emails
-     * count as well; only a well-formed email gets a counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox
-     * count together, e.g. {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the exact email. It refuses only the password
-     * login: a login by remember me or by magic link goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the
-     * {@link #tooManyAttemptsMessage()}; {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password. A
-     * {@code #{...}} in it is evaluated on every attempt.
+     * Returns the most password logins per email within a time window, also by {@link SecurityAuthenticator#changePassword(String, String)} and
+     * {@link SecurityAuthenticator#enableMfa(String, String)}, in the format of {@link #clientRateLimit()}, or {@code 0} for no limit. The default is
+     * {@code 10/PT1M}, 10 per minute. It stops an attacker who tries many passwords for one account from many IP addresses. It counts by the given email, and
+     * also by the email of the user it finds, so that every spelling which the {@link SecurityUserStore} finds for one user counts together; the latter refuses
+     * as a wrong password does, so that it tells nothing about whether an email is registered. Unknown emails count as well; only a well-formed email gets a
+     * counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox count together, e.g. {@code john+shop@example.com}
+     * as {@code john@example.com}; the user is still found by the exact email. It refuses only the password login: a login by remember me or by magic link goes
+     * on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the {@link #tooManyAttemptsMessage()};
+     * {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password. A {@code #{...}} in it is evaluated
+     * on every attempt.
      *
      * @return The most password logins per email within a time window.
      */
@@ -192,7 +195,7 @@ public @interface SecurityConfig {
 
     /**
      * Returns the most counters which OmniSecurity keeps in the memory of each node for the rate limits, when the application has no
-     * {@link SecurityRateLimiter}: one per client, per email and per limit, and a password login or the sending of a link may take two per email, see
+     * {@link SecurityRateLimiter}: one per client, per email, per user and per limit, and a password login or the sending of a link may take two per email, see
      * {@link #loginRateLimit()} and {@link #linkRateLimit()}. When that many are in use and none has expired, an attempt which needs a new counter is refused,
      * so that filling the counters does not bypass a limit, while the clients and emails which have a counter go on as usual. Whoever has many IP addresses can
      * so lock out new clients until the counters expire. Raise it on a large site, or count in a store which every node shares. It must be at least 1,000; this
@@ -204,12 +207,13 @@ public @interface SecurityConfig {
 
     /**
      * Returns how long a login with remember me lasts, as {@link Duration#parse(CharSequence)} takes it: in days, hours, minutes and seconds, without months or
-     * years, e.g. {@code P30D} for 30 days. It must be at least one day, longer than a usual session, and at most one year, {@code P365D}. A value without
-     * {@code #{...}} is checked when the application starts. A login with remember me, e.g. by {@link SecurityAuthenticator#login(String, String, boolean)},
-     * stores a token by the {@link SecurityTokenStore} of the application, and sets it as cookie. When the session expired, the cookie logs in again, and
-     * replaces the token by a new one which lasts this long again, see {@link SecurityTokenType#REMEMBER_ME_ROTATED}. Logout deletes the token; its cookie is
-     * removed on logout or on its next use. A {@code #{...}} in it must give the same value for all requests of a user: the replaced token is recognized by its
-     * expiry, so requests which are sent with one cookie at the same time and see different values are taken as theft.
+     * years. The default is {@code P30D}, 30 days. It must be at least one day, longer than a usual session, and at most one year, {@code P365D}. A value
+     * without {@code #{...}} is checked when the application starts. A login with remember me, e.g. by
+     * {@link SecurityAuthenticator#login(String, String, boolean)}, stores a token by the {@link SecurityTokenStore} of the application, and sets it as cookie.
+     * When the session expired, the cookie logs in again, and replaces the token by a new one which lasts this long again, see
+     * {@link SecurityTokenType#REMEMBER_ME_ROTATED}. Logout deletes the token; its cookie is removed on logout or on its next use. A {@code #{...}} in it must
+     * give the same value for all requests of a user: the replaced token is recognized by its expiry, so requests which are sent with one cookie at the same
+     * time and see different values are taken as theft.
      * <p>
      * OmniSecurity does this by {@code jakarta.security.enterprise.authentication.mechanism.http.RememberMe} of Jakarta Security. Its cookie is
      * {@code JREMEMBERMEID}, {@code HttpOnly}, and {@code Secure} on a secure request, as {@code HttpServletRequest#isSecure()} tells. Behind a proxy which
@@ -247,12 +251,13 @@ public @interface SecurityConfig {
 
     /**
      * Returns the most links sent per email within a time window, of all kinds together: email verification, password reset and magic link, in the format of
-     * {@link #clientRateLimit()}, e.g. {@code 3/PT15M}, or {@code 0} for no limit. Each link costs a mail and replaces the earlier link of its kind, so it
-     * stops whoever floods the mailbox of a user. It counts apart from {@link #loginRateLimit()}, so that the sending of links cannot block the password login
-     * of the user, nor the other way round. It counts by the given email, and in the background also by the email of the user it finds, where it sends nothing
-     * more once over the limit, without telling. Unknown emails count as well; only a well-formed email gets a counter. A {@code +tag} does not count, as with
-     * {@link #loginRateLimit()}. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the {@code send...} methods of
-     * {@link SecurityAuthenticator} return {@code false}. A {@code #{...}} in it is evaluated on the thread which calls the {@code send...} method.
+     * {@link #clientRateLimit()}, or {@code 0} for no limit. The default is {@code 3/PT15M}, 3 per 15 minutes. Each link costs a mail and replaces the earlier
+     * link of its kind, so it stops whoever floods the mailbox of a user. It counts apart from {@link #loginRateLimit()}, so that the sending of links cannot
+     * block the password login of the user, nor the other way round. It counts by the given email, and in the background also by the email of the user it
+     * finds, where it sends nothing more once over the limit, without telling. Unknown emails count as well; only a well-formed email gets a counter. A
+     * {@code +tag} does not count, as with {@link #loginRateLimit()}. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the
+     * {@code send...} methods of {@link SecurityAuthenticator} return {@code false}. A {@code #{...}} in it is evaluated on the thread which calls the
+     * {@code send...} method.
      *
      * @return The most links sent per email within a time window.
      */
@@ -291,9 +296,9 @@ public @interface SecurityConfig {
     String emailVerificationPage() default "";
 
     /**
-     * Returns how long an email verification link works, as {@link Duration#parse(CharSequence)} takes it, e.g. {@code P1D} for one day. It must be at least
-     * one minute, and at most seven days. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the
-     * thread which calls {@link SecurityAuthenticator#sendEmailVerification(String)}, which may handle no request.
+     * Returns how long an email verification link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code P1D}, one day. It must be at
+     * least one minute, and at most seven days. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on
+     * the thread which calls {@link SecurityAuthenticator#sendEmailVerification(String)}, which may handle no request.
      *
      * @return How long an email verification link works.
      */
@@ -334,7 +339,8 @@ public @interface SecurityConfig {
      * the other knows the password, and may store data there.</li>
      * <li>One click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker (login CSRF).</li>
      * <li>A link works a day by default, and up to seven days, much longer than a magic link, so a leaked link logs in longer.</li>
-     * <li>The login skips the login form, and with it whatever the application adds there, such as a second factor or a captcha.</li>
+     * <li>The login skips the login form, and with it whatever the application adds there, such as a captcha or a second factor of its own. A user who has MFA
+     * by {@link #mfaPage()}, or must have it, is not logged in.</li>
      * </ul>
      *
      * @return Whether verifying the email by a link also logs in.
@@ -362,9 +368,9 @@ public @interface SecurityConfig {
     String passwordResetPage() default "";
 
     /**
-     * Returns how long a password reset link works, as {@link Duration#parse(CharSequence)} takes it, e.g. {@code PT1H} for one hour. It must be at least one
-     * minute, and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the thread
-     * which calls {@link SecurityAuthenticator#sendPasswordReset(String)}, which may handle no request.
+     * Returns how long a password reset link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code PT1H}, one hour. It must be at
+     * least one minute, and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the
+     * thread which calls {@link SecurityAuthenticator#sendPasswordReset(String)}, which may handle no request.
      *
      * @return How long a password reset link works.
      */
@@ -395,8 +401,8 @@ public @interface SecurityConfig {
      * {@code false}, the default, is recommended, as the OWASP Forgot Password Cheat Sheet advises. With {@code true}, the link becomes a login link of its
      * own, with these risks:
      * <ul>
-     * <li>The login skips the login form, and with it whatever the application adds there, such as a second factor or a captcha. Whoever can read the mail of
-     * the user can then take over the account without the second factor.</li>
+     * <li>The login skips the login form, and with it whatever the application adds there, such as a captcha or a second factor of its own. Whoever can read
+     * the mail of the user can then take over the account without it. A user who has MFA by {@link #mfaPage()}, or must have it, is not logged in.</li>
      * <li>A link to the account of an attacker, which the attacker sends, logs the victim in as the attacker once the victim sets a password (login CSRF).</li>
      * <li>It adds a login path next to the login form, with its own handling of the session.</li>
      * </ul>
@@ -429,9 +435,9 @@ public @interface SecurityConfig {
     String magicLinkPage() default "";
 
     /**
-     * Returns how long a magic link works, as {@link Duration#parse(CharSequence)} takes it, e.g. {@code PT15M} for 15 minutes. It must be at least one minute,
-     * and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the thread which calls
-     * {@link SecurityAuthenticator#sendMagicLink(String)}, which may handle no request.
+     * Returns how long a magic link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code PT15M}, 15 minutes. It must be at least one
+     * minute, and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the thread
+     * which calls {@link SecurityAuthenticator#sendMagicLink(String)}, which may handle no request.
      *
      * @return How long a magic link works.
      */
@@ -458,5 +464,61 @@ public @interface SecurityConfig {
      * @return Whether opening a magic link logs in by itself.
      */
     String magicLinkAutoLogin() default "false";
+
+    /**
+     * Returns the page for the second step of a login, relative to the context root: it asks for the code when {@link SecurityFacade#isMfaPending()}, and
+     * offers the setup of MFA when {@link SecurityFacade#isMfaSetupPending()}. The default, empty, is the {@link #loginPage()}, which then does that itself.
+     *
+     * @return The page for the second step of a login.
+     */
+    String mfaPage() default "";
+
+    /**
+     * Returns how long a login waits for its second step, as {@link Duration#parse(CharSequence)} takes it, from 1 minute to 1 hour. The default is
+     * {@code PT10M}, 10 minutes. After that, the user starts again by password or magic link. A value without {@code #{...}} is checked when the application
+     * starts.
+     *
+     * @return How long a login waits for its second step.
+     */
+    String mfaMaxAge() default "PT10M";
+
+    /**
+     * Returns how many codes a user may try, in the format of {@link #clientRateLimit()}, or {@code 0} for no limit. The default is {@code 5/PT15M}, 5 per 15
+     * minutes. It counts per user, the valid codes included, at login and by {@link SecurityAuthenticator#enableMfa(String, String)},
+     * {@link SecurityAuthenticator#disableMfa(String)} and {@link SecurityAuthenticator#replaceRecoveryCodes(String)}. A refused attempt is not checked.
+     * <p>
+     * Each guess of a code of 6 digits has a chance of 3 in a million, as three codes are valid at a time. By default, someone who knows the password can try
+     * 480 a day: a chance of about 0.14 percent a day. The limit slows guessing down; it does not turn MFA off after a number of failures. Whoever knows the
+     * password can use it up, and so keep the user out: a password reset ends that.
+     *
+     * @return How many codes a user may try.
+     */
+    String mfaRateLimit() default "5/PT15M";
+
+    /**
+     * Returns the message which the {@code security} bean shows when a code is refused, unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}.
+     *
+     * @return The message which the {@code security} bean shows when a code is refused.
+     */
+    String mfaFailedMessage() default "The code is wrong or expired.";
+
+    /**
+     * Returns the key which encrypts the TOTP (time-based one-time password) secrets of MFA before the {@link SecurityUserStore} gets them: 32 random bytes as
+     * Base64, e.g. of {@code openssl rand -base64 32}. MFA needs it: without it, the default, setting up MFA and checking a code of an authenticator app throw
+     * an {@link IllegalStateException}. Keep it out of the database and the source code, e.g. by <code>${config:totp.key}</code> or a bean. With another key,
+     * the stored secrets cannot be decrypted any more, and only recovery codes work. A value which is not empty and has no {@code #{...}} is checked when the
+     * application starts.
+     *
+     * @return The key which encrypts the secrets of MFA.
+     */
+    String totpSecretKey() default "";
+
+    /**
+     * Returns the name of the application which an authenticator app shows with its codes. The default, empty, is the host of {@link #baseURL()}, else the one
+     * of the request.
+     *
+     * @return The name of the application which an authenticator app shows with its codes.
+     */
+    String totpIssuer() default "";
 
 }

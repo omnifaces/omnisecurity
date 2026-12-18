@@ -33,10 +33,11 @@ import org.omnifaces.security.SecurityUser;
 
 /**
  * Logs in against the users of the application itself: validates an email and password, or the token of a link which logs in, which the application passes to
- * {@code SecurityContext#authenticate}, and keeps the login in the session. A protected request without login, or a call of
- * {@code HttpServletRequest#authenticate} without login, is redirected to the login page when it is a navigation by a browser, and by a partial response when
- * it is a Faces ajax request, which then returns to its page after login; any other gets status 401. A login with remember me also sets a cookie which logs in
- * again when the session expired, see {@link RememberMeStore}.
+ * {@code SecurityContext#authenticate}, and keeps the login in the session. A user who needs a second step is not logged in by that: a
+ * {@link PendingLoginCredential} finishes the login, see {@link Mfa}. A protected request without login, or a call of {@code HttpServletRequest#authenticate}
+ * without login, is redirected to the login page when it is a navigation by a browser, and by a partial response when it is a Faces ajax request, which then
+ * returns to its page after login; any other gets status 401. A login with remember me also sets a cookie which logs in again when the session expired, see
+ * {@link RememberMeStore}.
  * <p>
  * It is public because the expressions of {@link RememberMe} read {@link #getRememberMeMaxAgeSeconds()} and {@link #isRotating(HttpMessageContext)} by EL.
  */
@@ -59,6 +60,9 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
 
     @Inject
     private TokenLinks tokenLinks;
+
+    @Inject
+    private Mfa mfa;
 
     /**
      * Returns how long a login with remember me lasts, in seconds.
@@ -89,15 +93,20 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
         var credential = context.getAuthParameters().getCredential();
 
         if (credential instanceof UsernamePasswordCredential credentials) {
-            return notifyContainerAboutLogin(context, passwordVerifier.verify(request, credentials.getCaller(), credentials.getPasswordAsString()));
+            return loginOrHoldBack(context, passwordVerifier.verify(request, credentials.getCaller(), credentials.getPasswordAsString()));
         }
 
         if (credential instanceof LinkCredential link) {
-            return notifyContainerAboutLogin(
+            return loginOrHoldBack(
                 context,
                 tokenLinks.verify(link.kind(), link.token(), link.password())
                     .filter(user -> !UnverifiedLogin.refuses(request, link.kind(), user))
             );
+        }
+
+        if (credential instanceof PendingLoginCredential login) {
+            SessionLoginInterceptor.stampBy(request, login.user());
+            return notifyContainerAboutLogin(context, Optional.of(login.user()));
         }
 
         if (credential == null && (context.isProtected() || context.isAuthenticationRequest())) {
@@ -115,6 +124,13 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
         }
 
         return context.doNothing();
+    }
+
+    /**
+     * Logs in the given user whom the first step of a login verified, unless it needs a second step, see {@link Mfa#holdBack}.
+     */
+    private AuthenticationStatus loginOrHoldBack(HttpMessageContext context, Optional<SecurityUser> user) {
+        return notifyContainerAboutLogin(context, mfa.holdBack(context.getRequest(), user, context.getAuthParameters().isRememberMe()));
     }
 
     /**

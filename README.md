@@ -27,18 +27,18 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 
 | Application | Uses | Purpose |
 |---|---|---|
-| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset and magic link settings; optional |
-| User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash |
-| User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified |
+| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset, magic link and MFA settings; optional |
+| User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash; for MFA also the secret, and whether it is required |
+| User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified; for MFA also change the secret and the last used time step |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | hash and verify passwords by another algorithm than the built-in PBKDF2; optional |
-| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me, email verification, password reset and magic links |
-| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset and magic links |
+| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me, email verification, password reset, magic links and MFA |
+| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, magic links and MFA |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
 | Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | count attempts in a store which every node of a cluster shares; optional, else each node counts in memory |
 | Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
 | Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Bean Validation of a password after NIST SP 800-63B; optional |
-| Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links; for servlets, REST and filters |
-| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, current user, messages; renamed by `beanName` |
+| Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links, MFA; for servlets, REST and filters |
+| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, MFA, current user, messages; renamed by `beanName` |
 
 To store a password, e.g. on sign-up, inject [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) and store `hash(password)` as the password hash.
 
@@ -321,7 +321,7 @@ A `SecurityPasswordHasher` of your application gets the normalized password.
 
 Every request of a logged-in session finds the user again by `findByCallerName` of your user service.
 So a change of the groups of a user applies from the next request of each of its sessions, on every device.
-And a session is logged out on its next request when its user is gone, has another password hash, or has an email which is no longer verified while that is required.
+And a session is logged out on its next request when its user is gone, has another password hash or MFA secret, has an email which is no longer verified while that is required, or must have MFA and has none.
 A password change or reset thus logs out the other sessions of the user.
 A change of the email logs out every session of the user, its own included, because the email is the caller name by default: override `getCallerName` of the user entity, and `findByCallerName`, to keep the sessions.
 This costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap.
@@ -449,7 +449,7 @@ The link opens the `emailVerificationPage`, by default the login page, with the 
 Configure a page of its own, e.g. `/verify.xhtml`, when the login page also handles another kind of link, so that each page tells about its own link.
 A button on that page verifies the email, so that a mail scanner which opens the link does not use it up.
 It neither logs in nor logs out: whoever signed up chose the password, so the link only proves that the user controls the email.
-`emailVerificationAutoLogin = "true"` lets it log in as well, but that is discouraged: whoever signed up with the email of another person would get that person logged in to an account of which they know the password, and the login would skip the login form, with any second factor there.
+`emailVerificationAutoLogin = "true"` lets it log in as well, but that is discouraged: whoever signed up with the email of another person would get that person logged in to an account of which they know the password, and the login would skip the login form, with any second factor of your application there.
 On success, `verifyEmail(token)` redirects to the login page, or, when the caller is logged in, to the page which needed login, else the landing page, and shows `emailVerifiedMessage` there.
 `getEmailVerificationUser(token)` tells whose email the link verifies, without using it up, or `null` when the link is used or expired.
 
@@ -517,7 +517,7 @@ It forgets every login with remember me of the user, and its magic links.
 It does not log in, as the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) advises: it redirects to the login page, or, when the caller is logged in, to the page which needed login, else the landing page, and shows `passwordResetMessage` there.
 A caller who is logged in as the user is logged out at once, and so goes to the login page.
 The user then logs in with the new password, which also lets the browser offer to save it.
-`passwordResetAutoLogin = "true"` lets it log in as well, but that is discouraged: the login would skip the login form, with any second factor there, so whoever can read the mail could take over the account.
+`passwordResetAutoLogin = "true"` lets it log in as well, but that is discouraged: the login would skip the login form, with any second factor of your application there, so whoever can read the mail could take over the account.
 Every session of the user is logged out on its next request, see [Logged-in sessions](#logged-in-sessions).
 
 Without Faces, `resetPassword(token, newPassword)` of `SecurityAuthenticator` returns whether it reset the password, and `getPasswordResetUser(token)` returns an `Optional`.
@@ -581,14 +581,160 @@ A link works for 15 minutes by default: configure it by `magicLinkMaxAge`, from 
 It logs in without remember me.
 With `emailVerificationRequired`, the default, a user whose email is not verified gets no magic link, and cannot log in by one, see [Email verification](#email-verification).
 
+### MFA
+
+A user can protect its login by a second step: a 6-digit code of an authenticator app, such as Google Authenticator, by TOTP, time-based one-time password (RFC 6238).
+A login by password or magic link then asks for a code.
+Ten recovery codes stand in for the app when the phone is lost, each once.
+
+Add the columns of the secret and the last used time step to your user table, and let your user entity implement `getTotpSecret`; the javadoc of [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) describes them.
+Let your user service implement `createTotpSecret`, `updateTotpTimeStep` and `deleteTotpSecret`; the javadoc of [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) shows the recommended JPA service.
+`updateTotpTimeStep` makes a code work once, so it must compare and change the time step by one `UPDATE`.
+`createTotpSecret` must not replace a secret, also when two requests turn MFA on at the same time.
+The recovery codes need a `SecurityTokenStore`, as remember me does; it only gets their hashes.
+Override its `replace` to run in one transaction, as its javadoc shows, so that a failure halfway leaves the old codes.
+
+The server must be able to read the secret, so it cannot be hashed.
+OmniSecurity encrypts it, so that a leaked database does not leak it, and your user service stores the encrypted text as is.
+MFA needs a key for that: 32 random bytes as Base64, e.g. of `openssl rand -base64 32`.
+
+```java
+@SecurityConfig(totpSecretKey = "${config:totp.key}")
+```
+
+Keep the key out of the database and the source code, and make a backup of it.
+With another key, the stored secrets cannot be decrypted any more: a code of the authenticator app then fails with an exception, and only recovery codes work.
+
+After the password or the magic link, OmniSecurity goes to the page of `mfaPage`, by default the login page.
+Nobody is logged in yet: the login waits in the session, for 10 minutes by default, see `mfaMaxAge`.
+Let the page ask for the code when `#{security.mfaPending}`.
+A recovery code goes in the same field.
+After the code, it returns to the page which asked for login, as any login does.
+
+```xml
+<c:if test="#{security.mfaPending}">
+    <h:form>
+        <h:inputText value="#{loginForm.code}" autocomplete="one-time-code" />
+        <h:commandButton value="Login" action="#{security.loginByCode(loginForm.code)}" />
+    </h:form>
+</c:if>
+<h:messages globalOnly="true" />
+```
+
+On a page for logged-in users, let the user turn MFA on and off.
+`#{security.totpSetup}` has the `uri` to scan and the `secret` to type.
+Draw the QR code of the `uri` yourself, by a JavaScript library in the page, as below, or by a library on the server.
+Never send it to a web service which draws QR codes, because it holds the secret.
+`<p:barcode type="qr">` of PrimeFaces is not recommended either: it keeps the `uri`, and so the secret, in the HTTP session, where it stays until the session ends.
+
+```xml
+<h:form>
+    <h:panelGroup layout="block" rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
+        <div class="qrcode" data-uri="#{security.totpSetup.uri}"></div>
+        <p>Or type this key: #{security.totpSetup.secret}</p>
+        <h:inputSecret value="#{mfaForm.password}" />
+        <h:inputText value="#{mfaForm.enableCode}" autocomplete="one-time-code" />
+        <h:commandButton value="Turn on" action="#{security.enableMfa(mfaForm.password, mfaForm.enableCode)}" />
+    </h:panelGroup>
+    <h:panelGroup layout="block" rendered="#{security.mfaEnabled}">
+        <h:inputText value="#{mfaForm.code}" autocomplete="one-time-code" />
+        <h:commandButton value="Turn off" action="#{security.disableMfa(mfaForm.code)}" />
+        <h:commandButton value="New recovery codes" action="#{security.replaceRecoveryCodes(mfaForm.code)}" />
+    </h:panelGroup>
+</h:form>
+<ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
+    <code>#{recoveryCode}</code>
+</ui:repeat>
+<h:messages globalOnly="true" />
+```
+
+This draws the QR code in each `<div class="qrcode">`, by the small library [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator).
+Put it at the end of the page.
+
+```xml
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"
+    integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA"
+    crossorigin="anonymous"></script>
+<script>
+    document.querySelectorAll(".qrcode").forEach(element => {
+        const code = qrcode(0, "M"); // 0 picks the smallest size which fits.
+        code.addData(element.dataset.uri);
+        code.make();
+        element.innerHTML = code.createSvgTag({ cellSize: 5 });
+    });
+</script>
+```
+
+A script in this page can read the secret, so keep the `integrity` attribute: the browser then refuses a changed file.
+Better still, serve the file from your own application.
+
+The recovery codes show once, in the response of the button which made them.
+That response, and each with the secret, gets `Cache-Control: no-store`.
+On a long page, it can be too late for that header when the secret shows: the browser may then keep a copy of the secret.
+OmniSecurity throws an exception for that in the Faces project stage `Development`, and logs a warning in any other stage.
+In that case, map a filter to the page which sets it earlier, such as the [`CacheControlFilter`](https://showcase.omnifaces.org/filters/CacheControlFilter) of OmniFaces.
+A servlet or REST endpoint calls `getTotpSetup()`, `enableMfa` and `replaceRecoveryCodes` before it writes the response.
+Turning MFA on needs the current password, so that a stolen session cannot lock out the user; a user without a password leaves it empty.
+To move to another phone, the user turns MFA off and on again.
+A user who must have MFA is logged out by turning it off, and sets up the new phone at the next login.
+
+Turning MFA on or off logs out the other sessions of the user, see [Logged-in sessions](#logged-in-sessions).
+Turning it on also forgets every other remember me.
+A login by remember me cookie asks for no code, because the cookie only comes with a login by code, or is the one of the device on which the user turned MFA on.
+NIST SP 800-63B-4 advises a full login at least every 24 hours for two factors, so leave remember me out when you want to follow that.
+A password reset leaves MFA on, and neither the reset nor the email verification logs in a user with MFA, whatever `passwordResetAutoLogin` and `emailVerificationAutoLogin` say.
+When a user lost both the phone and the recovery codes, let an administrator check who it is, and delete the secret.
+
+To require MFA, let your user entity return `true` for `isMfaRequired`, or e.g. only for administrators:
+
+```java
+@Override
+public boolean isMfaRequired() {
+    return getCallerGroups().contains("ADMIN");
+}
+```
+
+Such a user who has no MFA yet sets it up before the login is finished.
+Let the page of `mfaPage` offer that when `#{security.mfaSetupPending}`, by `#{security.enableMfa(code)}` without password.
+The user is then logged in, and sees the recovery codes; the last button goes to the page which asked for login.
+
+```xml
+<c:if test="#{security.mfaSetupPending}">
+    <h:form rendered="#{empty security.recoveryCodes}">
+        <div class="qrcode" data-uri="#{security.totpSetup.uri}"></div>
+        <p>Or type this key: #{security.totpSetup.secret}</p>
+        <h:inputText value="#{loginForm.code}" autocomplete="one-time-code" />
+        <h:commandButton value="Turn on" action="#{security.enableMfa(loginForm.code)}" />
+    </h:form>
+</c:if>
+<h:form rendered="#{not empty security.recoveryCodes or not empty security.user}">
+    <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
+        <code>#{recoveryCode}</code>
+    </ui:repeat>
+    <h:commandButton value="Continue" action="#{security.redirectAfterLogin}" />
+</h:form>
+```
+
+Until then, whoever has the password of such a user can set up an authenticator app of their own.
+When MFA becomes required for a user who is logged in without it, its sessions end on their next request with `refreshLoginOnUserChange`, the default, and its remember me stops working.
+
+Without Faces, `loginAndRedirect` goes to `mfaPage` as well, and `loginByCodeAndRedirect(code)` finishes the login.
+A REST endpoint gets `SEND_FAILURE` of `login`; `isMfaPending()` of `SecurityAuthenticator` then tells that a code is needed, and `loginByCode(code)` in the same session finishes the login.
+`isMfaSetupPending()`, `getTotpSetup()`, `enableMfa`, `disableMfa` and `replaceRecoveryCodes` do the rest.
+
+The codes have a limit of their own, `mfaRateLimit`, see [Rate limits](#rate-limits).
+It slows down guessing, but does not turn MFA off after a number of failures, as NIST SP 800-63B-4 asks after 100 in a row.
+Whoever knows the password can use it up, and so keep the user out; a password reset ends that.
+
 ### Rate limits
 
-OmniSecurity limits the attempts per client and per email, so that a script cannot try passwords or flood a mailbox.
+OmniSecurity limits the attempts per client, per email and per user, so that a script cannot try passwords and codes or flood a mailbox.
 
 | Setting | Default | Counts |
 |---|---|---|
-| `clientRateLimit` | `20/PT1M` | every password login, password change, sending of a link and use of a link, together, per IP address of the client |
-| `loginRateLimit` | `10/PT1M` | every password login and password change, per email |
+| `clientRateLimit` | `20/PT1M` | every password login, password change, turning on of MFA, code, sending of a link and use of a link, together, per IP address of the client |
+| `loginRateLimit` | `10/PT1M` | every password login, password change and turning on of MFA by password, per email |
+| `mfaRateLimit` | `5/PT15M` | every code of an authenticator app and recovery code, the valid ones included, per user |
 | `linkRateLimit` | `3/PT15M` | every sending of an email verification, password reset or magic link, together, per email |
 | `rateLimitMaxCounters` | `100000` | the most counters in the memory of each node |
 
@@ -605,7 +751,7 @@ A limit per email counts by the email as given, and also by the email of the use
 A refusal by the latter looks like a wrong password, and for a link nothing is sent, so that it tells nothing about whether an email is registered either.
 
 When a limit refuses an attempt, the `#{security}` bean shows `tooManyAttemptsMessage`.
-Without Faces, `login` returns `SEND_FAILURE` as for a wrong password, `changePassword` returns `false`, and the `send...` methods return `false`.
+Without Faces, `login` and `loginByCode` return `SEND_FAILURE` as for a wrong password or code, `changePassword` and `disableMfa` return `false`, `enableMfa` and `replaceRecoveryCodes` return an empty list, and the `send...` methods return `false`.
 `isRateLimited()` of `SecurityAuthenticator` then returns `true`, e.g. to answer a REST client with status 429.
 The limit per email refuses only the password login: a login by remember me or by magic link goes on, so whoever exhausts it cannot lock the user out.
 The links have a limit of their own, so the sending of links cannot block the password login, nor the other way round.
@@ -629,11 +775,11 @@ RequestHeader set X-Forwarded-For "expr=%{REMOTE_ADDR}"
 ```
 
 Each node counts in its own memory, so with several nodes a client gets each limit once per node.
-It keeps at most `rateLimitMaxCounters` counters, at least 1000: one per client, per email and per limit, and a password login or the sending of a link may take two per email.
+It keeps at most `rateLimitMaxCounters` counters, at least 1000: one per client, per email, per user and per limit, and a password login or the sending of a link may take two per email.
 When they are all in use and none has expired, an attempt which needs a new counter is refused, so that filling them does not bypass a limit, while the clients and emails which have a counter go on as usual.
 Whoever has many IP addresses can so lock out new clients until the counters expire, at most the longest window.
 To count in a store which every node shares, provide a CDI bean of [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java).
-An email in its keys is hashed by unsalted SHA-256: pseudonymized, not anonymous, so treat the keys as personal data.
+An email or caller name in its keys is hashed by unsalted SHA-256: pseudonymized, not anonymous, so treat the keys as personal data.
 
 ## Server configuration
 

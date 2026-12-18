@@ -78,8 +78,9 @@ public class RememberMeStore implements RememberMeIdentityStore {
 
     /**
      * Validates the token of the cookie, and rotates it. The session ID changes on the login which follows, see {@link SessionLoginInterceptor}. A rotated
-     * token is reported invalid, see {@link #getRotating(HttpServletRequest)}. A user whose email is not verified is refused, and the token is deleted, see
-     * {@link UnverifiedLogin#refuses(HttpServletRequest, SecurityUser)}.
+     * token is reported invalid, see {@link #getRotating(HttpServletRequest)}. A user whose email is not verified, or who must have MFA and has none, is
+     * refused, and the token is deleted, see {@link UnverifiedLogin#refuses(HttpServletRequest, SecurityUser)} and
+     * {@link PendingLogin#needsSetup(SecurityUser)}.
      */
     @Override
     public CredentialValidationResult validate(RememberMeCredential credential) {
@@ -92,11 +93,13 @@ public class RememberMeStore implements RememberMeIdentityStore {
             return INVALID_RESULT;
         }
 
-        if (UnverifiedLogin.refuses(request, user.get())) {
+        if (UnverifiedLogin.refuses(request, user.get()) || PendingLogin.needsSetup(user.get())) {
             request.removeAttribute(ROTATING_KEY);
             tokenStores.get().delete(hash);
             return INVALID_RESULT;
         }
+
+        SessionLoginInterceptor.stampBy(request, user.get());
 
         if (getRotating(request).isPresent()) {
             return INVALID_RESULT;
@@ -178,6 +181,18 @@ public class RememberMeStore implements RememberMeIdentityStore {
      */
     public void forget(SecurityUser user) {
         forget(tokenStores.get(), user);
+    }
+
+    /**
+     * Deletes all remember me tokens of the given user, the rotated ones included, except the one of the current request.
+     *
+     * @param tokenStore The token store.
+     * @param user The user.
+     */
+    void forgetOthers(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
+        var own = findOwn(tokenStore, user);
+        forget(tokenStore, user);
+        own.ifPresent(token -> tokenStore.persist(user, token.hash(), SecurityTokenType.REMEMBER_ME, token.expires()));
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

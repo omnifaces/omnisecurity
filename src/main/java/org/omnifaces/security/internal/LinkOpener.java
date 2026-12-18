@@ -35,8 +35,6 @@ final class LinkOpener {
     private static final String NO_FRAME_ANCESTORS = "frame-ancestors 'none'";
     private static final String X_FRAME_OPTIONS = "X-Frame-Options";
     private static final String DENY = "DENY";
-    private static final String CACHE_CONTROL = "Cache-Control";
-    private static final String NO_STORE = "no-store";
 
     private LinkOpener() {
         throw new AssertionError();
@@ -60,7 +58,7 @@ final class LinkOpener {
         response.setHeader(REFERRER_POLICY, NO_REFERRER);
         response.addHeader(CONTENT_SECURITY_POLICY, NO_FRAME_ANCESTORS);
         response.setHeader(X_FRAME_OPTIONS, DENY);
-        response.setHeader(CACHE_CONTROL, NO_STORE);
+        Caching.forbid(request, response);
 
         var settings = SecuritySettings.of(request.getServletContext());
 

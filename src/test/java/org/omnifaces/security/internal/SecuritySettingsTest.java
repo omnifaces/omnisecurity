@@ -12,6 +12,7 @@
  */
 package org.omnifaces.security.internal;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -24,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.function.Consumer;
@@ -33,10 +35,12 @@ import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
 import jakarta.servlet.ServletContext;
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.test.OmniSecurityIT;
 
 class SecuritySettingsTest {
 
@@ -287,6 +291,30 @@ class SecuritySettingsTest {
     private static final class CustomTokenParameter {
     }
 
+    @SecurityConfig(mfaPage = "/code.xhtml", mfaMaxAge = "PT1H", mfaRateLimit = "0", totpSecretKey = OmniSecurityIT.TOTP_SECRET_KEY, totpIssuer = "Example")
+    private static final class CustomMfa {
+    }
+
+    @SecurityConfig(totpSecretKey = "c2hvcnQ=")
+    private static final class ShortTotpSecretKey {
+    }
+
+    @SecurityConfig(totpSecretKey = "not Base64!")
+    private static final class InvalidTotpSecretKey {
+    }
+
+    @SecurityConfig(mfaMaxAge = "PT59S")
+    private static final class TooSmallMfaMaxAge {
+    }
+
+    @SecurityConfig(mfaMaxAge = "PT1H1S")
+    private static final class TooLargeMfaMaxAge {
+    }
+
+    @SecurityConfig(mfaRateLimit = "5")
+    private static final class InvalidMfaRateLimit {
+    }
+
     @SecurityConfig(tokenParameter = "my token")
     private static final class InvalidTokenParameter {
     }
@@ -310,6 +338,61 @@ class SecuritySettingsTest {
     @AfterEach
     void unregister() {
         registered.forEach(SecuritySettings::unregister);
+    }
+
+    @Test
+    void mfaDefaults() {
+        var settings = register(servletContext(), OwnLoginPage.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        assertEquals("/signin.xhtml", settings.getMfaPage());
+        assertEquals(Duration.ofMinutes(10), settings.getMfaMaxAge());
+        assertEquals(new SecuritySettings.RateLimit(5, Duration.ofMinutes(15)), settings.getMfaRateLimit().orElseThrow());
+        assertEquals("localhost", settings.getTotpIssuer(requestTo("localhost")));
+    }
+
+    @Test
+    void customMfaSettingsApply() {
+        var settings = register(servletContext(), CustomMfa.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        assertEquals("/code.xhtml", settings.getMfaPage());
+        assertEquals(Duration.ofHours(1), settings.getMfaMaxAge());
+        assertTrue(settings.getMfaRateLimit().isEmpty());
+        assertArrayEquals(Base64.getDecoder().decode(OmniSecurityIT.TOTP_SECRET_KEY), settings.getTotpSecretKey().getEncoded());
+        assertEquals("Example", settings.getTotpIssuer(requestTo("localhost")));
+    }
+
+    @Test
+    void totpIssuerDefaultsToHostOfBaseURL() {
+        var settings = register(servletContext(), BaseURLWithTrailingSlash.class.getAnnotation(SecurityConfig.class));
+        assertEquals("example.com", settings.getTotpIssuer(requestTo("localhost")));
+    }
+
+    @Test
+    void invalidMfaSettingsFailAtStartup() {
+        assertFailsAtStartup(TooSmallMfaMaxAge.class, "mfaMaxAge");
+        assertFailsAtStartup(TooLargeMfaMaxAge.class, "mfaMaxAge");
+        assertFailsAtStartup(InvalidMfaRateLimit.class, "mfaRateLimit");
+        assertFailsAtStartup(ShortTotpSecretKey.class, "totpSecretKey");
+        assertFailsAtStartup(InvalidTotpSecretKey.class, "totpSecretKey");
+    }
+
+    @Test
+    void missingTotpSecretKeyFailsOnUse() {
+        var settings = register(servletContext(), null);
+        settings.resolve();
+        var exception = assertThrows(IllegalStateException.class, settings::getTotpSecretKey);
+        assertTrue(exception.getMessage().contains("totpSecretKey"), exception.getMessage());
+    }
+
+    private void assertFailsAtStartup(Class<?> type, String attribute) {
+        var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains(attribute), exception.getMessage());
+        settings.unregister();
+    }
+
+    private static HttpServletRequest requestTo(String serverName) {
+        return Stubs.stub(HttpServletRequest.class, (method, args) -> "getServerName".equals(method) ? serverName : null);
     }
 
     @Test

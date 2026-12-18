@@ -250,6 +250,8 @@ class TokenLinksTest {
     void openedEmailVerificationPageIsNotStoredAndDoesNotLogInDirectly() {
         var headers = new HashMap<String, List<String>>();
         var response = stub(HttpServletResponse.class, (method, args) -> switch (method) {
+            case "getHeaders" -> headers.getOrDefault((String) args[0], List.of());
+            case "isCommitted" -> false;
             case "setHeader", "addHeader" -> headers.put((String) args[0], List.of((String) args[1]));
             default -> throw new UnsupportedOperationException(method);
         });
@@ -272,6 +274,8 @@ class TokenLinksTest {
         var headers = new HashMap<String, List<String>>();
         headers.put("Content-Security-Policy", new ArrayList<>(List.of("script-src 'self'")));
         var response = stub(HttpServletResponse.class, (method, args) -> switch (method) {
+            case "getHeaders" -> headers.getOrDefault((String) args[0], List.of());
+            case "isCommitted" -> false;
             case "setHeader" -> headers.put((String) args[0], new ArrayList<>(List.of((String) args[1])));
             case "addHeader" -> headers.computeIfAbsent((String) args[0], name -> new ArrayList<>()).add((String) args[1]);
             default -> throw new UnsupportedOperationException(method);

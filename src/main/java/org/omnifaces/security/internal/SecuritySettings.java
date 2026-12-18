@@ -18,6 +18,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
+import java.util.Base64;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -27,6 +28,9 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
+
+import javax.crypto.SecretKey;
+import javax.crypto.spec.SecretKeySpec;
 
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
@@ -52,6 +56,8 @@ public final class SecuritySettings {
         + "it is created or while its property is read.";
     private static final Duration MIN_REMEMBER_ME_MAX_AGE = Duration.ofDays(1);
     private static final Duration MAX_REMEMBER_ME_MAX_AGE = Duration.ofDays(365);
+    private static final Duration MIN_MFA_MAX_AGE = Duration.ofMinutes(1);
+    private static final Duration MAX_MFA_MAX_AGE = Duration.ofHours(1);
     private static final String INVALID_MAX_AGE = "@SecurityConfig(%s) must be a duration in days, hours, minutes and seconds, such as %s, of at least %d"
         + " and at most %d seconds: %s";
     private static final String NO_RATE_LIMIT = "0";
@@ -81,6 +87,10 @@ public final class SecuritySettings {
     private static final String INVALID_TOKEN_PARAMETER = "@SecurityConfig(tokenParameter) must be a name of letters, digits, -, ., _ or ~, without #{...}: %s";
     private static final Pattern TOKEN_PARAMETER = Pattern.compile("[A-Za-z0-9._~-]+");
     private static final String INVALID_BOOLEAN = "@SecurityConfig(%s) must be true or false: %s";
+    private static final int TOTP_SECRET_KEY_BYTES = 32;
+    private static final String TOTP_SECRET_KEY_ALGORITHM = "AES";
+    private static final String MISSING_TOTP_SECRET_KEY = "MFA needs @SecurityConfig(totpSecretKey): 32 random bytes as Base64, e.g. of openssl rand -base64 32.";
+    private static final String INVALID_TOTP_SECRET_KEY = "@SecurityConfig(totpSecretKey) must be 32 random bytes as Base64, e.g. of openssl rand -base64 32.";
     private static final String TRAILING_SLASHES = "/+$";
     private static final String PATH_SEPARATOR = "/";
     private static final String HTTP = "http";
@@ -108,7 +118,8 @@ public final class SecuritySettings {
         Expression emailVerifiedMessage, Expression emailNotVerifiedMessage, Expression emailVerificationAutoLogin,
         Expression passwordResetPage, Expression passwordResetMaxAge, Expression passwordResetSentMessage, Expression passwordResetMessage,
         Expression passwordResetAutoLogin,
-        Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkAutoLogin
+        Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkAutoLogin,
+        Expression mfaPage, Expression mfaMaxAge, Expression mfaRateLimit, Expression mfaFailedMessage, Expression totpSecretKey, Expression totpIssuer
     ) {
     }
 
@@ -222,7 +233,13 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.magicLinkPage(), el),
             ExpressionResolver.parse(config.magicLinkMaxAge(), el),
             ExpressionResolver.parse(config.magicLinkSentMessage(), el),
-            ExpressionResolver.parse(config.magicLinkAutoLogin(), el)
+            ExpressionResolver.parse(config.magicLinkAutoLogin(), el),
+            ExpressionResolver.parse(config.mfaPage(), el),
+            ExpressionResolver.parse(config.mfaMaxAge(), el),
+            ExpressionResolver.parse(config.mfaRateLimit(), el),
+            ExpressionResolver.parse(config.mfaFailedMessage(), el),
+            ExpressionResolver.parse(config.totpSecretKey(), el),
+            ExpressionResolver.parse(config.totpIssuer(), el)
         );
     }
 
@@ -268,8 +285,9 @@ public final class SecuritySettings {
      * by a listener of the application which runs earlier. The {@code #{...}} expressions are evaluated on every use.
      *
      * @throws IllegalStateException When a {@code ${...}} expression has no value, or when a bean of a {@code ${...}} expression uses these settings while they
-     * are resolved, or when a max age, a rate limit, the most rate limit counters, the password hash iterations, a true or false attribute, or the
-     * {@link SecurityConfig#tokenParameter()}, or a non-empty {@link SecurityConfig#baseURL()} with the pages of the links, without {@code #{...}}, is invalid.
+     * are resolved, or when a max age, a rate limit, the most rate limit counters, the password hash iterations, a true or false attribute, the
+     * {@link SecurityConfig#tokenParameter()}, a non-empty {@link SecurityConfig#totpSecretKey()}, or a non-empty {@link SecurityConfig#baseURL()} with the
+     * pages of the links, without {@code #{...}}, is invalid.
      */
     void resolve() {
         var resolved = expressions();
@@ -332,6 +350,22 @@ public final class SecuritySettings {
 
         if (!resolved.magicLinkAutoLogin().hasEL()) {
             isMagicLinkAutoLogin();
+        }
+
+        checkMfa(resolved);
+    }
+
+    private void checkMfa(Expressions resolved) {
+        if (!resolved.mfaMaxAge().hasEL()) {
+            getMfaMaxAge();
+        }
+
+        if (!resolved.mfaRateLimit().hasEL()) {
+            getMfaRateLimit();
+        }
+
+        if (!resolved.totpSecretKey().hasEL() && !resolved.totpSecretKey().evaluate().isEmpty()) {
+            getTotpSecretKey();
         }
     }
 
@@ -719,6 +753,89 @@ public final class SecuritySettings {
      */
     boolean isMagicLinkAutoLogin() {
         return parseBoolean("magicLinkAutoLogin", expressions().magicLinkAutoLogin().evaluate());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#mfaPage()}, else the {@link SecurityConfig#loginPage()}.
+     *
+     * @return The evaluated page for the second step of a login.
+     */
+    public String getMfaPage() {
+        var page = expressions().mfaPage().evaluate();
+        return page.isEmpty() ? getLoginPage() : page;
+    }
+
+    /**
+     * Returns how long a login waits for its second step, see {@link SecurityConfig#mfaMaxAge()}.
+     *
+     * @return How long a login waits for its second step.
+     * @throws IllegalStateException When the configured value is no duration of at least one minute and at most one hour.
+     */
+    Duration getMfaMaxAge() {
+        return parseMaxAge("mfaMaxAge", DEFAULTS.mfaMaxAge(), expressions().mfaMaxAge().evaluate(), MIN_MFA_MAX_AGE, MAX_MFA_MAX_AGE);
+    }
+
+    /**
+     * Returns the {@link SecurityConfig#mfaRateLimit()}.
+     *
+     * @return The {@link SecurityConfig#mfaRateLimit()}, or empty when it is {@code 0}.
+     * @throws IllegalStateException When the configured value is no valid rate limit.
+     */
+    Optional<RateLimit> getMfaRateLimit() {
+        return parseRateLimit("mfaRateLimit", DEFAULTS.mfaRateLimit(), expressions().mfaRateLimit().evaluate());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#mfaFailedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#mfaFailedMessage()}.
+     */
+    public String getMfaFailedMessage() {
+        return message("mfaFailedMessage", expressions().mfaFailedMessage()::evaluate, DEFAULTS.mfaFailedMessage());
+    }
+
+    /**
+     * Returns the key of {@link SecurityConfig#totpSecretKey()}.
+     *
+     * @return The key which encrypts the secrets of MFA.
+     * @throws IllegalStateException When it is empty, or not 32 bytes as Base64.
+     */
+    SecretKey getTotpSecretKey() {
+        var key = expressions().totpSecretKey().evaluate();
+
+        if (key.isEmpty()) {
+            throw new IllegalStateException(MISSING_TOTP_SECRET_KEY);
+        }
+
+        try {
+            var bytes = Base64.getDecoder().decode(key);
+
+            if (bytes.length != TOTP_SECRET_KEY_BYTES) {
+                throw new IllegalStateException(INVALID_TOTP_SECRET_KEY);
+            }
+
+            return new SecretKeySpec(bytes, TOTP_SECRET_KEY_ALGORITHM);
+        }
+        catch (IllegalArgumentException e) {
+            throw new IllegalStateException(INVALID_TOTP_SECRET_KEY, e);
+        }
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#totpIssuer()}, else the host of the {@link SecurityConfig#baseURL()}, else the one of the given request.
+     *
+     * @param request The request.
+     * @return The name of the application for an authenticator app.
+     * @throws IllegalStateException When it is empty, and {@link #getBaseURL()} throws for a configured {@link SecurityConfig#baseURL()}.
+     */
+    String getTotpIssuer(HttpServletRequest request) {
+        var issuer = expressions().totpIssuer().evaluate();
+
+        if (!issuer.isEmpty()) {
+            return issuer;
+        }
+
+        return hasLinks() ? URI.create(getBaseURL()).getHost() : request.getServerName();
     }
 
     /**
