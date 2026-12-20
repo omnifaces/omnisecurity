@@ -13,7 +13,7 @@
 
 -->
 <!DOCTYPE html>
-<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core" xmlns:ui="jakarta.faces.facelets">
+<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core" xmlns:ui="jakarta.faces.facelets" xmlns:o="omnifaces">
 <h:head>
     <title>MFA</title>
 </h:head>
@@ -22,7 +22,7 @@
         <h:form id="form">
             <p>MFA is #{security.mfaEnabled ? 'on' : 'off'}.</p>
             <ui:fragment rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
-                <p id="uri">#{security.totpSetup.uri}</p>
+                <o:qrCode id="qrCode" value="#{security.totpSetup.uri}" alt="QR code for your authenticator app" />
             </ui:fragment>
             <h:inputSecret id="password" value="#{mfaForm.password}" />
             <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />

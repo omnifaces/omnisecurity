@@ -38,6 +38,8 @@ import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.test.OmniSecurityIT;
+import org.omnifaces.util.QrCodes;
+import org.omnifaces.util.QrCodes.ErrorCorrection;
 
 /**
  * A user with MFA is logged in only after a code of its authenticator app or a recovery code, each of which works once. Until then, the login waits in the
@@ -61,7 +63,6 @@ public class MfaIT extends OmniSecurityIT {
     private static final int PARALLEL_LOGINS = 4;
     private static final int RECOVERY_CODES = 10;
     private static final String MFA_UPDATES = "mfa messages";
-    private static final Pattern URI = Pattern.compile("otpauth://[^<\\s]+");
     private static final Pattern RECOVERY_CODE = Pattern.compile("[A-Z2-7]{4}(?:-[A-Z2-7]{4}){5}(?=[,<]|$)");
 
     private final AtomicInteger users = new AtomicInteger();
@@ -74,7 +75,7 @@ public class MfaIT extends OmniSecurityIT {
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        return createWebArchiveWithApp(MfaIT.class);
+        return addOmniFaces(createWebArchiveWithApp(MfaIT.class));
     }
 
     @Test
@@ -492,7 +493,7 @@ public class MfaIT extends OmniSecurityIT {
         var email = createRequiredUser();
         assertEquals(LOGIN_PAGE, redirectPath(get(OTHER_PAGE)));
         assertEquals(LOGIN_PAGE, redirectPath(submit(LOGIN_PAGE, Map.of("email", email, "password", PASSWORD), "login")));
-        var app = new AuthenticatorApp(findUri(get(LOGIN_PAGE).body()));
+        var app = scan(get(LOGIN_PAGE).body());
         var enabled = submit(LOGIN_PAGE, Map.of("code", app.nextCode()), "enable");
         assertEquals(RECOVERY_CODES, findRecoveryCodes(enabled.body()).size(), enabled.body());
         assertEquals(OTHER_PAGE, redirectPath(submit(LOGIN_PAGE, Map.of(), "continue")));
@@ -503,7 +504,7 @@ public class MfaIT extends OmniSecurityIT {
     void facesPageTurnsMfaOnAndOff() {
         var email = createUser(PASSWORD);
         login(email);
-        var app = new AuthenticatorApp(findUri(get(MFA_PAGE).body()));
+        var app = scan(get(MFA_PAGE).body());
         var code = app.nextCode();
         var wrongPassword = submit(MFA_PAGE, Map.of("password", "wrong", "code", code), "enable").body();
         assertTrue(wrongPassword.contains(PASSWORD_FAILED), wrongPassword);
@@ -539,7 +540,7 @@ public class MfaIT extends OmniSecurityIT {
     void facesPageSetsUpRequiredMfaByAjax() {
         var email = createRequiredUser();
         login(email);
-        var app = new AuthenticatorApp(findUri(get(LOGIN_PAGE).body()));
+        var app = scan(get(LOGIN_PAGE).body());
         var enabled = updateOf(submitAjax(LOGIN_PAGE, Map.of("code", app.nextCode()), "enableAjax", MFA_UPDATES), "mfa");
         assertEquals(RECOVERY_CODES, findRecoveryCodes(enabled).size(), enabled);
         assertPartialRedirect(submitAjax(LOGIN_PAGE, Map.of(), "continueAjax", "@none"), "/" + WHOAMI);
@@ -550,7 +551,7 @@ public class MfaIT extends OmniSecurityIT {
     void facesPageTurnsMfaOnAndOffByAjax() {
         var email = createUser(PASSWORD);
         login(email);
-        var app = new AuthenticatorApp(findUri(get(MFA_PAGE).body()));
+        var app = scan(get(MFA_PAGE).body());
         var refused = submitAjax(MFA_PAGE, Map.of("password", PASSWORD, "code", WRONG_CODE), "enableAjax", MFA_UPDATES);
         assertTrue(updateOf(refused, "messages").contains(CODE_FAILED), refused.body());
         assertTrue(updateOf(refused, "mfa").contains("MFA is off."), refused.body());
@@ -563,7 +564,7 @@ public class MfaIT extends OmniSecurityIT {
         assertEquals(RECOVERY_CODES, newRecoveryCodes.size(), replaced);
         var disabled = updateOf(submitAjax(MFA_PAGE, Map.of("code", newRecoveryCodes.get(0)), "disableAjax", MFA_UPDATES), "mfa");
         assertTrue(disabled.contains("MFA is off."), disabled);
-        assertNotEquals(app.secret(), new AuthenticatorApp(findUri(disabled)).secret());
+        assertNotEquals(app.secret(), scan(disabled).secret());
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
@@ -606,6 +607,15 @@ public class MfaIT extends OmniSecurityIT {
         return new AuthenticatorApp(post("setup", Map.of()).body());
     }
 
+    /**
+     * Asserts that the given page shows the QR code of the setup, and returns the app which scanned it.
+     */
+    private AuthenticatorApp scan(String page) {
+        var uri = post("setup", Map.of()).body();
+        assertTrue(page.contains(QrCodes.toSvgPath(QrCodes.encode(uri, ErrorCorrection.M))), page);
+        return new AuthenticatorApp(uri);
+    }
+
     private String createToken(LinkKind kind, String email) {
         return tokenOf(post("createlink", Map.of("kind", kind.name(), "email", email)).body());
     }
@@ -632,12 +642,6 @@ public class MfaIT extends OmniSecurityIT {
 
     private void assertNotLoggedIn() {
         assertEquals(LOGIN_PAGE, redirectPath(get(WHOAMI)));
-    }
-
-    private static String findUri(String body) {
-        var uri = URI.matcher(body);
-        assertTrue(uri.find(), body);
-        return uri.group().replace("&amp;", "&");
     }
 
     private static List<String> findRecoveryCodes(String body) {

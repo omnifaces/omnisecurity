@@ -17,7 +17,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.securepassword.TestUsers.ALICE;
 import static org.omnifaces.security.test.securepassword.TestUsers.PASSWORD;
 
-import java.io.File;
 import java.util.Map;
 
 import jakarta.security.enterprise.AuthenticationStatus;
@@ -52,7 +51,7 @@ public class SecurePasswordIT extends OmniSecurityIT {
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        return createWebArchiveWithApp(SecurePasswordIT.class).addAsLibrary(new File(System.getProperty("omnifaces.jar")));
+        return addOmniFaces(createWebArchiveWithApp(SecurePasswordIT.class));
     }
 
     private void login() {

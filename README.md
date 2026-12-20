@@ -1597,7 +1597,7 @@ public class MfaLoginResource {
 
 On a page for logged-in users, let the user turn MFA on and off for their own login.
 The setup has a `uri` to scan and a `secret` to type.
-Draw the QR code of the `uri` yourself, by a JavaScript library in the page, as the Faces example does, or by a library on the server.
+Show the `uri` as QR code: in Faces by `<o:qrCode>` of [OmniFaces](https://omnifaces.org) 5.6 or newer, elsewhere by its `QrCodes.toSvg`, or by any other library in the page or on the server.
 Never send it to a web service which draws QR codes, because it holds the secret.
 
 The recovery codes show once, in the response of the request which made them.
@@ -1624,7 +1624,7 @@ Do not draw the QR code by `<p:barcode type="qr">` of PrimeFaces: it keeps the `
 <h:panelGroup id="mfa" layout="block">
     <h:form>
         <ui:fragment rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
-            <div class="qrcode" data-uri="#{security.totpSetup.uri}"></div>
+            <o:qrCode value="#{security.totpSetup.uri}" alt="QR code for your authenticator app" />
             <p>Or type this key: #{security.totpSetup.secret}</p>
             <h:inputSecret value="#{mfaForm.password}" />
             <h:inputText value="#{mfaForm.enableCode}" autocomplete="one-time-code" />
@@ -1649,35 +1649,7 @@ Do not draw the QR code by `<p:barcode type="qr">` of PrimeFaces: it keeps the `
 <h:messages id="messages" />
 ```
 
-The below script draws the QR code in each `<div class="qrcode">`, also after each ajax update, by the small library [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator).
-Put it at the end of the page.
-
-```xml
-<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"
-    integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA"
-    crossorigin="anonymous"></script>
-<script>
-    function drawQRCodes() {
-        document.querySelectorAll(".qrcode:empty").forEach(element => {
-            const code = qrcode(0, "M"); // 0 picks the smallest size which fits.
-            code.addData(element.dataset.uri);
-            code.make();
-            element.innerHTML = code.createSvgTag({ cellSize: 5 });
-        });
-    }
-
-    drawQRCodes();
-    faces.ajax.addOnEvent(data => {
-        if (data.status === "success") {
-            drawQRCodes();
-        }
-    });
-</script>
-```
-
-A script in this page can read the secret, so keep the `integrity` attribute: the browser then refuses a changed file.
-Better still, serve the file from your own application.
-A component which needs no JavaScript, [`<o:qrCode>`](https://github.com/omnifaces/omnifaces/issues/1051), is planned for OmniFaces.
+`<o:qrCode>` draws the QR code as SVG in the page itself, without JavaScript and without keeping the `uri` in the session.
 
 On a long page, it can be too late for the `Cache-Control` header when the secret shows: the browser may then keep a copy of the secret.
 OmniSecurity throws an exception for that in the Faces project stage `Development`, and logs a warning in any other stage.
@@ -1801,7 +1773,7 @@ The user is then logged in, and sees the recovery codes; the last button goes to
 <h:panelGroup id="mfa" layout="block">
     <c:if test="#{security.mfaSetupPending}">
         <h:form rendered="#{empty security.recoveryCodes}">
-            <div class="qrcode" data-uri="#{security.totpSetup.uri}"></div>
+            <o:qrCode value="#{security.totpSetup.uri}" alt="QR code for your authenticator app" />
             <p>Or type this key: #{security.totpSetup.secret}</p>
             <h:inputText value="#{loginForm.code}" autocomplete="one-time-code" />
             <h:commandButton value="Turn on" action="#{security.enableMfa(loginForm.code)}">

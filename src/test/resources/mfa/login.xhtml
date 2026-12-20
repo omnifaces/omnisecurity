@@ -13,7 +13,7 @@
 
 -->
 <!DOCTYPE html>
-<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core" xmlns:ui="jakarta.faces.facelets" xmlns:c="jakarta.tags.core">
+<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core" xmlns:ui="jakarta.faces.facelets" xmlns:o="omnifaces" xmlns:c="jakarta.tags.core">
 <h:head>
     <title>Login</title>
 </h:head>
@@ -38,7 +38,7 @@
         </c:if>
         <c:if test="#{step eq 'setup'}">
             <h:form id="setupForm" rendered="#{empty security.recoveryCodes}">
-                <p id="uri">#{security.totpSetup.uri}</p>
+                <o:qrCode id="qrCode" value="#{security.totpSetup.uri}" alt="QR code for your authenticator app" />
                 <p>#{security.totpSetup.secret}</p>
                 <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />
                 <h:commandButton id="enable" value="Turn on" action="#{security.enableMfa(mfaForm.code)}" />

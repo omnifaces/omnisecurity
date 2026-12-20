@@ -170,6 +170,13 @@ public abstract class OmniSecurityIT {
     }
 
     /**
+     * Adds the OmniFaces JAR to the given archive.
+     */
+    protected static WebArchive addOmniFaces(WebArchive archive) {
+        return archive.addAsLibrary(new File(System.getProperty("omnifaces.jar")));
+    }
+
+    /**
      * Replaces the given text in the {@code web.xml} of the given archive.
      *
      * @throws IllegalStateException When the archive has no {@code web.xml}, or its {@code web.xml} has no such text.
