@@ -13,7 +13,7 @@
 
 -->
 <!DOCTYPE html>
-<html xmlns:h="jakarta.faces.html">
+<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core">
 <h:head>
     <title>Change password</title>
 </h:head>
@@ -22,6 +22,9 @@
         <h:inputSecret id="currentPassword" value="#{changeForm.currentPassword}" required="true" />
         <h:inputSecret id="newPassword" value="#{changeForm.newPassword}" required="true" />
         <h:commandButton id="change" value="Change" action="#{security.changePassword(changeForm.currentPassword, changeForm.newPassword)}" />
+        <h:commandButton id="changeAjax" value="Change by ajax" action="#{security.changePassword(changeForm.currentPassword, changeForm.newPassword)}">
+            <f:ajax execute="@form" render=":messages" />
+        </h:commandButton>
     </h:form>
     <h:messages id="messages" globalOnly="true" />
 </h:body>

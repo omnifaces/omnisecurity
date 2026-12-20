@@ -13,6 +13,7 @@
 package org.omnifaces.security.test.passwordreset;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.passwordreset.TestUsers.ALICE;
@@ -212,11 +213,31 @@ public class PasswordResetIT extends OmniSecurityIT {
     void ajaxButtonOnResetPageResetsAndRedirectsToLoginPageWithMessage() {
         var email = signUp(true);
         var page = RESET_PAGE + "?" + TOKEN_PARAMETER + tokenOf(createLink(LinkKind.PASSWORD_RESET, email));
-        var body = submitAjax(page, Map.of("password", NEW_PASSWORD), "resetAjax", "@none").body();
-        assertTrue(body.contains("<redirect url=\"" + baseURL.getPath() + LOGIN_PAGE + "\""), body);
-        body = get(LOGIN_PAGE).body();
+        assertPartialRedirect(submitAjax(page, Map.of("password", NEW_PASSWORD), "resetAjax", "link messages"), "/" + LOGIN_PAGE);
+        var body = get(LOGIN_PAGE).body();
         assertTrue(body.contains(RESET_MESSAGE), body);
         assertEquals(SUCCESS, login(email, NEW_PASSWORD));
+    }
+
+    @Test
+    void ajaxButtonTellsLinkUsedBetweenRenderAndClick() {
+        var token = tokenOf(createLink(LinkKind.PASSWORD_RESET, signUp(true)));
+        var page = RESET_PAGE + "?" + TOKEN_PARAMETER + token;
+        var parameters = ajaxParameters(page, Map.of("password", NEW_PASSWORD), "resetAjax", "link messages");
+        var browser = browser();
+        newBrowser();
+        assertEquals("true", reset(token, "other"));
+        switchTo(browser);
+        var update = updateOf(postAjax(page, parameters), "link");
+        assertTrue(update.contains(USED), update);
+        assertFalse(update.contains("<form"), update);
+        assertEquals(302, get(WHOAMI).statusCode());
+    }
+
+    @Test
+    void sendPasswordResetByAjaxShowsMessage() {
+        var update = updateOf(submitAjax(FORGOT_PAGE, Map.of("email", "nobody@example.com"), "sendAjax", "messages"), "messages");
+        assertTrue(update.contains(SENT_MESSAGE), update);
     }
 
     @Test

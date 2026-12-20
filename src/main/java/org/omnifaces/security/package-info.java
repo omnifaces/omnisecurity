@@ -12,7 +12,7 @@
  */
 
 /**
- * Utilities which take the boilerplate out of Jakarta Security.
+ * Utilities on top of Jakarta Security.
  * <p>
  * The application provides:
  * <ul>

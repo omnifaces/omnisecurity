@@ -44,7 +44,8 @@ import jakarta.servlet.http.HttpServletRequest;
  * its first <code>}</code>.</li>
  * </ul>
  * A {@code ${...}} expression is resolved once, at the latest when the application starts, so a missing value fails the deployment. Its value is cached, and
- * never scanned for expressions. A {@code #{...}} expression is evaluated on every use, so it can follow the request. Only {@link #beanName()} takes no EL.
+ * never scanned for expressions. A {@code #{...}} expression is evaluated on every use, so it can follow the request. Only {@link #beanName()} does not support
+ * EL.
  * <p>
  * Without this annotation, the defaults of its attributes apply. With it on more than one class, the deployment fails.
  */
@@ -101,6 +102,8 @@ public @interface SecurityConfig {
     /**
      * Returns the message which the {@code security} bean shows when login fails. The default is {@code Login failed.} When evaluating it fails, the default is
      * shown, and a warning is logged the first time.
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.loginFailed}}.
      *
      * @return The message which the {@code security} bean shows when login fails.
      */
@@ -111,6 +114,8 @@ public @interface SecurityConfig {
      * or the use of a link, see {@link #clientRateLimit()}, {@link #loginRateLimit()}, {@link #mfaRateLimit()} and {@link #linkRateLimit()}. The default is
      * {@code Too many attempts. Try again later.} It tells nothing about whether an email is registered: unknown emails count as well. When evaluating it
      * fails, the default is shown, and a warning is logged the first time.
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.tooManyAttempts}}.
      *
      * @return The message which the {@code security} bean shows when a rate limit refuses an attempt.
      */
@@ -146,6 +151,8 @@ public @interface SecurityConfig {
     /**
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#changePassword(String, String)} changed the password. The default
      * is {@code Your password is changed.} When evaluating it fails, the default is shown, and a warning is logged the first time.
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordChanged}}.
      *
      * @return The message which the {@code security} bean shows after the password is changed.
      */
@@ -154,6 +161,8 @@ public @interface SecurityConfig {
     /**
      * Returns the message which the {@code security} bean shows when {@link SecurityFacade#changePassword(String, String)} failed, because the current password
      * is wrong. The default is {@code The current password is wrong.} When evaluating it fails, the default is shown, and a warning is logged the first time.
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordChangeFailed}}.
      *
      * @return The message which the {@code security} bean shows when the password change failed.
      */
@@ -292,7 +301,9 @@ public @interface SecurityConfig {
      * <pre>
      * &lt;h:form&gt;
      *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
-     *     &lt;h:commandButton value="Verify" action="#{security.verifyEmail(param.token)}" /&gt;
+     *     &lt;h:commandButton value="Verify" action="#{security.verifyEmail(param.token)}"&gt;
+     *         &lt;f:ajax execute="@form" render=":messages" /&gt;
+     *     &lt;/h:commandButton&gt;
      * &lt;/h:form&gt;
      * </pre>
      * <p>
@@ -317,6 +328,8 @@ public @interface SecurityConfig {
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendEmailVerification(String)}, whether the email is registered and
      * not verified yet or not, unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}. The default is
      * {@code When the email is registered and not verified yet, a verification link is on its way.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailVerificationSent}}.
      *
      * @return The message which the {@code security} bean shows after it sends an email verification link.
      */
@@ -325,6 +338,8 @@ public @interface SecurityConfig {
     /**
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#verifyEmail(String)} verified the email. The default is
      * {@code Your email is verified.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailVerified}}.
      *
      * @return The message which the {@code security} bean shows after it verified the email.
      */
@@ -334,6 +349,8 @@ public @interface SecurityConfig {
      * Returns the message which the {@code security} bean shows when a password login fails because the email is not verified, see
      * {@link #emailVerificationRequired()}. The default is {@code Your email is not verified yet. Open the link in the verification mail.} It shows only when
      * the password matches, so it tells nothing to a caller who does not know the password.
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailNotVerified}}.
      *
      * @return The message which the {@code security} bean shows when the email is not verified.
      */
@@ -368,7 +385,9 @@ public @interface SecurityConfig {
      * &lt;h:form&gt;
      *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
      *     &lt;h:inputSecret value="#{resetForm.password}" required="true" /&gt;
-     *     &lt;h:commandButton value="Reset" action="#{security.resetPassword(param.token, resetForm.password)}" /&gt;
+     *     &lt;h:commandButton value="Reset" action="#{security.resetPassword(param.token, resetForm.password)}"&gt;
+     *         &lt;f:ajax execute="@form" render=":messages" /&gt;
+     *     &lt;/h:commandButton&gt;
      * &lt;/h:form&gt;
      * </pre>
      * <p>
@@ -393,6 +412,8 @@ public @interface SecurityConfig {
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendPasswordReset(String)}, whether the email is registered or not,
      * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}. The default is
      * {@code When the email is registered, a password reset link is on its way.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordResetSent}}.
      *
      * @return The message which the {@code security} bean shows after it sends a password reset link.
      */
@@ -401,6 +422,8 @@ public @interface SecurityConfig {
     /**
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#resetPassword(String, String)} set the new password. The default is
      * {@code Your password is reset.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordReset}}.
      *
      * @return The message which the {@code security} bean shows after it set the new password.
      */
@@ -435,7 +458,9 @@ public @interface SecurityConfig {
      * <pre>
      * &lt;h:form&gt;
      *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
-     *     &lt;h:commandButton value="Login" action="#{security.loginByMagicLink(param.token)}" /&gt;
+     *     &lt;h:commandButton value="Login" action="#{security.loginByMagicLink(param.token)}"&gt;
+     *         &lt;f:ajax execute="@form" render=":messages" /&gt;
+     *     &lt;/h:commandButton&gt;
      * &lt;/h:form&gt;
      * </pre>
      * <p>
@@ -462,6 +487,8 @@ public @interface SecurityConfig {
     /**
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendMagicLink(String)}, whether the email is registered or not,
      * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}. The default is {@code When the email is registered, a login link is on its way.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.magicLinkSent}}.
      *
      * @return The message which the {@code security} bean shows after it sends a magic link.
      */
@@ -515,6 +542,8 @@ public @interface SecurityConfig {
     /**
      * Returns the message which the {@code security} bean shows when a code is refused, unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}.
      * The default is {@code The code is wrong or expired.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.mfaFailed}}.
      *
      * @return The message which the {@code security} bean shows when a code is refused.
      */

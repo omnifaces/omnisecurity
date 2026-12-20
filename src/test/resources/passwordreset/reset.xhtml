@@ -19,20 +19,22 @@
 </h:head>
 <h:body>
     <c:set var="resetUser" value="#{security.getPasswordResetUser(param.token)}" scope="request" />
-    <c:if test="#{not empty param.token and empty resetUser}">
-        <p>This password reset link is used or expired.</p>
-    </c:if>
-    <c:if test="#{not empty resetUser}">
-        <h:form id="form">
-            <p>Set a new password for #{resetUser.email}.</p>
-            <input type="hidden" name="token" value="#{param.token}" />
-            <h:inputSecret id="password" value="#{resetForm.password}" required="true" />
-            <h:commandButton id="reset" value="Reset" action="#{security.resetPassword(param.token, resetForm.password)}" />
-            <h:commandButton id="resetAjax" value="Reset by ajax" action="#{security.resetPassword(param.token, resetForm.password)}">
-                <f:ajax execute="@form" render="@none" />
-            </h:commandButton>
-        </h:form>
-    </c:if>
-    <h:messages globalOnly="true" />
+    <h:panelGroup id="link" layout="block">
+        <c:if test="#{not empty param.token and empty resetUser}">
+            <p>This password reset link is used or expired.</p>
+        </c:if>
+        <c:if test="#{not empty resetUser}">
+            <h:form id="form">
+                <p>Set a new password for #{resetUser.email}.</p>
+                <input type="hidden" name="token" value="#{param.token}" />
+                <h:inputSecret id="password" value="#{resetForm.password}" required="true" />
+                <h:commandButton id="reset" value="Reset" action="#{security.resetPassword(param.token, resetForm.password)}" />
+                <h:commandButton id="resetAjax" value="Reset by ajax" action="#{security.resetPassword(param.token, resetForm.password)}">
+                    <f:ajax execute="@form" render=":link :messages" />
+                </h:commandButton>
+            </h:form>
+        </c:if>
+    </h:panelGroup>
+    <h:messages id="messages" globalOnly="true" />
 </h:body>
 </html>

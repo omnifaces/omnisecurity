@@ -32,8 +32,9 @@ import org.omnifaces.security.internal.SecurePasswordContextValidator;
 import org.omnifaces.security.internal.SecurePasswordValidator;
 
 /**
- * Bean Validation constraint for a new password, after section 3.1.1.2 of NIST SP 800-63B rev 4, without composition rules such as a minimum of digits. It
- * normalizes the password to NFC, the same way {@link SecurityPasswords#hash(String)} does, and refuses it when:
+ * Bean Validation constraint for a new password, designed based on section 3.1.1.2 of NIST SP 800-63B rev 4, without composition rules such as a minimum of
+ * digits, capital letters or special characters. It normalizes the password to NFC, the same way {@link SecurityPasswords#hash(String)} does, and refuses it
+ * when:
  * <ul>
  * <li>it has fewer than {@link #min()} or more than {@link #max()} Unicode code points;</li>
  * <li>the entire password, without regard to case, is made of repeats, sequences, keyboard walks and common words, e.g. {@code passwordpassword},
@@ -117,7 +118,8 @@ public @interface SecurePassword {
 
     /**
      * Returns the words to refuse in addition to the common words, e.g. the name of the application or the company. They count also when
-     * {@link #rejectCommonWords()} is {@code false}.
+     * {@link #rejectCommonWords()} is {@code false}. They are base words, not a blocklist of breached passwords: add a constraint of your own for that, e.g. a
+     * check against a breach service.
      *
      * @return The words to refuse in addition to the common words. Defaults to none.
      */

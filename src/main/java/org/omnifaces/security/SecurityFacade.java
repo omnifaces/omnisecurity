@@ -35,8 +35,12 @@ import org.omnifaces.security.internal.UnverifiedLogin;
  * The {@code security} bean, for Faces pages, e.g.:
  *
  * <pre>
- * &lt;h:commandButton value="Login" action="#{security.login(loginForm.email, loginForm.password)}" /&gt;
- * &lt;h:commandButton value="Logout" action="#{security.logout}" /&gt;
+ * &lt;h:commandButton value="Login" action="#{security.login(loginForm.email, loginForm.password)}"&gt;
+ *     &lt;f:ajax execute="@form" render=":messages" /&gt;
+ * &lt;/h:commandButton&gt;
+ * &lt;h:commandButton value="Logout" action="#{security.logout}"&gt;
+ *     &lt;f:ajax /&gt;
+ * &lt;/h:commandButton&gt;
  * Hello, #{security.user.email}
  * </pre>
  *

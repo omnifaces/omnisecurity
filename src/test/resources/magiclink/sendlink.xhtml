@@ -13,7 +13,7 @@
 
 -->
 <!DOCTYPE html>
-<html xmlns:h="jakarta.faces.html">
+<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core">
 <h:head>
     <title>Send a magic link</title>
 </h:head>
@@ -22,7 +22,10 @@
         <h:inputText id="email" value="#{magicLinkForm.email}" />
         <h:message id="emailMessage" for="email" />
         <h:commandButton id="sendMagicLink" value="Send login link" action="#{security.sendMagicLink(magicLinkForm.email)}" />
+        <h:commandButton id="sendMagicLinkAjax" value="Send login link by ajax" action="#{security.sendMagicLink(magicLinkForm.email)}">
+            <f:ajax execute="@form" render=":messages" />
+        </h:commandButton>
     </h:form>
-    <h:messages globalOnly="true" />
+    <h:messages id="messages" globalOnly="true" />
 </h:body>
 </html>

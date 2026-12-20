@@ -1,8 +1,6 @@
-[![logo](https://raw.githubusercontent.com/omnifaces/omnisecurity/refs/heads/main/logo-96x96.png)](https://github.com/omnifaces/omnisecurity)
-
 # OmniSecurity
 
-Utilities which take the boilerplate out of [Jakarta Security](https://jakarta.ee/specifications/security/).
+Utilities on top of [Jakarta Security](https://jakarta.ee/specifications/security/).
 
 OmniSecurity builds on Jakarta Security and does not replace it.
 Your application keeps its own user entity and its own user service.
@@ -14,6 +12,27 @@ Nothing has been released yet.
 OmniSecurity 0.x for Java EE 7 was the precursor of [Soteria](https://github.com/eclipse-ee4j/soteria), the reference implementation of Jakarta Security.
 Its core concepts were standardized as JSR 375, later Jakarta Security, and the code moved on as Soteria.
 Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurity/tree/archive) branch.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Concepts](#concepts)
+- [Usage](#usage)
+  - [Configuration](#configuration)
+  - [Login](#login)
+  - [Password change](#password-change)
+  - [Password strength](#password-strength)
+  - [Logged-in sessions](#logged-in-sessions)
+  - [Remember me](#remember-me)
+  - [Links by mail](#links-by-mail)
+  - [Sign-up](#sign-up)
+  - [Email verification](#email-verification)
+  - [Password reset](#password-reset)
+  - [Magic link](#magic-link)
+  - [MFA](#mfa)
+  - [Rate limits](#rate-limits)
+- [Server configuration](#server-configuration)
+- [License](#license)
 
 ## Requirements
 
@@ -30,26 +49,28 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset, magic link and MFA settings; optional |
 | User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash; for MFA also the secret, and whether it is required |
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified; for MFA also change the secret and the last used time step |
+| Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | fully optional: hash and verify passwords by another algorithm than the built-in PBKDF2 |
+| Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Bean Validation of a password, based on NIST SP 800-63B; optional |
 | Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me, email verification, password reset, magic links and MFA |
 | Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, magic links and MFA |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
 | Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | fully optional: count attempts in a store which every node of a cluster shares, else each node counts in memory |
-| Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
-| Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Bean Validation of a password after NIST SP 800-63B; optional |
-| Login code without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links, MFA; for servlets, REST and filters |
 | Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
-
-To store a password, e.g. on sign-up, inject [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) and store `hash(password)` as the password hash.
+| Without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links, MFA; for servlets, REST and filters |
 
 ## Usage
+
+### Configuration
 
 Configure OmniSecurity by [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) on one class of your application.
 A second class with it fails the deployment.
 Every attribute has a default, see its javadoc.
 
 ```java
-@SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/")
+@SecurityConfig(
+    loginPage = "/login.xhtml",
+    landingPage = "/user/")
 public class ApplicationConfig {
 }
 ```
@@ -58,7 +79,9 @@ The attributes take EL expressions too, e.g. a landing page by role.
 Declare the role, by `<security-role>` in `web.xml` or by `@DeclareRoles`.
 
 ```java
-@SecurityConfig(loginPage = "/login.xhtml", landingPage = "#{request.isUserInRole('ADMIN') ? '/admin/' : '/user/'}")
+@SecurityConfig(
+    loginPage = "/login.xhtml",
+    landingPage = "#{request.isUserInRole('ADMIN') ? '/admin/' : '/user/'}")
 public class ApplicationConfig {
 }
 ```
@@ -73,18 +96,16 @@ Every string attribute takes these expressions:
 
 A `${...}` expression is resolved once, at the latest when your application starts, and cached in application scope, so a missing value fails the deployment.
 Use `#{...}` to evaluate it on every access instead.
-Only `beanName` takes no EL, neither `${bean.property}` nor `#{...}`, because CDI needs the name before any bean exists.
+Only `beanName` does not support EL, neither `${bean.property}` nor `#{...}`, because CDI needs the name before any bean exists.
 
 Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended table and JPA entity.
 Let your user service implement [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) so OmniSecurity can find users, change their password hashes, and mark their emails verified; its javadoc shows the recommended JPA service.
 
 Note: when using JPA, do not use `merge` to manage the user entity.
-The user which OmniSecurity passes to these methods may be stale: your application may change it beyond the control of OmniSecurity, and a password reset changes the password hash and then marks the email verified, with the same instance.
+The user which OmniSecurity passes to these methods may be stale: your application may have changed it beyond the control of OmniSecurity, and a password reset changes the password hash and marks the email verified, in the same instance, while they need to be updated separately.
 `merge` would write the stale state back, and undo those changes.
 Find the entity by its ID instead, and change only the asked column.
-In the token service, refer to the user by `getReference`.
-
-A login needs a verified email by default, see [Email verification](#email-verification).
+In the token service, refer to the user by `getReference`; the javadoc of [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) shows the recommended JPA service.
 
 Protect pages the usual way, e.g. in `web.xml`.
 A request for a protected page then goes to the login page.
@@ -101,11 +122,21 @@ A request for a protected page then goes to the login page.
 </security-constraint>
 ```
 
-With Faces, the OmniSecurity-provided `#{security}` bean does the login, the logout and the current user.
+### Login
+
+A login needs a verified email by default, see [Email verification](#email-verification).
+To start without mail, set `@SecurityConfig(emailVerificationRequired = "false")`.
+When your application never verifies emails, or does so before it stores the user, let `isEmailVerified()` of your user entity return `true`.
+
+<details open>
+<summary><b>Faces</b></summary>
+
+The OmniSecurity-provided `#{security}` bean does the login, the logout and the current user.
 After login, it returns to the page which asked for login, else to the landing page.
 A failed login shows the login failed message as a global `FacesMessage`.
 Every message which the `#{security}` bean shows is a setting of `@SecurityConfig`, e.g. `loginFailedMessage`.
 The `loginForm` is a `@Named @RequestScoped` bean of your application with `email` and `password` properties.
+For brevity, the Faces examples show all messages by one `<h:messages>`.
 
 ```xml
 <h:form>
@@ -115,27 +146,33 @@ The `loginForm` is a `@Named @RequestScoped` bean of your application with `emai
         <f:ajax execute="@form" render=":messages" />
     </h:commandButton>
 </h:form>
-<h:messages id="messages" globalOnly="true" />
+<h:messages id="messages" />
 ```
 
 ```xml
+<p>Logout #{security.user.email}</p>
 <h:form>
     <h:commandButton value="Logout" action="#{security.logout}">
         <f:ajax />
     </h:commandButton>
 </h:form>
-<p>#{security.user.email}</p>
 ```
 
 To give the bean another name, e.g. because your application has a `#{security}` bean of its own, set `@SecurityConfig(beanName)`.
+It does not support bean expressions such as `${bean.property}` or `#{bean.property}`, see [Configuration](#configuration).
 
 ```java
-@SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/", beanName = "sec")
+@SecurityConfig(…, beanName = "sec")
 public class ApplicationConfig {
 }
 ```
 
 Then use `#{sec.…}` instead of `#{security.…}`, e.g. `#{sec.user.email}`.
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
 
 Without Faces, e.g. in a servlet, inject [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java).
 It finds the current request and response itself, so call it from a filter, a servlet, a Jakarta REST resource, or code which they call on their thread.
@@ -157,7 +194,10 @@ public class LoginServlet extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-        if (!authenticator.loginAndRedirect(request.getParameter("email"), request.getParameter("password"))) {
+        var email = request.getParameter("email");
+        var password = request.getParameter("password");
+
+        if (!authenticator.loginAndRedirect(email, password)) {
             request.setAttribute("error", "Login failed.");
             request.getRequestDispatcher("/WEB-INF/login.jsp").forward(request, response);
         }
@@ -181,7 +221,13 @@ public class LogoutServlet extends HttpServlet {
 }
 ```
 
-A REST endpoint, which answers by status code and not by redirect, uses `login` instead: it returns the `AuthenticationStatus`.
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+A REST endpoint answers by status code and not by redirect.
+So it uses `login` of the injected [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java), which returns the `AuthenticationStatus`.
 Its `logout` logs out without redirect.
 
 ```java
@@ -212,28 +258,13 @@ public class LoginResource {
 
 A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless your application adds a mechanism which writes the response itself.
 
+</details>
+
 ### Password change
 
 A logged-in user changes the password by `changePassword(currentPassword, newPassword)`.
-`changePassword` of the `#{security}` bean shows `passwordChangedMessage`, or `passwordChangeFailedMessage` when the current password is wrong, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
-`changePassword` of `SecurityAuthenticator` returns whether it changed the password.
 Your user service must commit the new password hash by itself, so do not call it within a transaction of your own.
 Check the strength of the new password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one.
-The form below lets the user type the new password twice, and checks that both are equal by `<o:validateEqual>` of [OmniFaces](https://omnifaces.org).
-
-```xml
-<h:form>
-    <h:inputSecret id="currentPassword" value="#{changeForm.currentPassword}" required="true" />
-    <h:message for="currentPassword" />
-    <h:inputSecret id="newPassword" value="#{changeForm.newPassword}" required="true" />
-    <h:message for="newPassword" />
-    <h:inputSecret id="confirmPassword" required="true" />
-    <o:validateEqual components="newPassword confirmPassword" showMessageFor="confirmPassword" message="The new passwords are not equal." />
-    <h:message for="confirmPassword" />
-    <h:commandButton value="Change password" action="#{security.changePassword(changeForm.currentPassword, changeForm.newPassword)}" />
-</h:form>
-<h:messages globalOnly="true" />
-```
 
 It logs out every other login of the user: each other session on its next request, see [Logged-in sessions](#logged-in-sessions), and each remember me, except the one of the current device.
 It also forgets all magic links of the user.
@@ -241,15 +272,95 @@ The current session stays logged in, with a new session ID.
 With `@SecurityConfig(refreshLoginOnUserChange = "false")`, the other sessions stay logged in until they expire.
 It counts as a password login for the [rate limits](#rate-limits).
 
+<details open>
+<summary><b>Faces</b></summary>
+
+`changePassword` of the `#{security}` bean shows `passwordChangedMessage`, or `passwordChangeFailedMessage` when the current password is wrong, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
+The form below lets the user type the new password twice, and checks that both are equal by `<o:validateEqual>` of [OmniFaces](https://omnifaces.org).
+
+```xml
+<h:form>
+    <h:inputSecret id="currentPassword" value="#{changeForm.currentPassword}" required="true" />
+    <h:inputSecret id="newPassword" value="#{changeForm.newPassword}" required="true" />
+    <h:inputSecret id="confirmPassword" required="true" />
+    <o:validateEqual components="newPassword confirmPassword" showMessageFor="confirmPassword" message="The new passwords are not equal." />
+    <h:commandButton value="Change password" action="#{security.changePassword(changeForm.currentPassword, changeForm.newPassword)}">
+        <f:ajax execute="@form" render=":messages" />
+    </h:commandButton>
+</h:form>
+<h:messages id="messages" />
+```
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
+
+`changePassword` of `SecurityAuthenticator` returns whether it changed the password.
+It throws an exception when nobody is logged in, so protect the URL of the servlet, e.g. by the `/user/*` above.
+
+```java
+@WebServlet("/user/change-password")
+public class ChangePasswordServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.getRequestDispatcher("/WEB-INF/change-password.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var currentPassword = request.getParameter("currentPassword");
+        var newPassword = request.getParameter("newPassword"); // Validate it first, see "Password strength".
+        var changed = authenticator.changePassword(currentPassword, newPassword);
+        request.setAttribute("message", changed ? "Your password is changed." : "The current password is wrong.");
+        request.getRequestDispatcher("/WEB-INF/change-password.jsp").forward(request, response);
+    }
+}
+```
+
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+Protect the URL here as well, e.g. `/api/user/*` when `/api` is the `@ApplicationPath`.
+
+```java
+@Path("")
+@RequestScoped
+@Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+public class PasswordResource {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @POST
+    @Path("user/password")
+    public Response changePassword(
+        @FormParam("currentPassword") String currentPassword, @FormParam("newPassword") @NotNull @SecurePassword String newPassword
+    ) {
+        return authenticator.changePassword(currentPassword, newPassword)
+            ? Response.noContent().build()
+            : Response.status(Status.FORBIDDEN).build();
+    }
+}
+```
+
+</details>
+
 ### Password strength
 
-[`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) is a Bean Validation constraint for a new password, after section 3.1.1.2 of [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
-It has no composition rules, such as a minimum of digits, because NIST forbids them.
+[`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) is a Bean Validation constraint for a new password, designed based on section 3.1.1.2 of [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
+It has no composition rules, such as a minimum of digits, capital letters or special characters, because NIST forbids them.
 It refuses a password which:
 
 - has fewer than `min` Unicode code points, by default 8, or more than `max`, by default 64;
 - is made of repeats, sequences or keyboard walks on QWERTY, AZERTY, QWERTZ, ЙЦУКЕН or the numeric keypad, such as `passwordpassword`, `123456789`, `qwerty123456`, `azerty` or `789456123`, each switched by `rejectRepeats`, `rejectSequences` and `rejectKeyboardWalks`;
-- is made of common words in English, French, German, Dutch, Spanish, Portuguese, Italian, Russian, Ukrainian and Belarusian, such as `p4ssw0rd`, `Welcome2024!` or `iloveyoudragon`, switched by `rejectCommonWords`, and of the words of `additionalCommonWords`, such as the name of the application;
+- is made of common words in English, French, German, Dutch, Spanish, Portuguese, Italian, Russian, Ukrainian and Belarusian, such as `password`, `p4ssw0rd`, `Welcome2024!` or `iloveyoudragon`, switched by `rejectCommonWords`, and of the words of `additionalCommonWords`, such as the name of the application;
 - is made of the email of the logged-in user, or of the user of the password reset link in the request, or the part of that email before the `@`;
 - is made of the host of `@SecurityConfig(baseURL)`, or one of its labels but the last.
 
@@ -271,61 +382,20 @@ The default `min` of 8 is what NIST allows when the password is only one factor 
 Set `@SecurePassword(min = 15)` when the password is the only factor, as NIST requires.
 Use it on the forms which set a password: sign-up, password change and password reset, never on the login form.
 
-On sign-up, no user exists yet.
-Name the properties of the form whose values the password must not be made of by `@SecurePassword.Context` on the class, so that e.g. `Alice1985!` is refused for the name `Alice`.
-It reports the violation on the password property.
-
-```java
-@SecurePassword.Context(words = { "email", "name" })
-public class SignUpForm {
-
-    @NotNull @Email
-    private String email;
-
-    @NotNull
-    private String name;
-
-    @NotNull @SecurePassword
-    private String password;
-
-    // Getters and setters.
-}
-```
-
-In Faces, OmniFaces `<o:validateBean value="#{signUpBacking.form}">` runs it, anywhere in the form.
-It validates a copy of the form, so keep the form a plain object, held by a backing bean: on TomEE, the copy of a CDI bean is a copy of its proxy, whose getters fail.
-`<o:validateEqual>` checks the confirmation of the password.
-With `showMessageFor="@violating"`, the message of `<o:validateBean>` shows at the field which is wrong.
-Use an `<h:message>` per field, which shows only the first message: a password which is too short has the same message twice, once of the field and once of the form.
-
-```xml
-<h:form>
-    <h:inputText id="email" value="#{signUpBacking.form.email}" required="true" />
-    <h:message for="email" />
-    <h:inputText id="name" value="#{signUpBacking.form.name}" required="true" />
-    <h:message for="name" />
-    <h:inputSecret id="password" value="#{signUpBacking.form.password}" required="true" />
-    <h:message for="password" />
-    <h:inputSecret id="confirm" required="true" />
-    <h:message for="confirm" />
-    <o:validateEqual components="password confirm" message="Repeat the same password." showMessageFor="confirm" />
-    <o:validateBean value="#{signUpBacking.form}" showMessageFor="@violating" />
-    <h:commandButton value="Sign up" action="#{signUpBacking.signUp}" />
-</h:form>
-<h:messages globalOnly="true" />
-```
-
-Without OmniFaces, `<f:validateWholeBean>` runs it, after the inputs, with the context parameter `jakarta.faces.validator.ENABLE_VALIDATE_WHOLE_BEAN` set to `true` in `web.xml`.
-MyFaces skips it unless the constraint, `<f:validateWholeBean>` and an `<f:validateBean>` around the inputs share a validation group other than `Default`.
-
-Jakarta REST runs it by `@Valid`, e.g. on a `@BeanParam`.
-On TomEE, the resource must be a CDI bean, e.g. `@RequestScoped`, else it validates no constraint at all.
-
 NIST also asks to guide the user to a strong password.
 Say next to the field that a long phrase of several unrelated words works well, and let password managers fill it in: no `autocomplete="off"`, and no block on paste.
 
 OmniSecurity normalizes every password to NFC before hashing and verifying, so that the same characters typed on another device give the same hash.
 A `SecurityPasswordHasher` of your application gets the normalized password.
+
+The constraint runs as any other of Bean Validation:
+
+- Faces runs it on the property to which the input is bound.
+- In a servlet, run it by the injected `Validator`: `validator.validateValue(SignUpForm.class, "password", password)`.
+- Jakarta REST runs it on a parameter: `@FormParam("password") @NotNull @SecurePassword String password`.
+  On TomEE, the resource must be a CDI bean, e.g. `@RequestScoped`, else it validates no constraint at all.
+
+[Sign-up](#sign-up) shows an entire form, whose password must not be made of the other values of the form either.
 
 ### Logged-in sessions
 
@@ -341,14 +411,7 @@ With `@SecurityConfig(refreshLoginOnUserChange = "false")`, a session keeps the 
 ### Remember me
 
 A login with remember me lasts beyond the session.
-Pass the value of a checkbox as `rememberMe`.
-
-```xml
-<h:selectBooleanCheckbox value="#{loginForm.rememberMe}" />
-<h:commandButton value="Login" action="#{security.login(loginForm.email, loginForm.password, loginForm.rememberMe)}" />
-```
-
-Without Faces, it is `loginAndRedirect(email, password, rememberMe)` or `login(email, password, rememberMe)` on the injected `SecurityAuthenticator`.
+Pass the value of a checkbox as `rememberMe`, see the examples below.
 
 OmniSecurity then sets a cookie with a random token, and stores the hash of the token by the [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) of your application.
 When the session expired, the cookie logs in again.
@@ -362,7 +425,7 @@ A login with remember me lasts 30 days by default.
 Configure it by `@SecurityConfig(rememberMeMaxAge)`, as `java.time.Duration` takes it, from one day to one year, e.g. 14 days.
 
 ```java
-@SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/", rememberMeMaxAge = "P14D")
+@SecurityConfig(…, rememberMeMaxAge = "P14D")
 public class ApplicationConfig {
 }
 ```
@@ -380,6 +443,47 @@ The cookie is `JREMEMBERMEID`, `HttpOnly`, and `Secure` on a secure request.
 Behind a proxy which terminates TLS, configure the server to take the forwarded protocol, else the cookie goes out without `Secure`.
 Jakarta Security offers no `SameSite` for it, so the default of the browser applies.
 
+<details open>
+<summary><b>Faces</b></summary>
+
+```xml
+<h:selectBooleanCheckbox value="#{loginForm.rememberMe}" />
+<h:commandButton value="Login" action="#{security.login(loginForm.email, loginForm.password, loginForm.rememberMe)}">
+    <f:ajax execute="@form" render=":messages" />
+</h:commandButton>
+```
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
+
+In the `doPost` of the `LoginServlet` above, pass it to `loginAndRedirect`.
+A checkbox which is not checked sends no parameter.
+
+```java
+var email = request.getParameter("email");
+var password = request.getParameter("password");
+var rememberMe = request.getParameter("rememberMe") != null;
+
+if (!authenticator.loginAndRedirect(email, password, rememberMe)) {
+```
+
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+In the `LoginResource` above, pass it to `login`.
+The client sends `rememberMe=true`, and must keep the cookies.
+
+```java
+public Response login(@FormParam("email") String email, @FormParam("password") String password, @FormParam("rememberMe") boolean rememberMe) {
+    return authenticator.login(email, password, rememberMe) == AuthenticationStatus.SUCCESS
+```
+
+</details>
+
 ### Links by mail
 
 Email verification, password reset and magic links are links with a one-time token, which OmniSecurity mails to the user.
@@ -388,7 +492,7 @@ OmniSecurity builds the links from it, never from the request.
 Use `https` in production, because a link proves control of the email, and a magic link logs in; `http` on a host which is not local logs a warning.
 
 ```java
-@SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/", baseURL = "https://example.com")
+@SecurityConfig(…, baseURL = "https://example.com")
 public class ApplicationConfig {
 }
 ```
@@ -432,7 +536,126 @@ When the page has a request parameter `token` of its own, configure another name
 The page gets `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
 It also forbids any page, also of your application itself, to show it in a frame, so that its button cannot be clicked through a disguise.
 A link works once, and only for the email it was sent to, so a link which was sent to an earlier email no longer works.
-The page examples below use `c` for the namespace `jakarta.tags.core`.
+The Faces examples below use `c` for the namespace `jakarta.tags.core`.
+The button on the page of a link also updates the `<h:panelGroup>` around the form, so that the page tells when the link was used up in the meantime.
+The JSP of a servlet example sends the token back by a hidden input, which escapes it: `<input type="hidden" name="token" value="${fn:escapeXml(param.token)}" />`.
+For REST, a script in the page of the link posts the token to the endpoint.
+
+### Sign-up
+
+The sign-up is up to your application: store the user yourself, and use OmniSecurity to hash the password and verify the email.
+Inject [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) and store `hash(password)` as the password hash, never the password itself.
+
+Store the user with an unverified email, commit, and then send the link by `sendEmailVerification(email)`, see [Email verification](#email-verification).
+Until the user verified the email, a login fails by default.
+
+Check the strength of the password by [`@SecurePassword`](#password-strength).
+No user exists yet, so name the properties of the form whose values the password must not be made of by `@SecurePassword.Context` on the class, so that e.g. `Alice1985!` is refused for the name `Alice`.
+It reports the violation on the password property.
+
+```java
+@SecurePassword.Context(words = { "email", "name" })
+public class SignUpForm {
+
+    @NotNull @Email
+    private String email;
+
+    @NotNull
+    private String name;
+
+    @NotNull @SecurePassword
+    private String password;
+
+    // Getters and setters.
+}
+```
+
+<details open>
+<summary><b>Faces</b></summary>
+
+OmniFaces `<o:validateBean value="#{signUpBacking.form}">` validates the entire form, anywhere in the `<h:form>`.
+It validates a copy of the form, so keep the form a plain object, held by a backing bean: on TomEE, the copy of a CDI bean is a copy of its proxy, whose getters fail.
+`<o:validateEqual>` checks the confirmation of the password.
+With `showMessageFor="@violating"`, the message of `<o:validateBean>` belongs to the field which is wrong, so an `<h:message>` of that field can show it.
+A password which is too short has the same message twice, once of the field and once of the form: `<h:messages>` shows both, an `<h:message>` per field only the first.
+
+```xml
+<h:form>
+    <h:inputText id="email" value="#{signUpBacking.form.email}" required="true" />
+    <h:inputText id="name" value="#{signUpBacking.form.name}" required="true" />
+    <h:inputSecret id="password" value="#{signUpBacking.form.password}" required="true" />
+    <h:inputSecret id="confirm" required="true" />
+    <o:validateEqual components="password confirm" message="Repeat the same password." showMessageFor="confirm" />
+    <o:validateBean value="#{signUpBacking.form}" showMessageFor="@violating" />
+    <h:commandButton value="Sign up" action="#{signUpBacking.signUp}">
+        <f:ajax execute="@form" render=":messages" />
+    </h:commandButton>
+</h:form>
+<h:messages id="messages" />
+```
+
+Without OmniFaces, `<f:validateWholeBean>` validates it, after the inputs, with the context parameter `jakarta.faces.validator.ENABLE_VALIDATE_WHOLE_BEAN` set to `true` in `web.xml`.
+MyFaces skips it unless the constraint, `<f:validateWholeBean>` and an `<f:validateBean>` around the inputs share a validation group other than `Default`.
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
+
+Validate the form by the `Validator` of Bean Validation.
+
+```java
+@WebServlet("/signup")
+public class SignUpServlet extends HttpServlet {
+
+    @Inject
+    private Validator validator;
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var form = new SignUpForm();
+        form.setEmail(request.getParameter("email"));
+        form.setName(request.getParameter("name"));
+        form.setPassword(request.getParameter("password"));
+        var violations = validator.validate(form);
+
+        if (!violations.isEmpty()) {
+            request.setAttribute("violations", violations);
+            request.getRequestDispatcher("/WEB-INF/signup.jsp").forward(request, response);
+            return;
+        }
+
+        // Store the user, and then send the verification link.
+    }
+}
+```
+
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+Jakarta REST validates the form by `@Valid`, e.g. on a `@BeanParam`, and answers a violation by status 400.
+The fields of `SignUpForm` then also have `@FormParam`.
+
+```java
+@Path("")
+@RequestScoped
+public class SignUpResource {
+
+    @POST
+    @Path("signup")
+    @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+    public Response signUp(@Valid @BeanParam SignUpForm form) {
+        // Store the user, and then send the verification link.
+        return Response.noContent().build();
+    }
+}
+```
+
+On TomEE, the resource must be a CDI bean, e.g. `@RequestScoped`, else it validates no constraint at all.
+
+</details>
 
 ### Email verification
 
@@ -445,45 +668,150 @@ With `@SecurityConfig(emailVerificationRequired = "false")`, the logins do not c
 
 Store the user unverified on sign-up, commit, and then send the link by `sendEmailVerification(email)` of the `#{security}` bean or of the injected `SecurityAuthenticator`.
 It sends nothing for an unknown email, or one which is verified already, and shows the same message, `emailVerificationSentMessage`, in every case, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
-A form with this button also lets the user ask for a new link.
-
-```xml
-<h:form>
-    <h:inputText id="email" value="#{signUpForm.email}" />
-    <h:commandButton value="Send verification link" action="#{security.sendEmailVerification(signUpForm.email)}" />
-</h:form>
-<h:messages globalOnly="true" />
-```
 
 The link opens the page of `@SecurityConfig(emailVerificationPage)`, by default the login page, with the token as request parameter `token`.
 Configure a page of its own, e.g. `/verify.xhtml`, when the login page also handles another kind of link, so that each page tells about its own link.
 A button on that page verifies the email, so that a mail scanner which opens the link does not use it up.
 It neither logs in nor logs out: whoever signed up chose the password, so the link only proves that the user controls the email.
 `@SecurityConfig(emailVerificationAutoLogin = "true")` lets it log in as well, but that is discouraged: whoever signed up with the email of another person would get that person logged in to an account of which they know the password, and the login would skip the login form, with any second factor of your application there.
-On success, `verifyEmail(token)` redirects to the login page, or, when the caller is logged in, to the page which needed login, else the landing page, and shows `emailVerifiedMessage` there.
-`getEmailVerificationUser(token)` tells whose email the link verifies, without using it up, or `null` when the link is used or expired.
-
-```xml
-<c:set var="verificationUser" value="#{security.getEmailVerificationUser(param.token)}" scope="request" />
-<c:if test="#{not empty param.token and empty verificationUser}">
-    <p>This verification link is used or expired.</p>
-</c:if>
-<c:if test="#{not empty verificationUser}">
-    <h:form>
-        <p>Did you sign up with #{verificationUser.email}? Then verify your email. Else ignore this link.</p>
-        <input type="hidden" name="token" value="#{param.token}" />
-        <h:commandButton value="Verify" action="#{security.verifyEmail(param.token)}" />
-    </h:form>
-</c:if>
-<h:messages globalOnly="true" />
-```
-
-Without Faces, `verifyEmail(token)` of `SecurityAuthenticator` returns whether it verified the email, and `getEmailVerificationUser(token)` returns an `Optional`.
+`getEmailVerificationUser(token)` tells whose email the link verifies, without using it up: `null` by the `#{security}` bean, or an empty `Optional` by `SecurityAuthenticator`, when the link is used or expired.
 
 A link works for one day by default: configure it by `@SecurityConfig(emailVerificationMaxAge)`, from one minute to seven days.
 When the email of a user changes, let `isEmailVerified()` return `false` again, and send a new link.
 A link which was sent to the old email no longer works.
 Until the new email is verified, the user cannot log in, also not by a remember me cookie.
+
+<details open>
+<summary><b>Faces</b></summary>
+
+A form with this button also lets the user ask for a new link.
+
+```xml
+<h:form>
+    <h:inputText id="email" value="#{signUpForm.email}" />
+    <h:commandButton value="Send verification link" action="#{security.sendEmailVerification(signUpForm.email)}">
+        <f:ajax execute="@form" render=":messages" />
+    </h:commandButton>
+</h:form>
+<h:messages id="messages" />
+```
+
+The page of the link has a button which verifies.
+On success, `verifyEmail(token)` of the `#{security}` bean redirects to the login page, or, when the caller is logged in, to the page which needed login, else the landing page, and shows `emailVerifiedMessage` there.
+
+```xml
+<c:set var="verificationUser" value="#{security.getEmailVerificationUser(param.token)}" scope="request" />
+<h:panelGroup id="link" layout="block">
+    <c:if test="#{not empty param.token and empty verificationUser}">
+        <p>This verification link is used or expired.</p>
+    </c:if>
+    <c:if test="#{not empty verificationUser}">
+        <h:form>
+            <p>Did you sign up with #{verificationUser.email}? Then verify your email. Else ignore this link.</p>
+            <input type="hidden" name="token" value="#{param.token}" />
+            <h:commandButton value="Verify" action="#{security.verifyEmail(param.token)}">
+                <f:ajax execute="@form" render=":link :messages" />
+            </h:commandButton>
+        </h:form>
+    </c:if>
+</h:panelGroup>
+<h:messages id="messages" />
+```
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
+
+This servlet sends a new link.
+The `send...` method returns `false` only when a rate limit refuses it, so the answer does not tell whether the email is registered.
+
+```java
+@WebServlet("/send-verification")
+public class SendVerificationServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.getRequestDispatcher("/WEB-INF/send-verification.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var email = request.getParameter("email");
+        var sent = authenticator.sendEmailVerification(email);
+        request.setAttribute("message", sent ? "When the email is registered and not verified yet, a verification link is on its way." : "Too many attempts. Try again later.");
+        request.getRequestDispatcher("/WEB-INF/send-verification.jsp").forward(request, response);
+    }
+}
+```
+
+This servlet is the page of the link, by `@SecurityConfig(emailVerificationPage = "/verify")`.
+`verifyEmail(token)` returns whether it verified the email.
+
+```java
+@WebServlet("/verify")
+public class VerifyServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var token = request.getParameter("token");
+        request.setAttribute("user", authenticator.getEmailVerificationUser(token).orElse(null));
+        request.getRequestDispatcher("/WEB-INF/verify.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var token = request.getParameter("token");
+
+        if (authenticator.verifyEmail(token)) {
+            response.sendRedirect(request.getContextPath() + "/login");
+        }
+        else {
+            doGet(request, response);
+        }
+    }
+}
+```
+
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+```java
+@Path("")
+@RequestScoped
+@Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+public class EmailVerificationResource {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @POST
+    @Path("send-verification")
+    public Response send(@FormParam("email") String email) {
+        return authenticator.sendEmailVerification(email)
+            ? Response.accepted().build()
+            : Response.status(Status.TOO_MANY_REQUESTS).build();
+    }
+
+    @POST
+    @Path("verify")
+    public Response verify(@FormParam("token") String token) {
+        return authenticator.verifyEmail(token)
+            ? Response.noContent().build()
+            : Response.status(Status.BAD_REQUEST).build();
+    }
+}
+```
+
+</details>
 
 ### Password reset
 
@@ -492,95 +820,167 @@ Send it by `sendPasswordReset(email)` of the `#{security}` bean or of the inject
 It sends nothing for an unknown email, and shows the same message, `passwordResetSentMessage`, in every case, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
 It goes also to a user whose email is not verified: that is how such a user recovers.
 
-```xml
-<h:form>
-    <h:inputText id="email" value="#{forgotForm.email}" />
-    <h:commandButton value="Send password reset link" action="#{security.sendPasswordReset(forgotForm.email)}" />
-</h:form>
-<h:messages globalOnly="true" />
-```
-
 The link opens the page of `@SecurityConfig(passwordResetPage)`, by default the login page, with the token as request parameter `token`.
 Configure a page of its own, e.g. `/reset.xhtml`.
 A form on that page sets the new password by `resetPassword(token, newPassword)`.
 Check the strength of the password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one.
-`getPasswordResetUser(token)` tells whose password the link resets, without using it up, or `null` when the link is used or expired.
-
-```xml
-<c:set var="resetUser" value="#{security.getPasswordResetUser(param.token)}" scope="request" />
-<c:if test="#{not empty param.token and empty resetUser}">
-    <p>This password reset link is used or expired.</p>
-</c:if>
-<c:if test="#{not empty resetUser}">
-    <h:form>
-        <p>Set a new password for #{resetUser.email}.</p>
-        <input type="hidden" name="token" value="#{param.token}" />
-        <h:inputSecret id="password" value="#{resetForm.password}" required="true" />
-        <h:message for="password" />
-        <h:commandButton value="Reset" action="#{security.resetPassword(param.token, resetForm.password)}" />
-    </h:form>
-</c:if>
-<h:messages globalOnly="true" />
-```
+`getPasswordResetUser(token)` tells whose password the link resets, without using it up: `null` by the `#{security}` bean, or an empty `Optional` by `SecurityAuthenticator`, when the link is used or expired.
 
 On success, `resetPassword` stores the hash of the new password by `updatePasswordHash`, and marks the email verified, because the link proves that the user controls it.
 It forgets every login with remember me of the user, and its magic links.
-It does not log in, as the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) advises: it redirects to the login page, or, when the caller is logged in, to the page which needed login, else the landing page, and shows `passwordResetMessage` there.
-A caller who is logged in as the user is logged out at once, and so goes to the login page.
+It does not log in, as the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) advises.
+A caller who is logged in as the user is logged out at once.
 The user then logs in with the new password, which also lets the browser offer to save it.
 `@SecurityConfig(passwordResetAutoLogin = "true")` lets it log in as well, but that is discouraged: the login would skip the login form, with any second factor of your application there, so whoever can read the mail could take over the account.
 Every session of the user is logged out on its next request, see [Logged-in sessions](#logged-in-sessions).
 
-Without Faces, `resetPassword(token, newPassword)` of `SecurityAuthenticator` returns whether it reset the password, and `getPasswordResetUser(token)` returns an `Optional`.
-
 A link works for one hour by default: configure it by `@SecurityConfig(passwordResetMaxAge)`, from one minute to one day.
+
+<details open>
+<summary><b>Faces</b></summary>
+
+This form sends the link.
+
+```xml
+<h:form>
+    <h:inputText id="email" value="#{forgotForm.email}" />
+    <h:commandButton value="Send password reset link" action="#{security.sendPasswordReset(forgotForm.email)}">
+        <f:ajax execute="@form" render=":messages" />
+    </h:commandButton>
+</h:form>
+<h:messages id="messages" />
+```
+
+The page of the link has a form which sets the new password.
+On success, `resetPassword` of the `#{security}` bean redirects to the login page, or, when another user is logged in, to the page which needed login, else the landing page, and shows `passwordResetMessage` there.
+
+```xml
+<c:set var="resetUser" value="#{security.getPasswordResetUser(param.token)}" scope="request" />
+<h:panelGroup id="link" layout="block">
+    <c:if test="#{not empty param.token and empty resetUser}">
+        <p>This password reset link is used or expired.</p>
+    </c:if>
+    <c:if test="#{not empty resetUser}">
+        <h:form>
+            <p>Set a new password for #{resetUser.email}.</p>
+            <input type="hidden" name="token" value="#{param.token}" />
+            <h:inputSecret id="password" value="#{resetForm.password}" required="true" />
+            <h:commandButton value="Reset" action="#{security.resetPassword(param.token, resetForm.password)}">
+                <f:ajax execute="@form" render=":link :messages" />
+            </h:commandButton>
+        </h:form>
+    </c:if>
+</h:panelGroup>
+<h:messages id="messages" />
+```
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
+
+This servlet sends the link.
+The `send...` method returns `false` only when a rate limit refuses it, so the answer does not tell whether the email is registered.
+
+```java
+@WebServlet("/forgot-password")
+public class ForgotPasswordServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.getRequestDispatcher("/WEB-INF/forgot-password.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var email = request.getParameter("email");
+        var sent = authenticator.sendPasswordReset(email);
+        request.setAttribute("message", sent ? "When the email is registered, a password reset link is on its way." : "Too many attempts. Try again later.");
+        request.getRequestDispatcher("/WEB-INF/forgot-password.jsp").forward(request, response);
+    }
+}
+```
+
+This servlet is the page of the link, by `@SecurityConfig(passwordResetPage = "/reset-password")`.
+`resetPassword(token, newPassword)` returns whether it reset the password.
+
+```java
+@WebServlet("/reset-password")
+public class ResetPasswordServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var token = request.getParameter("token");
+        request.setAttribute("user", authenticator.getPasswordResetUser(token).orElse(null));
+        request.getRequestDispatcher("/WEB-INF/reset-password.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var password = request.getParameter("password"); // Validate it first, see "Password strength".
+        var token = request.getParameter("token");
+
+        if (authenticator.resetPassword(token, password)) {
+            response.sendRedirect(request.getContextPath() + "/login");
+        }
+        else {
+            doGet(request, response);
+        }
+    }
+}
+```
+
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+```java
+@Path("")
+@RequestScoped
+@Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+public class PasswordResetResource {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @POST
+    @Path("forgot-password")
+    public Response send(@FormParam("email") String email) {
+        return authenticator.sendPasswordReset(email)
+            ? Response.accepted().build()
+            : Response.status(Status.TOO_MANY_REQUESTS).build();
+    }
+
+    @POST
+    @Path("reset-password")
+    public Response reset(@FormParam("token") String token, @FormParam("password") @NotNull @SecurePassword String password) {
+        return authenticator.resetPassword(token, password)
+            ? Response.noContent().build()
+            : Response.status(Status.BAD_REQUEST).build();
+    }
+}
+```
+
+</details>
 
 ### Magic link
 
 A magic link logs in without password.
-The `#{security}` bean sends it by `sendMagicLink(email)`, and shows `magicLinkSentMessage`, whether the email is registered or not, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
-
-```xml
-<h:form id="magicLink">
-    <h:inputText id="email" value="#{loginForm.email}" />
-    <h:message for="email" />
-    <h:commandButton id="sendMagicLink" value="Send login link" action="#{security.sendMagicLink(loginForm.email)}" />
-</h:form>
-<h:messages globalOnly="true" />
-```
-
-The `loginForm` validates the email itself, e.g. by `@NotBlank @Email` on its `email` property.
-A message about its format tells nothing about whether the email is registered.
-
-Without Faces, it is `sendMagicLink(email)` on the injected `SecurityAuthenticator`.
+Send it by `sendMagicLink(email)` of the `#{security}` bean or of the injected `SecurityAuthenticator`.
+The bean shows `magicLinkSentMessage`, whether the email is registered or not, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
 
 The link opens the page of `@SecurityConfig(magicLinkPage)`, by default the login page, with the token as request parameter `token`.
 A button on that page logs in by it, so that a mail scanner which opens the link does not use it up.
-On failure, `loginByMagicLink(token)` shows the login failed message.
-It logs out a caller who is logged in already first, as the login by password does; a link which is used or expired leaves the login alone, unless it is used up at the same time.
-`getMagicLinkUser(token)` of the `#{security}` bean tells whom the link logs in, without using it up, or `null` when the link is used or expired.
+A caller who is logged in already is logged out first, as by the login by password; a link which is used or expired leaves the login alone, unless it is used up at the same time.
+`getMagicLinkUser(token)` tells whom the link logs in, without using it up: `null` by the `#{security}` bean, or an empty `Optional` by `SecurityAuthenticator`, when the link is used or expired.
 So the page can tell a used link apart, and tell a caller who is logged in already as whom the link logs in.
-On the example page below, a link which is used up between showing the page and clicking the button logs nobody in, and shows "used or expired".
-
-```xml
-<c:set var="linkUser" value="#{security.getMagicLinkUser(param.token)}" scope="request" />
-<c:if test="#{not empty param.token and empty linkUser}">
-    <p>This login link is used or expired.</p>
-</c:if>
-<c:if test="#{not empty linkUser}">
-    <h:form>
-        <c:if test="#{not empty security.user}">
-            <p>You are logged in as #{security.user.email}. Logging in logs you out first.</p>
-        </c:if>
-        <p>Log in as #{linkUser.email}?</p>
-        <input type="hidden" name="token" value="#{param.token}" />
-        <h:commandButton value="Login" action="#{security.loginByMagicLink(param.token)}" />
-    </h:form>
-</c:if>
-<h:messages globalOnly="true" />
-```
-
-Without Faces, it is `loginByMagicLinkAndRedirect(token)` or `loginByMagicLink(token)` on the injected `SecurityAuthenticator`, and `getMagicLinkUser(token)` returns an `Optional`.
 
 With `@SecurityConfig(magicLinkAutoLogin = "true")`, opening the link logs in by itself, and redirects as the login does.
 A caller who is logged in already is logged out first; with an invalid token, the page renders, and the caller stays logged in, unless the same link is used up at the same time.
@@ -591,6 +991,141 @@ And one click on a link which an attacker sends, to the account of the attacker,
 A link works for 15 minutes by default: configure it by `@SecurityConfig(magicLinkMaxAge)`, from one minute to one day.
 It logs in without remember me.
 With `@SecurityConfig(emailVerificationRequired)`, `true` by default, a user whose email is not verified gets no magic link, and cannot log in by one, see [Email verification](#email-verification).
+
+<details open>
+<summary><b>Faces</b></summary>
+
+This form sends the link.
+The `loginForm` validates the email itself, e.g. by `@NotBlank @Email` on its `email` property.
+A message about its format tells nothing about whether the email is registered.
+
+```xml
+<h:form id="magicLink">
+    <h:inputText id="email" value="#{loginForm.email}" />
+    <h:commandButton id="sendMagicLink" value="Send login link" action="#{security.sendMagicLink(loginForm.email)}">
+        <f:ajax execute="@form" render=":messages" />
+    </h:commandButton>
+</h:form>
+<h:messages id="messages" />
+```
+
+The page of the link has a button which logs in.
+On failure, `loginByMagicLink(token)` shows the login failed message.
+A link which is used up between showing the page and clicking the button logs nobody in, and shows "used or expired".
+
+```xml
+<c:set var="linkUser" value="#{security.getMagicLinkUser(param.token)}" scope="request" />
+<h:panelGroup id="link" layout="block">
+    <c:if test="#{not empty param.token and empty linkUser}">
+        <p>This login link is used or expired.</p>
+    </c:if>
+    <c:if test="#{not empty linkUser}">
+        <h:form>
+            <c:if test="#{not empty security.user}">
+                <p>You are logged in as #{security.user.email}. Logging in logs you out first.</p>
+            </c:if>
+            <p>Log in as #{linkUser.email}?</p>
+            <input type="hidden" name="token" value="#{param.token}" />
+            <h:commandButton value="Login" action="#{security.loginByMagicLink(param.token)}">
+                <f:ajax execute="@form" render=":link :messages" />
+            </h:commandButton>
+        </h:form>
+    </c:if>
+</h:panelGroup>
+<h:messages id="messages" />
+```
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
+
+This servlet sends the link.
+The `send...` method returns `false` only when a rate limit refuses it, so the answer does not tell whether the email is registered.
+
+```java
+@WebServlet("/send-magic-link")
+public class SendMagicLinkServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.getRequestDispatcher("/WEB-INF/send-magic-link.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var email = request.getParameter("email");
+        var sent = authenticator.sendMagicLink(email);
+        request.setAttribute("message", sent ? "When the email is registered, a login link is on its way." : "Too many attempts. Try again later.");
+        request.getRequestDispatcher("/WEB-INF/send-magic-link.jsp").forward(request, response);
+    }
+}
+```
+
+This servlet is the page of the link, by `@SecurityConfig(magicLinkPage = "/magic-link")`.
+`loginByMagicLinkAndRedirect(token)` redirects as `loginAndRedirect` does.
+
+```java
+@WebServlet("/magic-link")
+public class MagicLinkServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var token = request.getParameter("token");
+        request.setAttribute("user", authenticator.getMagicLinkUser(token).orElse(null));
+        request.getRequestDispatcher("/WEB-INF/magic-link.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var token = request.getParameter("token");
+
+        if (!authenticator.loginByMagicLinkAndRedirect(token)) {
+            doGet(request, response);
+        }
+    }
+}
+```
+
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+```java
+@Path("")
+@RequestScoped
+@Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+public class MagicLinkResource {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @POST
+    @Path("send-magic-link")
+    public Response send(@FormParam("email") String email) {
+        return authenticator.sendMagicLink(email)
+            ? Response.accepted().build()
+            : Response.status(Status.TOO_MANY_REQUESTS).build();
+    }
+
+    @POST
+    @Path("magic-link")
+    public Response login(@FormParam("token") String token) {
+        return authenticator.loginByMagicLink(token) == AuthenticationStatus.SUCCESS
+            ? Response.noContent().build()
+            : Response.status(Status.UNAUTHORIZED).build();
+    }
+}
+```
+
+</details>
 
 ### MFA
 
@@ -628,7 +1163,7 @@ OmniSecurity encrypts it, so that a leaked database does not leak it, and your u
 MFA needs a key for that: 32 random bytes as Base64, e.g. of `openssl rand -base64 32`.
 
 ```java
-@SecurityConfig(totpSecretKey = "${config:totp.key}")
+@SecurityConfig(…, totpSecretKey = "${config:totp.key}")
 ```
 
 Keep the key out of the database and the source code, and make a backup of it.
@@ -638,79 +1173,129 @@ With another key, the stored secrets cannot be decrypted any more: a code of the
 
 After the password or the magic link, OmniSecurity goes to the page of `@SecurityConfig(mfaPage)`, by default the login page.
 Nobody is logged in yet: the login waits in the session, for 10 minutes by default, see `@SecurityConfig(mfaMaxAge)`.
-Let the page ask for the code when `#{security.mfaPending}`.
-A recovery code goes in the same field.
+A recovery code goes in the same field as a code of the app.
 After the code, it returns to the page which asked for login, as any login does.
-
-```xml
-<c:if test="#{security.mfaPending}">
-    <h:form>
-        <h:inputText value="#{loginForm.code}" autocomplete="one-time-code" />
-        <h:commandButton value="Login" action="#{security.loginByCode(loginForm.code)}" />
-    </h:form>
-</c:if>
-<h:messages globalOnly="true" />
-```
 
 The codes have a limit of their own, `@SecurityConfig(mfaRateLimit)`, see [Rate limits](#rate-limits).
 It slows down guessing, but does not turn MFA off after a number of failures, as NIST SP 800-63B-4 asks after 100 in a row.
 Whoever knows the password can use it up, and so keep the user out; a password reset ends that.
 
+<details open>
+<summary><b>Faces</b></summary>
+
+Let the page ask for the code when `#{security.mfaPending}`.
+
+```xml
+<c:if test="#{security.mfaPending}">
+    <h:form>
+        <h:inputText value="#{loginForm.code}" autocomplete="one-time-code" />
+        <h:commandButton value="Login" action="#{security.loginByCode(loginForm.code)}">
+            <f:ajax execute="@form" render=":messages" />
+        </h:commandButton>
+    </h:form>
+</c:if>
+<h:messages id="messages" />
+```
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
+
+`loginAndRedirect` and `loginByMagicLinkAndRedirect` go to the page of `@SecurityConfig(mfaPage)` as well.
+This servlet is that page, by `@SecurityConfig(mfaPage = "/mfa")`: it asks for the code, or offers the setup to a user who must have MFA.
+Its JSP shows the `setup` as QR code, or else the field for the code; once there are `recoveryCodes`, it shows those, and a link to `continueURL`.
+
+```java
+@WebServlet("/mfa")
+public class MfaServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.setAttribute("setup", authenticator.getTotpSetup().orElse(null));
+        request.getRequestDispatcher("/WEB-INF/mfa.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var code = request.getParameter("code");
+
+        if (authenticator.isMfaSetupPending()) {
+            var recoveryCodes = authenticator.enableMfa(code);
+
+            if (!recoveryCodes.isEmpty()) {
+                request.setAttribute("recoveryCodes", recoveryCodes);
+                request.setAttribute("continueURL", authenticator.consumeContinueURL());
+                request.getRequestDispatcher("/WEB-INF/mfa.jsp").forward(request, response);
+                return;
+            }
+        }
+        else if (authenticator.loginByCodeAndRedirect(code)) {
+            return;
+        }
+
+        request.setAttribute("error", "The code is wrong or expired.");
+        doGet(request, response);
+    }
+}
+```
+
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+`login` and `loginByMagicLink` return `SEND_FAILURE` while the login waits for its second step.
+`isMfaPending()` then tells that a code is needed, and `isMfaSetupPending()` that the user must set up MFA first.
+The login waits in the session, so the client must keep the session cookie.
+This resource takes the place of the `LoginResource` of [Login](#login), and answers status 401 with the next step.
+
+```java
+@Path("")
+@RequestScoped
+@Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+public class MfaLoginResource {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @POST
+    @Path("login")
+    public Response login(@FormParam("email") String email, @FormParam("password") String password) {
+        return respond(authenticator.login(email, password));
+    }
+
+    @POST
+    @Path("login/code")
+    public Response loginByCode(@FormParam("code") String code) {
+        return respond(authenticator.loginByCode(code));
+    }
+
+    private Response respond(AuthenticationStatus status) {
+        if (status == AuthenticationStatus.SUCCESS) {
+            return Response.noContent().build();
+        }
+
+        var next = authenticator.isMfaPending() ? "code" : authenticator.isMfaSetupPending() ? "setup" : "login";
+        return Response.status(Status.UNAUTHORIZED).type(MediaType.TEXT_PLAIN).entity(next).build();
+    }
+}
+```
+
+</details>
+
 #### Turn MFA on and off
 
 On a page for logged-in users, let the user turn MFA on and off for their own login.
-`#{security.totpSetup}` has the `uri` to scan and the `secret` to type.
-Draw the QR code of the `uri` yourself, by a JavaScript library in the page, as below, or by a library on the server.
+The setup has a `uri` to scan and a `secret` to type.
+Draw the QR code of the `uri` yourself, by a JavaScript library in the page, as the Faces example does, or by a library on the server.
 Never send it to a web service which draws QR codes, because it holds the secret.
-`<p:barcode type="qr">` of PrimeFaces is not recommended either: it keeps the `uri`, and so the secret, in the HTTP session, where it stays until the session ends.
 
-```xml
-<h:form>
-    <ui:fragment rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
-        <div class="qrcode" data-uri="#{security.totpSetup.uri}"></div>
-        <p>Or type this key: #{security.totpSetup.secret}</p>
-        <h:inputSecret value="#{mfaForm.password}" />
-        <h:inputText value="#{mfaForm.enableCode}" autocomplete="one-time-code" />
-        <h:commandButton value="Turn on" action="#{security.enableMfa(mfaForm.password, mfaForm.enableCode)}" />
-    </ui:fragment>
-    <ui:fragment rendered="#{security.mfaEnabled}">
-        <h:inputText value="#{mfaForm.code}" autocomplete="one-time-code" />
-        <h:commandButton value="Turn off" action="#{security.disableMfa(mfaForm.code)}" />
-        <h:commandButton value="New recovery codes" action="#{security.replaceRecoveryCodes(mfaForm.code)}" />
-    </ui:fragment>
-</h:form>
-<ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
-    <code>#{recoveryCode}</code>
-</ui:repeat>
-<h:messages globalOnly="true" />
-```
-
-This draws the QR code in each `<div class="qrcode">`, by the small library [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator).
-Put it at the end of the page.
-
-```xml
-<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"
-    integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA"
-    crossorigin="anonymous"></script>
-<script>
-    document.querySelectorAll(".qrcode").forEach(element => {
-        const code = qrcode(0, "M"); // 0 picks the smallest size which fits.
-        code.addData(element.dataset.uri);
-        code.make();
-        element.innerHTML = code.createSvgTag({ cellSize: 5 });
-    });
-</script>
-```
-
-A script in this page can read the secret, so keep the `integrity` attribute: the browser then refuses a changed file.
-Better still, serve the file from your own application.
-A component which needs no JavaScript, [`<o:qrCode>`](https://github.com/omnifaces/omnifaces/issues/1051), is planned for OmniFaces.
-
-The recovery codes show once, in the response of the button which made them.
+The recovery codes show once, in the response of the request which made them.
 That response, and each with the secret, gets `Cache-Control: no-store`.
-On a long page, it can be too late for that header when the secret shows: the browser may then keep a copy of the secret.
-OmniSecurity throws an exception for that in the Faces project stage `Development`, and logs a warning in any other stage.
-In that case, map a filter to the page which sets it earlier, such as the [`CacheControlFilter`](https://showcase.omnifaces.org/filters/CacheControlFilter) of OmniFaces.
 A servlet or REST endpoint calls `getTotpSetup()`, `enableMfa` and `replaceRecoveryCodes` before it writes the response.
 Turning MFA on needs the current password, so that a stolen session cannot lock out the user; a user without a password leaves it empty.
 To move to another phone, the user turns MFA off and on again.
@@ -722,6 +1307,174 @@ A login by remember me cookie asks for no code, because the cookie only comes wi
 NIST SP 800-63B-4 advises a full login at least every 24 hours for two factors, so leave remember me out when you want to follow that.
 A password reset leaves MFA on, and neither the reset nor the email verification logs in a user with MFA, whatever `@SecurityConfig(passwordResetAutoLogin)` and `@SecurityConfig(emailVerificationAutoLogin)` say.
 When a user lost both the phone and the recovery codes, let an administrator check who it is, and delete the secret.
+
+<details open>
+<summary><b>Faces</b></summary>
+
+`#{security.totpSetup}` has the `uri` to scan and the `secret` to type.
+Do not draw the QR code by `<p:barcode type="qr">` of PrimeFaces: it keeps the `uri`, and so the secret, in the HTTP session, where it stays until the session ends.
+
+```xml
+<h:panelGroup id="mfa" layout="block">
+    <h:form>
+        <ui:fragment rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
+            <div class="qrcode" data-uri="#{security.totpSetup.uri}"></div>
+            <p>Or type this key: #{security.totpSetup.secret}</p>
+            <h:inputSecret value="#{mfaForm.password}" />
+            <h:inputText value="#{mfaForm.enableCode}" autocomplete="one-time-code" />
+            <h:commandButton value="Turn on" action="#{security.enableMfa(mfaForm.password, mfaForm.enableCode)}">
+                <f:ajax execute="@form" render=":mfa :messages" />
+            </h:commandButton>
+        </ui:fragment>
+        <ui:fragment rendered="#{security.mfaEnabled}">
+            <h:inputText value="#{mfaForm.code}" autocomplete="one-time-code" />
+            <h:commandButton value="Turn off" action="#{security.disableMfa(mfaForm.code)}">
+                <f:ajax execute="@form" render=":mfa :messages" />
+            </h:commandButton>
+            <h:commandButton value="New recovery codes" action="#{security.replaceRecoveryCodes(mfaForm.code)}">
+                <f:ajax execute="@form" render=":mfa :messages" />
+            </h:commandButton>
+        </ui:fragment>
+    </h:form>
+    <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
+        <code>#{recoveryCode}</code>
+    </ui:repeat>
+</h:panelGroup>
+<h:messages id="messages" />
+```
+
+The below script draws the QR code in each `<div class="qrcode">`, also after each ajax update, by the small library [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator).
+Put it at the end of the page.
+
+```xml
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"
+    integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA"
+    crossorigin="anonymous"></script>
+<script>
+    function drawQRCodes() {
+        document.querySelectorAll(".qrcode:empty").forEach(element => {
+            const code = qrcode(0, "M"); // 0 picks the smallest size which fits.
+            code.addData(element.dataset.uri);
+            code.make();
+            element.innerHTML = code.createSvgTag({ cellSize: 5 });
+        });
+    }
+
+    drawQRCodes();
+    faces.ajax.addOnEvent(data => {
+        if (data.status === "success") {
+            drawQRCodes();
+        }
+    });
+</script>
+```
+
+A script in this page can read the secret, so keep the `integrity` attribute: the browser then refuses a changed file.
+Better still, serve the file from your own application.
+A component which needs no JavaScript, [`<o:qrCode>`](https://github.com/omnifaces/omnifaces/issues/1051), is planned for OmniFaces.
+
+On a long page, it can be too late for the `Cache-Control` header when the secret shows: the browser may then keep a copy of the secret.
+OmniSecurity throws an exception for that in the Faces project stage `Development`, and logs a warning in any other stage.
+In that case, map a filter to the page which sets it earlier, such as the [`CacheControlFilter`](https://showcase.omnifaces.org/filters/CacheControlFilter) of OmniFaces.
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
+
+This servlet lets a logged-in user turn MFA on and off.
+Protect its URL, because `disableMfa` and `replaceRecoveryCodes` throw an exception when nobody is logged in.
+The `setup` is there only while MFA is off.
+`enableMfa` and `replaceRecoveryCodes` return an empty list on failure, and `disableMfa` returns `false`.
+
+```java
+@WebServlet("/user/mfa")
+public class UserMfaServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.setAttribute("setup", authenticator.getTotpSetup().orElse(null));
+        request.getRequestDispatcher("/WEB-INF/user-mfa.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        var password = request.getParameter("password");
+        var code = request.getParameter("code");
+
+        switch (request.getParameter("action")) {
+            case "enable" -> request.setAttribute("recoveryCodes", authenticator.enableMfa(password, code));
+            case "disable" -> request.setAttribute("disabled", authenticator.disableMfa(code));
+            case "replace" -> request.setAttribute("recoveryCodes", authenticator.replaceRecoveryCodes(code));
+            default -> throw new IllegalArgumentException("action");
+        }
+
+        doGet(request, response);
+    }
+}
+```
+
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+This resource turns MFA on and off.
+Turning it on is for a logged-in user, and for a login which waits for the setup, which is then finished; the latter needs no password.
+Protect the URL of the other two, e.g. `/api/user/*` when `/api` is the `@ApplicationPath`.
+
+```java
+@Path("")
+@RequestScoped
+@Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+public class MfaResource {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @GET
+    @Path("mfa/setup")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response setup() {
+        return authenticator.getTotpSetup()
+            .map(setup -> Response.ok(Map.of("secret", setup.getSecret(), "uri", setup.getUri().toString())).build())
+            .orElseGet(() -> Response.status(Status.NOT_FOUND).build());
+    }
+
+    @POST
+    @Path("mfa/enable")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response enable(@FormParam("password") String password, @FormParam("code") String code) {
+        return respond(authenticator.enableMfa(password, code));
+    }
+
+    @POST
+    @Path("user/mfa/recovery-codes")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response replaceRecoveryCodes(@FormParam("code") String code) {
+        return respond(authenticator.replaceRecoveryCodes(code));
+    }
+
+    @POST
+    @Path("user/mfa/disable")
+    public Response disable(@FormParam("code") String code) {
+        return authenticator.disableMfa(code)
+            ? Response.noContent().build()
+            : Response.status(Status.FORBIDDEN).build();
+    }
+
+    private static Response respond(List<String> recoveryCodes) {
+        return recoveryCodes.isEmpty()
+            ? Response.status(Status.FORBIDDEN).build()
+            : Response.ok(recoveryCodes).build();
+    }
+}
+```
+
+</details>
 
 #### Require MFA
 
@@ -739,30 +1492,33 @@ Let the page of `@SecurityConfig(mfaPage)` offer that when `#{security.mfaSetupP
 The user is then logged in, and sees the recovery codes; the last button goes to the page which asked for login.
 
 ```xml
-<c:if test="#{security.mfaSetupPending}">
-    <h:form rendered="#{empty security.recoveryCodes}">
-        <div class="qrcode" data-uri="#{security.totpSetup.uri}"></div>
-        <p>Or type this key: #{security.totpSetup.secret}</p>
-        <h:inputText value="#{loginForm.code}" autocomplete="one-time-code" />
-        <h:commandButton value="Turn on" action="#{security.enableMfa(loginForm.code)}" />
+<h:panelGroup id="mfa" layout="block">
+    <c:if test="#{security.mfaSetupPending}">
+        <h:form rendered="#{empty security.recoveryCodes}">
+            <div class="qrcode" data-uri="#{security.totpSetup.uri}"></div>
+            <p>Or type this key: #{security.totpSetup.secret}</p>
+            <h:inputText value="#{loginForm.code}" autocomplete="one-time-code" />
+            <h:commandButton value="Turn on" action="#{security.enableMfa(loginForm.code)}">
+                <f:ajax execute="@form" render=":mfa :messages" />
+            </h:commandButton>
+        </h:form>
+    </c:if>
+    <h:form rendered="#{not empty security.recoveryCodes or not empty security.user}">
+        <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
+            <code>#{recoveryCode}</code>
+        </ui:repeat>
+        <h:commandButton value="Continue" action="#{security.redirectAfterLogin}">
+            <f:ajax execute="@form" render="@none" />
+        </h:commandButton>
     </h:form>
-</c:if>
-<h:form rendered="#{not empty security.recoveryCodes or not empty security.user}">
-    <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
-        <code>#{recoveryCode}</code>
-    </ui:repeat>
-    <h:commandButton value="Continue" action="#{security.redirectAfterLogin}" />
-</h:form>
+</h:panelGroup>
+<h:messages id="messages" />
 ```
 
 Until then, whoever has the password of such a user can set up an authenticator app of their own.
 When MFA becomes required for a user who is logged in without it, its sessions end on their next request with `@SecurityConfig(refreshLoginOnUserChange)`, `true` by default, and its remember me stops working.
 
-#### MFA without Faces
-
-Without Faces, `loginAndRedirect` goes to the page of `@SecurityConfig(mfaPage)` as well, and `loginByCodeAndRedirect(code)` finishes the login.
-A REST endpoint gets `SEND_FAILURE` of `login`; `isMfaPending()` of `SecurityAuthenticator` then tells that a code is needed, and `loginByCode(code)` in the same session finishes the login.
-`isMfaSetupPending()`, `getTotpSetup()`, `enableMfa`, `disableMfa` and `replaceRecoveryCodes` do the rest.
+Without Faces, the `MfaServlet` of [Ask for the code](#ask-for-the-code) and the `MfaResource` of [Turn MFA on and off](#turn-mfa-on-and-off) offer this setup as well.
 
 ### Rate limits
 

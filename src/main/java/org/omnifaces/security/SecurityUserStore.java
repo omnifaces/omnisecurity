@@ -122,6 +122,9 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * failure and lets the login succeed. It may run in the transaction of the code which logs in: give it its own transaction, e.g.
      * {@code @Transactional(REQUIRES_NEW)}, when its failure must not roll back that transaction.
      * <p>
+     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Find the entity by its ID, and change only its
+     * password hash.
+     * <p>
      * See the user table recommended in {@link SecurityUser}.
      *
      * @param user The user.
@@ -133,6 +136,9 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * Records that the given user proved to control its email, so that {@link SecurityUser#isEmailVerified()} returns {@code true} from now on. OmniSecurity
      * calls it when an email verification link of {@link SecurityAuthenticator#sendEmailVerification(String)} or a password reset link of
      * {@link SecurityAuthenticator#sendPasswordReset(String)} is used by a user whose email is not verified yet.
+     * <p>
+     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Find the entity by its ID, and change only whether
+     * its email is verified.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *
@@ -148,6 +154,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * an {@code EntityManager} lives longer than one call of the store, refresh the user in it. The default throws {@link UnsupportedOperationException}: an
      * application which offers MFA must override it, {@link #deleteTotpSecret(SecurityUser)}, {@link #updateTotpTimeStep(SecurityUser, long)} and
      * {@link SecurityUser#getTotpSecret()}.
+     * <p>
+     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *
@@ -167,6 +175,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * before {@link #createTotpSecret(SecurityUser, String, long)}, with time step 0, which changes nothing: so MFA cannot be turned on without it. The default
      * throws {@link UnsupportedOperationException}.
      * <p>
+     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
+     * <p>
      * See the user table recommended in {@link SecurityUser}.
      *
      * @param user The user.
@@ -180,6 +190,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
     /**
      * Deletes the secret which the given user shares with its authenticator app. OmniSecurity calls it when the user turns MFA off, and when turning it on
      * failed halfway. The default throws {@link UnsupportedOperationException}, see {@link #createTotpSecret(SecurityUser, String, long)}.
+     * <p>
+     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *

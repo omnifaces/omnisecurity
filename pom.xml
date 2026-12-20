@@ -12,7 +12,7 @@
     <packaging>jar</packaging>
 
     <name>OmniSecurity</name>
-    <description>Utilities which take the boilerplate out of Jakarta Security</description>
+    <description>Utilities on top of Jakarta Security</description>
     <url>https://github.com/omnifaces/omnisecurity</url>
     <organization>
         <name>OmniFaces</name>

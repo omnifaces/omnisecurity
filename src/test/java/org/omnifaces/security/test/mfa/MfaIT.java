@@ -60,6 +60,7 @@ public class MfaIT extends OmniSecurityIT {
     private static final int MAX_CODES = 5;
     private static final int PARALLEL_LOGINS = 4;
     private static final int RECOVERY_CODES = 10;
+    private static final String MFA_UPDATES = "mfa messages";
     private static final Pattern URI = Pattern.compile("otpauth://[^<\\s]+");
     private static final Pattern RECOVERY_CODE = Pattern.compile("[A-Z2-7]{4}(?:-[A-Z2-7]{4}){5}(?=[,<]|$)");
 
@@ -521,6 +522,48 @@ public class MfaIT extends OmniSecurityIT {
         assertTrue(limited.contains(CODE_FAILED), limited);
         limited = submit(MFA_PAGE, Map.of("password", PASSWORD, "code", WRONG_CODE), "enable").body();
         assertTrue(limited.contains(TOO_MANY_ATTEMPTS), limited);
+    }
+
+    @Test
+    void facesPageAsksForCodeByAjax() {
+        var user = createMfaUser();
+        newBrowser();
+        login(user.email());
+        var refused = updateOf(submitAjax(LOGIN_PAGE, Map.of("code", WRONG_CODE), "loginByCodeAjax", "messages"), "messages");
+        assertTrue(refused.contains(CODE_FAILED), refused);
+        assertPartialRedirect(submitAjax(LOGIN_PAGE, Map.of("code", user.app().nextCode()), "loginByCodeAjax", "messages"), "/" + WHOAMI);
+        assertLoggedIn(user.email());
+    }
+
+    @Test
+    void facesPageSetsUpRequiredMfaByAjax() {
+        var email = createRequiredUser();
+        login(email);
+        var app = new AuthenticatorApp(findUri(get(LOGIN_PAGE).body()));
+        var enabled = updateOf(submitAjax(LOGIN_PAGE, Map.of("code", app.nextCode()), "enableAjax", MFA_UPDATES), "mfa");
+        assertEquals(RECOVERY_CODES, findRecoveryCodes(enabled).size(), enabled);
+        assertPartialRedirect(submitAjax(LOGIN_PAGE, Map.of(), "continueAjax", "@none"), "/" + WHOAMI);
+        assertLoggedIn(email);
+    }
+
+    @Test
+    void facesPageTurnsMfaOnAndOffByAjax() {
+        var email = createUser(PASSWORD);
+        login(email);
+        var app = new AuthenticatorApp(findUri(get(MFA_PAGE).body()));
+        var refused = submitAjax(MFA_PAGE, Map.of("password", PASSWORD, "code", WRONG_CODE), "enableAjax", MFA_UPDATES);
+        assertTrue(updateOf(refused, "messages").contains(CODE_FAILED), refused.body());
+        assertTrue(updateOf(refused, "mfa").contains("MFA is off."), refused.body());
+        var enabled = updateOf(submitAjax(MFA_PAGE, Map.of("password", PASSWORD, "code", app.nextCode()), "enableAjax", MFA_UPDATES), "mfa");
+        assertTrue(enabled.contains("MFA is on."), enabled);
+        var recoveryCodes = findRecoveryCodes(enabled);
+        assertEquals(RECOVERY_CODES, recoveryCodes.size(), enabled);
+        var replaced = updateOf(submitAjax(MFA_PAGE, Map.of("code", recoveryCodes.get(0)), "replaceAjax", MFA_UPDATES), "mfa");
+        var newRecoveryCodes = findRecoveryCodes(replaced);
+        assertEquals(RECOVERY_CODES, newRecoveryCodes.size(), replaced);
+        var disabled = updateOf(submitAjax(MFA_PAGE, Map.of("code", newRecoveryCodes.get(0)), "disableAjax", MFA_UPDATES), "mfa");
+        assertTrue(disabled.contains("MFA is off."), disabled);
+        assertNotEquals(app.secret(), new AuthenticatorApp(findUri(disabled)).secret());
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

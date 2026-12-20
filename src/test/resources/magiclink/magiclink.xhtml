@@ -13,25 +13,30 @@
 
 -->
 <!DOCTYPE html>
-<html xmlns:h="jakarta.faces.html" xmlns:c="jakarta.tags.core">
+<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core" xmlns:c="jakarta.tags.core">
 <h:head>
     <title>Login by magic link</title>
 </h:head>
 <h:body>
     <c:set var="linkUser" value="#{security.getMagicLinkUser(param.token)}" scope="request" />
-    <c:if test="#{empty linkUser}">
-        <p>This login link is used or expired.</p>
-    </c:if>
-    <c:if test="#{not empty linkUser}">
-        <h:form id="form">
-            <c:if test="#{not empty security.user}">
-                <p>You are logged in as #{security.user.email}. Logging in logs you out first.</p>
-            </c:if>
-            <p>Log in as #{linkUser.email}?</p>
-            <input type="hidden" name="token" value="#{param.token}" />
-            <h:commandButton id="login" value="Login" action="#{security.loginByMagicLink(param.token)}" />
-        </h:form>
-    </c:if>
-    <h:messages globalOnly="true" />
+    <h:panelGroup id="link" layout="block">
+        <c:if test="#{empty linkUser}">
+            <p>This login link is used or expired.</p>
+        </c:if>
+        <c:if test="#{not empty linkUser}">
+            <h:form id="form">
+                <c:if test="#{not empty security.user}">
+                    <p>You are logged in as #{security.user.email}. Logging in logs you out first.</p>
+                </c:if>
+                <p>Log in as #{linkUser.email}?</p>
+                <input type="hidden" name="token" value="#{param.token}" />
+                <h:commandButton id="login" value="Login" action="#{security.loginByMagicLink(param.token)}" />
+                <h:commandButton id="loginAjax" value="Login by ajax" action="#{security.loginByMagicLink(param.token)}">
+                    <f:ajax execute="@form" render=":link :messages" />
+                </h:commandButton>
+            </h:form>
+        </c:if>
+    </h:panelGroup>
+    <h:messages id="messages" globalOnly="true" />
 </h:body>
 </html>

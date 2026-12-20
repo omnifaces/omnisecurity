@@ -29,9 +29,9 @@ import java.util.regex.Pattern;
 import org.omnifaces.security.SecurePassword;
 
 /**
- * The rules of {@link SecurePassword}, after section 3.1.1.2 of NIST SP 800-63B rev 4: length in Unicode code points after NFC normalization, and the entire
- * password checked, without regard to case, for runs such as repeats, sequences and keyboard walks, and for words, such as common words and the email of the
- * user.
+ * The rules of {@link SecurePassword}, designed based on section 3.1.1.2 of NIST SP 800-63B rev 4: length in Unicode code points after NFC normalization, and
+ * the entire password checked, without regard to case, for runs such as repeats, sequences and keyboard walks, and for words, such as common words and the
+ * email of the user.
  */
 public final class PasswordRules {
 

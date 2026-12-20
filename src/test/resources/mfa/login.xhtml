@@ -13,39 +13,50 @@
 
 -->
 <!DOCTYPE html>
-<html xmlns:h="jakarta.faces.html" xmlns:ui="jakarta.faces.facelets" xmlns:c="jakarta.tags.core">
+<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core" xmlns:ui="jakarta.faces.facelets" xmlns:c="jakarta.tags.core">
 <h:head>
     <title>Login</title>
 </h:head>
 <h:body>
     <c:set var="step" value="#{security.mfaPending ? 'code' : security.mfaSetupPending ? 'setup' : 'password'}" scope="request" />
-    <c:if test="#{step eq 'password' and empty security.user}">
-        <h:form id="form">
-            <h:inputText id="email" value="#{mfaForm.email}" />
-            <h:inputSecret id="password" value="#{mfaForm.password}" />
-            <h:commandButton id="login" value="Login" action="#{security.login(mfaForm.email, mfaForm.password)}" />
+    <h:panelGroup id="mfa" layout="block">
+        <c:if test="#{step eq 'password' and empty security.user}">
+            <h:form id="form">
+                <h:inputText id="email" value="#{mfaForm.email}" />
+                <h:inputSecret id="password" value="#{mfaForm.password}" />
+                <h:commandButton id="login" value="Login" action="#{security.login(mfaForm.email, mfaForm.password)}" />
+            </h:form>
+        </c:if>
+        <c:if test="#{step eq 'code'}">
+            <h:form id="codeForm">
+                <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />
+                <h:commandButton id="loginByCode" value="Login" action="#{security.loginByCode(mfaForm.code)}" />
+                <h:commandButton id="loginByCodeAjax" value="Login by ajax" action="#{security.loginByCode(mfaForm.code)}">
+                    <f:ajax execute="@form" render=":messages" />
+                </h:commandButton>
+            </h:form>
+        </c:if>
+        <c:if test="#{step eq 'setup'}">
+            <h:form id="setupForm" rendered="#{empty security.recoveryCodes}">
+                <p id="uri">#{security.totpSetup.uri}</p>
+                <p>#{security.totpSetup.secret}</p>
+                <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />
+                <h:commandButton id="enable" value="Turn on" action="#{security.enableMfa(mfaForm.code)}" />
+                <h:commandButton id="enableAjax" value="Turn on by ajax" action="#{security.enableMfa(mfaForm.code)}">
+                    <f:ajax execute="@form" render=":mfa :messages" />
+                </h:commandButton>
+            </h:form>
+        </c:if>
+        <h:form id="doneForm" rendered="#{not empty security.recoveryCodes or not empty security.user}">
+            <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
+                <code>#{recoveryCode}</code>
+            </ui:repeat>
+            <h:commandButton id="continue" value="Continue" action="#{security.redirectAfterLogin}" />
+            <h:commandButton id="continueAjax" value="Continue by ajax" action="#{security.redirectAfterLogin}">
+                <f:ajax execute="@form" render="@none" />
+            </h:commandButton>
         </h:form>
-    </c:if>
-    <c:if test="#{step eq 'code'}">
-        <h:form id="codeForm">
-            <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />
-            <h:commandButton id="loginByCode" value="Login" action="#{security.loginByCode(mfaForm.code)}" />
-        </h:form>
-    </c:if>
-    <c:if test="#{step eq 'setup'}">
-        <h:form id="setupForm" rendered="#{empty security.recoveryCodes}">
-            <p id="uri">#{security.totpSetup.uri}</p>
-            <p>#{security.totpSetup.secret}</p>
-            <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />
-            <h:commandButton id="enable" value="Turn on" action="#{security.enableMfa(mfaForm.code)}" />
-        </h:form>
-    </c:if>
-    <h:form id="doneForm" rendered="#{not empty security.recoveryCodes or not empty security.user}">
-        <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
-            <code>#{recoveryCode}</code>
-        </ui:repeat>
-        <h:commandButton id="continue" value="Continue" action="#{security.redirectAfterLogin}" />
-    </h:form>
-    <h:messages globalOnly="true" />
+    </h:panelGroup>
+    <h:messages id="messages" globalOnly="true" />
 </h:body>
 </html>

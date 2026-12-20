@@ -13,25 +13,36 @@
 
 -->
 <!DOCTYPE html>
-<html xmlns:h="jakarta.faces.html" xmlns:ui="jakarta.faces.facelets">
+<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core" xmlns:ui="jakarta.faces.facelets">
 <h:head>
     <title>MFA</title>
 </h:head>
 <h:body>
-    <h:form id="form">
-        <p>MFA is #{security.mfaEnabled ? 'on' : 'off'}.</p>
-        <ui:fragment rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
-            <p id="uri">#{security.totpSetup.uri}</p>
-        </ui:fragment>
-        <h:inputSecret id="password" value="#{mfaForm.password}" />
-        <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />
-        <h:commandButton id="enable" value="Turn on" action="#{security.enableMfa(mfaForm.password, mfaForm.code)}" />
-        <h:commandButton id="disable" value="Turn off" action="#{security.disableMfa(mfaForm.code)}" />
-        <h:commandButton id="replace" value="New recovery codes" action="#{security.replaceRecoveryCodes(mfaForm.code)}" />
-    </h:form>
-    <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
-        <code>#{recoveryCode}</code>
-    </ui:repeat>
-    <h:messages globalOnly="true" />
+    <h:panelGroup id="mfa" layout="block">
+        <h:form id="form">
+            <p>MFA is #{security.mfaEnabled ? 'on' : 'off'}.</p>
+            <ui:fragment rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
+                <p id="uri">#{security.totpSetup.uri}</p>
+            </ui:fragment>
+            <h:inputSecret id="password" value="#{mfaForm.password}" />
+            <h:inputText id="code" value="#{mfaForm.code}" autocomplete="one-time-code" />
+            <h:commandButton id="enable" value="Turn on" action="#{security.enableMfa(mfaForm.password, mfaForm.code)}" />
+            <h:commandButton id="enableAjax" value="Turn on by ajax" action="#{security.enableMfa(mfaForm.password, mfaForm.code)}">
+                <f:ajax execute="@form" render=":mfa :messages" />
+            </h:commandButton>
+            <h:commandButton id="disable" value="Turn off" action="#{security.disableMfa(mfaForm.code)}" />
+            <h:commandButton id="disableAjax" value="Turn off by ajax" action="#{security.disableMfa(mfaForm.code)}">
+                <f:ajax execute="@form" render=":mfa :messages" />
+            </h:commandButton>
+            <h:commandButton id="replace" value="New recovery codes" action="#{security.replaceRecoveryCodes(mfaForm.code)}" />
+            <h:commandButton id="replaceAjax" value="New recovery codes by ajax" action="#{security.replaceRecoveryCodes(mfaForm.code)}">
+                <f:ajax execute="@form" render=":mfa :messages" />
+            </h:commandButton>
+        </h:form>
+        <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
+            <code>#{recoveryCode}</code>
+        </ui:repeat>
+    </h:panelGroup>
+    <h:messages id="messages" globalOnly="true" />
 </h:body>
 </html>

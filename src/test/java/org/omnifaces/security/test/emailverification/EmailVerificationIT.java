@@ -186,11 +186,31 @@ public class EmailVerificationIT extends OmniSecurityIT {
     void ajaxButtonOnVerificationPageVerifiesAndRedirectsToLoginPageWithMessage() {
         var email = signUp();
         var page = VERIFY_PAGE + "?" + TOKEN_PARAMETER + tokenOf(awaitMail(email));
-        var body = submitAjax(page, Map.of(), "verifyAjax", "@none").body();
-        assertTrue(body.contains("<redirect url=\"" + baseURL.getPath() + LOGIN_PAGE + "\""), body);
-        body = get(LOGIN_PAGE).body();
+        assertPartialRedirect(submitAjax(page, Map.of(), "verifyAjax", "link messages"), "/" + LOGIN_PAGE);
+        var body = get(LOGIN_PAGE).body();
         assertTrue(body.contains(VERIFIED_MESSAGE), body);
         assertEquals("true", verified(email));
+    }
+
+    @Test
+    void ajaxButtonTellsLinkUsedBetweenRenderAndClick() {
+        var token = tokenOf(awaitMail(signUp()));
+        var page = VERIFY_PAGE + "?" + TOKEN_PARAMETER + token;
+        var parameters = ajaxParameters(page, Map.of(), "verifyAjax", "link messages");
+        var browser = browser();
+        newBrowser();
+        assertEquals("true", verifyEmail(token));
+        switchTo(browser);
+        var update = updateOf(postAjax(page, parameters), "link");
+        assertTrue(update.contains(USED), update);
+        assertFalse(update.contains("<form"), update);
+        assertEquals(302, get(WHOAMI).statusCode());
+    }
+
+    @Test
+    void sendEmailVerificationByAjaxShowsMessage() {
+        var update = updateOf(submitAjax(RESEND_PAGE, Map.of("email", "nobody@example.com"), "sendAjax", "messages"), "messages");
+        assertTrue(update.contains(SENT_MESSAGE), update);
     }
 
     @Test

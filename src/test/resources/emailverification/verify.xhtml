@@ -19,19 +19,21 @@
 </h:head>
 <h:body>
     <c:set var="verificationUser" value="#{security.getEmailVerificationUser(param.token)}" scope="request" />
-    <c:if test="#{not empty param.token and empty verificationUser}">
-        <p>This verification link is used or expired.</p>
-    </c:if>
-    <c:if test="#{not empty verificationUser}">
-        <h:form id="form">
-            <p>Verify the email #{verificationUser.email}?</p>
-            <input type="hidden" name="token" value="#{param.token}" />
-            <h:commandButton id="verify" value="Verify" action="#{security.verifyEmail(param.token)}" />
-            <h:commandButton id="verifyAjax" value="Verify by ajax" action="#{security.verifyEmail(param.token)}">
-                <f:ajax execute="@form" render="@none" />
-            </h:commandButton>
-        </h:form>
-    </c:if>
-    <h:messages globalOnly="true" />
+    <h:panelGroup id="link" layout="block">
+        <c:if test="#{not empty param.token and empty verificationUser}">
+            <p>This verification link is used or expired.</p>
+        </c:if>
+        <c:if test="#{not empty verificationUser}">
+            <h:form id="form">
+                <p>Verify the email #{verificationUser.email}?</p>
+                <input type="hidden" name="token" value="#{param.token}" />
+                <h:commandButton id="verify" value="Verify" action="#{security.verifyEmail(param.token)}" />
+                <h:commandButton id="verifyAjax" value="Verify by ajax" action="#{security.verifyEmail(param.token)}">
+                    <f:ajax execute="@form" render=":link :messages" />
+                </h:commandButton>
+            </h:form>
+        </c:if>
+    </h:panelGroup>
+    <h:messages id="messages" globalOnly="true" />
 </h:body>
 </html>

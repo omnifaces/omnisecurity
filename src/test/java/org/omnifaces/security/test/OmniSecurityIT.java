@@ -246,6 +246,21 @@ public abstract class OmniSecurityIT {
      * {@code @none}.
      */
     protected HttpResponse<String> submitAjax(String page, Map<String, String> fields, String buttonId, String render) {
+        return postAjax(page, ajaxParameters(page, fields, buttonId, render));
+    }
+
+    /**
+     * Returns the response to a Faces ajax request with the given parameters, see {@link #ajaxParameters(String, Map, String, String)}.
+     */
+    protected HttpResponse<String> postAjax(String page, Map<String, String> parameters) {
+        return post(page, parameters, "Faces-Request", "partial/ajax");
+    }
+
+    /**
+     * Returns the parameters which submit the form on the given page by ajax, as {@link #submitAjax(String, Map, String, String)} does, so that a test can do
+     * something between showing the page and clicking the button.
+     */
+    protected Map<String, String> ajaxParameters(String page, Map<String, String> fields, String buttonId, String render) {
         var parameters = formParameters(page, fields, buttonId);
         var source = parameters.keySet().stream().filter(name -> name.endsWith(SEPARATOR + buttonId)).findFirst().orElseThrow();
         parameters.put("jakarta.faces.partial.ajax", "true");
@@ -255,7 +270,7 @@ public abstract class OmniSecurityIT {
         parameters.put("jakarta.faces.partial.render", render);
         parameters.put("jakarta.faces.behavior.event", "action");
         parameters.put("jakarta.faces.partial.event", "click");
-        return post(page, parameters, "Faces-Request", "partial/ajax");
+        return parameters;
     }
 
     /**
@@ -429,6 +444,25 @@ public abstract class OmniSecurityIT {
         var query = URI.create(link).getRawQuery();
         assertTrue(query.startsWith(TOKEN_PARAMETER), link);
         return query.substring(TOKEN_PARAMETER.length());
+    }
+
+    /**
+     * Asserts that the given response to a Faces ajax request updates the component with the given client ID, and returns the new markup of that component.
+     */
+    protected static String updateOf(HttpResponse<String> response, String clientId) {
+        var start = "<update id=\"" + clientId + "\"><![CDATA[";
+        var body = response.body();
+        var index = body.indexOf(start);
+        assertTrue(index >= 0, () -> "No update of " + clientId + ": " + body);
+        return body.substring(index + start.length(), body.indexOf("]]>", index));
+    }
+
+    /**
+     * Asserts that the given response to a Faces ajax request redirects to the given path, relative to the context root.
+     */
+    protected void assertPartialRedirect(HttpResponse<String> response, String path) {
+        assertEquals(200, response.statusCode());
+        assertTrue(response.body().contains("<redirect url=\"" + baseURL.getPath() + path.substring(1) + "\""), response.body());
     }
 
     private static void pause(Duration duration) {

@@ -13,7 +13,7 @@
 
 -->
 <!DOCTYPE html>
-<html xmlns:h="jakarta.faces.html">
+<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core">
 <h:head>
     <title>Forgot password</title>
 </h:head>
@@ -21,7 +21,10 @@
     <h:form id="form">
         <h:inputText id="email" value="#{resetForm.email}" />
         <h:commandButton id="send" value="Send password reset link" action="#{security.sendPasswordReset(resetForm.email)}" />
+        <h:commandButton id="sendAjax" value="Send password reset link by ajax" action="#{security.sendPasswordReset(resetForm.email)}">
+            <f:ajax execute="@form" render=":messages" />
+        </h:commandButton>
     </h:form>
-    <h:messages globalOnly="true" />
+    <h:messages id="messages" globalOnly="true" />
 </h:body>
 </html>

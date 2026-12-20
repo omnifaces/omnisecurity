@@ -13,7 +13,7 @@
 
 -->
 <!DOCTYPE html>
-<html xmlns:h="jakarta.faces.html" xmlns:c="jakarta.tags.core">
+<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core" xmlns:c="jakarta.tags.core">
 <h:head>
     <title>Resend verification link</title>
 </h:head>
@@ -21,7 +21,10 @@
     <h:form id="form">
         <h:inputText id="email" value="#{accountForm.email}" />
         <h:commandButton id="send" value="Send verification link" action="#{security.sendEmailVerification(accountForm.email)}" />
+        <h:commandButton id="sendAjax" value="Send verification link by ajax" action="#{security.sendEmailVerification(accountForm.email)}">
+            <f:ajax execute="@form" render=":messages" />
+        </h:commandButton>
     </h:form>
-    <h:messages globalOnly="true" />
+    <h:messages id="messages" globalOnly="true" />
 </h:body>
 </html>

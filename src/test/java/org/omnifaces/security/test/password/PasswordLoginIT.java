@@ -380,11 +380,6 @@ public class PasswordLoginIT extends OmniSecurityIT {
         assertNotEquals(200, get(WHOAMI).statusCode());
     }
 
-    private void assertPartialRedirect(HttpResponse<String> response, String path) {
-        assertEquals(200, response.statusCode());
-        assertTrue(response.body().contains("<redirect url=\"" + baseURL.getPath() + path.substring(1) + "\""), response.body());
-    }
-
     private HttpResponse<String> fetchMe() {
         return fetch("api/me", ACCEPT, "application/json");
     }

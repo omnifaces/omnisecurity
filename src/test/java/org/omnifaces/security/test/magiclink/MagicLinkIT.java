@@ -230,6 +230,34 @@ public class MagicLinkIT extends OmniSecurityIT {
     }
 
     @Test
+    void ajaxButtonOnMagicLinkPageLogsInAndRedirectsToLandingPage() {
+        var page = MAGIC_LINK_PAGE + "?" + TOKEN_PARAMETER + tokenOf(createLink(ALICE));
+        assertPartialRedirect(submitAjax(page, Map.of(), "loginAjax", "link messages"), "/");
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+    }
+
+    @Test
+    void ajaxButtonTellsLinkUsedBetweenRenderAndClick() {
+        var token = tokenOf(createLink(ALICE));
+        var page = MAGIC_LINK_PAGE + "?" + TOKEN_PARAMETER + token;
+        var parameters = ajaxParameters(page, Map.of(), "loginAjax", "link messages");
+        var browser = browser();
+        newBrowser();
+        assertEquals(AuthenticationStatus.SUCCESS.name(), status(token));
+        switchTo(browser);
+        var update = updateOf(postAjax(page, parameters), "link");
+        assertTrue(update.contains("used or expired"), update);
+        assertFalse(update.contains("<form"), update);
+        assertEquals(302, get(WHOAMI).statusCode());
+    }
+
+    @Test
+    void sendMagicLinkByAjaxShowsMessage() {
+        var update = updateOf(submitAjax(SEND_LINK_PAGE, Map.of("email", UNKNOWN), "sendMagicLinkAjax", "messages"), "messages");
+        assertTrue(update.contains(SENT_MESSAGE), update);
+    }
+
+    @Test
     void sendMagicLinkMailsLinkInBackground() {
         var body = submit(SEND_LINK_PAGE, Map.of("email", ALICE.toUpperCase()), "sendMagicLink").body();
         assertTrue(body.contains(SENT_MESSAGE), body);

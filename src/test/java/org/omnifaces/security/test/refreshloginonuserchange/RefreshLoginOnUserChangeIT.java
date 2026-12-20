@@ -197,6 +197,22 @@ public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
         assertEquals(email + " false", whoami());
     }
 
+    @Test
+    void facesPasswordChangeByAjaxShowsMessages() {
+        var email = newUser();
+        login(email, PASSWORD);
+        var update = changeByAjax("wrong");
+        assertTrue(update.contains("The current password is wrong."), update);
+        update = changeByAjax(PASSWORD);
+        assertTrue(update.contains("Your password is changed."), update);
+        assertEquals(email + " false", whoami());
+    }
+
+    private String changeByAjax(String currentPassword) {
+        var fields = Map.of("currentPassword", currentPassword, "newPassword", NEW_PASSWORD);
+        return updateOf(submitAjax(CHANGE_PAGE, fields, "changeAjax", "messages"), "messages");
+    }
+
     private String newUser() {
         var email = UUID.randomUUID() + "@example.com";
         post("create", Map.of("email", email));
