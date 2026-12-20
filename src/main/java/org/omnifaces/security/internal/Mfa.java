@@ -348,13 +348,11 @@ public class Mfa {
      * when the password is wrong.
      */
     private boolean allowsEnable(HttpServletRequest request, Optional<SecurityUser> loggedIn, String currentPassword) {
-        var withPassword = loggedIn.filter(user -> user.getPasswordHash() != null);
-
-        if (withPassword.isEmpty()) {
+        if (loggedIn.isEmpty()) {
             return rateLimits.allowsClient(request);
         }
 
-        if (currentPassword != null && passwordChanger.isCurrent(request, withPassword.get(), currentPassword)) {
+        if (passwordChanger.isConfirmed(request, loggedIn.get(), currentPassword)) {
             return true;
         }
 

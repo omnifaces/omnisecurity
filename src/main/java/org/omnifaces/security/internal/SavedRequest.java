@@ -19,6 +19,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -80,6 +81,18 @@ public final class SavedRequest {
      */
     static void saveReferer(HttpServletRequest request) {
         refererPath(request.getHeader(REFERER)).ifPresent(url -> save(request, url));
+    }
+
+    /**
+     * Returns the URL to return to from elsewhere: the path and query string of the {@code Referer} of the given request when it is within this application,
+     * else the configured landing page.
+     *
+     * @param request The current request.
+     * @return The URL to return to.
+     */
+    static String returnURL(HttpServletRequest request) {
+        return refererPath(request.getHeader(REFERER)).filter(url -> isWithinApplication(url, request.getContextPath()))
+            .orElseGet(() -> SecuritySettings.urlOf(request, SecuritySettings::getLandingPage));
     }
 
     /**
@@ -175,6 +188,13 @@ public final class SavedRequest {
     private static String withoutParameters(String segment) {
         var parameters = segment.indexOf(';');
         return parameters < 0 ? segment : segment.substring(0, parameters);
+    }
+
+    /**
+     * Returns the decoded path of the given request, relative to the context root.
+     */
+    static String pathOf(HttpServletRequest request) {
+        return request.getServletPath() + Objects.toString(request.getPathInfo(), "");
     }
 
     /**

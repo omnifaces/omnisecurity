@@ -32,12 +32,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.SecurityUser;
 
 /**
- * Logs in against the users of the application itself: validates an email and password, or the token of a link which logs in, which the application passes to
- * {@code SecurityContext#authenticate}, and keeps the login in the session. A user who needs a second step is not logged in by that: a
- * {@link PendingLoginCredential} finishes the login, see {@link Mfa}. A protected request without login, or a call of {@code HttpServletRequest#authenticate}
- * without login, is redirected to the login page when it is a navigation by a browser, and by a partial response when it is a Faces ajax request, which then
- * returns to its page after login; any other gets status 401. A login with remember me also sets a cookie which logs in again when the session expired, see
- * {@link RememberMeStore}.
+ * Logs in against the users of the application itself: validates an email and password, or the token of a link which logs in, or takes the user of a login by a
+ * provider, which {@link Logins} passes to {@code SecurityContext#authenticate}, and keeps the login in the session. A user who needs a second step is not
+ * logged in by that: a {@link PendingLoginCredential} finishes the login, see {@link Mfa}. A protected request without login, or a call of
+ * {@code HttpServletRequest#authenticate} without login, is redirected to the login page when it is a navigation by a browser, and by a partial response when
+ * it is a Faces ajax request, which then returns to its page after login; any other gets status 401. A login with remember me also sets a cookie which logs in
+ * again when the session expired, see {@link RememberMeStore}.
  * <p>
  * It is public because the expressions of {@link RememberMe} read {@link #getRememberMeMaxAgeSeconds()} and {@link #isRotating(HttpMessageContext)} by EL.
  */
@@ -102,6 +102,10 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
                 tokenLinks.verify(link.kind(), link.token(), link.password())
                     .filter(user -> !UnverifiedLogin.refuses(request, link.kind(), user))
             );
+        }
+
+        if (credential instanceof ProviderCredential login) {
+            return loginOrHoldBack(context, Optional.of(login.user()).filter(user -> !UnverifiedLogin.refuses(request, user)));
         }
 
         if (credential instanceof PendingLoginCredential login) {

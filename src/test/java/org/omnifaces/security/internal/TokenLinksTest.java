@@ -146,7 +146,7 @@ class TokenLinksTest {
         assertEquals(
             List.of(
                 "find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET, "delete " + Tokens.hash(TOKEN), "hash", "updatePasswordHash " + HASH,
-                "markEmailVerified", "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
+                "unlinkProviders", "markEmailVerified", "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
                 "deleteStale " + SecurityTokenType.MAGIC_LINK
             ),
             calls
@@ -154,10 +154,11 @@ class TokenLinksTest {
     }
 
     @Test
-    void passwordResetTokenDoesNotMarkVerifiedEmailAgain() {
+    void passwordResetTokenOfVerifiedUserDoesNotMarkEmailAgainAndKeepsProviders() {
         emailVerified = true;
         TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN);
         assertFalse(calls.contains("markEmailVerified"), calls::toString);
+        assertFalse(calls.contains("unlinkProviders"), calls::toString);
     }
 
     @Test
@@ -323,7 +324,7 @@ class TokenLinksTest {
         return new LinkKind.Use(userStore, tokenStore, () -> {
             calls.add("hash");
             return HASH;
-        });
+        }, unlinked -> calls.add("unlinkProviders"));
     }
 
     @SuppressWarnings("unchecked")

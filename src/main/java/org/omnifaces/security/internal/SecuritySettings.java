@@ -13,12 +13,14 @@
 package org.omnifaces.security.internal;
 
 import static java.util.logging.Level.WARNING;
+import static java.util.stream.Collectors.joining;
 
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -78,6 +80,9 @@ public final class SecuritySettings {
         + "the absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
     private static final String INVALID_BASE_URL = "@SecurityConfig(baseURL) must be an absolute http or https URL without query, fragment or user info, such as "
         + EXAMPLE_BASE_URL + ": %s";
+    private static final String PROVIDERS_NEED_BASE_URL = "@SecurityConfig(oauthProviders) needs baseURL, which the redirect URI of each provider starts with: the"
+        + " absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
+    private static final String UNKNOWN_PROVIDER = "@SecurityConfig(oauthProviders) has no provider with name %s, only: %s";
     private static final String NO_BASE_URL = "@SecurityConfig(baseURL) is not set, so no email verification link, no password reset link and no magic link"
         + " can be created, and a user whose email is not verified cannot log in unless emailVerificationRequired is false. Set it to the absolute URL of the"
         + " application, such as "
@@ -119,6 +124,8 @@ public final class SecuritySettings {
         Expression passwordResetPage, Expression passwordResetMaxAge, Expression passwordResetSentMessage, Expression passwordResetMessage,
         Expression passwordResetAutoLogin,
         Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkAutoLogin,
+        List<ProviderSettings> providers, Expression providerLinkPage, Expression providerNotLinkedMessage, Expression providerLinkedMessage,
+        Expression providerLinkFailedMessage,
         Expression mfaPage, Expression mfaMaxAge, Expression mfaRateLimit, Expression mfaFailedMessage, Expression totpSecretKey, Expression totpIssuer
     ) {
     }
@@ -140,6 +147,7 @@ public final class SecuritySettings {
 
     private final ClassLoader classLoader;
     private final SecurityConfig config;
+    private final boolean hasProviders;
     private final Set<String> failureLogged = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean httpBaseURLLogged = new AtomicBoolean();
     private final Object lock = new Object();
@@ -149,6 +157,7 @@ public final class SecuritySettings {
     private SecuritySettings(SecurityConfig config) {
         this.classLoader = Thread.currentThread().getContextClassLoader();
         this.config = config == null ? DEFAULTS : config;
+        this.hasProviders = this.config.oauthProviders().length > 0;
     }
 
     /**
@@ -234,6 +243,11 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.magicLinkMaxAge(), el),
             ExpressionResolver.parse(config.magicLinkSentMessage(), el),
             ExpressionResolver.parse(config.magicLinkAutoLogin(), el),
+            ProviderSettings.parse(config.oauthProviders(), config.oauthCallbackPath(), el),
+            ExpressionResolver.parse(config.providerLinkPage(), el),
+            ExpressionResolver.parse(config.providerNotLinkedMessage(), el),
+            ExpressionResolver.parse(config.providerLinkedMessage(), el),
+            ExpressionResolver.parse(config.providerLinkFailedMessage(), el),
             ExpressionResolver.parse(config.mfaPage(), el),
             ExpressionResolver.parse(config.mfaMaxAge(), el),
             ExpressionResolver.parse(config.mfaRateLimit(), el),
@@ -287,7 +301,7 @@ public final class SecuritySettings {
      * @throws IllegalStateException When a {@code ${...}} expression has no value, or when a bean of a {@code ${...}} expression uses these settings while they
      * are resolved, or when a max age, a rate limit, the most rate limit counters, the password hash iterations, a true or false attribute, the
      * {@link SecurityConfig#tokenParameter()}, a non-empty {@link SecurityConfig#totpSecretKey()}, or a non-empty {@link SecurityConfig#baseURL()} with the
-     * pages of the links, without {@code #{...}}, is invalid.
+     * pages of the links, without {@code #{...}}, is invalid, or when a provider is invalid, or configured without {@link SecurityConfig#baseURL()}.
      */
     void resolve() {
         var resolved = expressions();
@@ -354,7 +368,16 @@ public final class SecuritySettings {
             isMagicLinkAutoLogin();
         }
 
+        checkProviders(resolved);
         checkMfa(resolved);
+    }
+
+    private void checkProviders(Expressions resolved) {
+        if (hasProviders && !hasLinks()) {
+            throw new IllegalStateException(PROVIDERS_NEED_BASE_URL);
+        }
+
+        resolved.providers().forEach(ProviderSettings::check);
     }
 
     private void checkMfa(Expressions resolved) {
@@ -754,6 +777,112 @@ public final class SecuritySettings {
      */
     boolean isMagicLinkAutoLogin() {
         return parseBoolean("magicLinkAutoLogin", expressions().magicLinkAutoLogin().evaluate());
+    }
+
+    /**
+     * Returns whether {@link SecurityConfig#oauthProviders()} has any.
+     *
+     * @return Whether the application has providers.
+     */
+    boolean hasProviders() {
+        return hasProviders;
+    }
+
+    /**
+     * Returns the settings of the {@link SecurityConfig#oauthProviders()}.
+     *
+     * @return The settings of the providers.
+     */
+    List<ProviderSettings> getProviders() {
+        return expressions().providers();
+    }
+
+    private ProviderSettings getProviderSettings(String name) {
+        return getProviders().stream().filter(provider -> provider.getName().equals(name)).findFirst()
+            .orElseThrow(
+                () -> new IllegalArgumentException(
+                    String.format(UNKNOWN_PROVIDER, name, getProviders().stream().map(ProviderSettings::getName).collect(joining(", ")))
+                )
+            );
+    }
+
+    /**
+     * Returns the evaluated provider with the given name.
+     *
+     * @param name The name of the provider.
+     * @return The evaluated provider.
+     * @throws IllegalArgumentException When no such provider is configured.
+     * @throws IllegalStateException When an attribute of it is missing or invalid.
+     */
+    Provider getProvider(String name) {
+        return getProviderSettings(name).evaluate();
+    }
+
+    /**
+     * Returns the redirect URI of the provider with the given name: the {@link SecurityConfig#baseURL()}, and its callback path.
+     *
+     * @param name The name of the provider.
+     * @return The redirect URI of the provider.
+     * @throws IllegalArgumentException When no such provider is configured.
+     * @throws IllegalStateException When {@link #getBaseURL()} throws.
+     */
+    String getProviderRedirectURI(String name) {
+        return getBaseURL() + getProviderSettings(name).getCallbackPath();
+    }
+
+    /**
+     * Returns the name of the provider with the given callback path.
+     *
+     * @param path The decoded path of a request, relative to the context root.
+     * @return The name of the provider, if any.
+     */
+    Optional<String> findProviderOfCallback(String path) {
+        for (var provider : getProviders()) {
+            if (provider.getCallbackPath().equals(path)) {
+                return Optional.of(provider.getName());
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#providerLinkPage()}, else the {@link SecurityConfig#loginPage()}.
+     *
+     * @return The evaluated page which asks whether to link a login by a provider.
+     */
+    public String getProviderLinkPage() {
+        var page = expressions().providerLinkPage().evaluate();
+        return page.isEmpty() ? getLoginPage() : page;
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#providerNotLinkedMessage()}. When evaluating fails, it returns the default, and logs a warning the first
+     * time.
+     *
+     * @return The evaluated {@link SecurityConfig#providerNotLinkedMessage()}.
+     */
+    String getProviderNotLinkedMessage() {
+        return message("providerNotLinkedMessage", expressions().providerNotLinkedMessage()::evaluate, DEFAULTS.providerNotLinkedMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#providerLinkedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#providerLinkedMessage()}.
+     */
+    String getProviderLinkedMessage() {
+        return message("providerLinkedMessage", expressions().providerLinkedMessage()::evaluate, DEFAULTS.providerLinkedMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#providerLinkFailedMessage()}. When evaluating fails, it returns the default, and logs a warning the first
+     * time.
+     *
+     * @return The evaluated {@link SecurityConfig#providerLinkFailedMessage()}.
+     */
+    String getProviderLinkFailedMessage() {
+        return message("providerLinkFailedMessage", expressions().providerLinkFailedMessage()::evaluate, DEFAULTS.providerLinkFailedMessage());
     }
 
     /**

@@ -133,8 +133,8 @@ public interface SecurityUser {
     /**
      * Returns whether this user proved to control its email, by an email verification link, see {@link SecurityAuthenticator#sendEmailVerification(String)} and
      * {@link SecurityUserStore#markEmailVerified(SecurityUser)}. Unless {@link SecurityConfig#emailVerificationRequired()} is {@code false}, a user whose email
-     * is not verified cannot log in: not by password, not by magic link, and not by remember me. Return {@code false} again after the email changes, and send a
-     * new verification link: a link which was sent to the old email no longer works.
+     * is not verified cannot log in: not by password, not by magic link, not by a provider, and not by remember me. Return {@code false} again after the email
+     * changes, and send a new verification link: a link which was sent to the old email no longer works.
      *
      * @return Whether the email of this user is verified.
      */
@@ -150,7 +150,7 @@ public interface SecurityUser {
     /**
      * Returns the TOTP (time-based one-time password) secret, which this user shares with its authenticator app, as
      * {@link SecurityUserStore#createTotpSecret(SecurityUser, String, long)} got it. When it is not {@code null}, the user has MFA: a login by password or
-     * magic link also needs a code, see {@link SecurityAuthenticator#loginByCode(String)}. The default returns {@code null}.
+     * magic link or by a provider also needs a code, see {@link SecurityAuthenticator#loginByCode(String)}. The default returns {@code null}.
      * <p>
      * The secret is encrypted with {@link SecurityConfig#totpSecretKey()}. Return it as it was stored.
      *
@@ -162,9 +162,9 @@ public interface SecurityUser {
 
     /**
      * Returns whether this user must have MFA, e.g. {@code true} for every user, or {@code getCallerGroups().contains("ADMIN")} for administrators only. Such a
-     * user who has none yet is logged in by password or magic link only after setting it up, see {@link SecurityAuthenticator#isMfaSetupPending()}. Its
-     * remember me cookie no longer logs in, and with {@link SecurityConfig#refreshLoginOnUserChange()}, its sessions are logged out on their next request. The
-     * default returns {@code false}.
+     * user who has none yet is logged in by password, magic link or provider only after setting it up, see {@link SecurityAuthenticator#isMfaSetupPending()}.
+     * Its remember me cookie no longer logs in, and with {@link SecurityConfig#refreshLoginOnUserChange()}, its sessions are logged out on their next request.
+     * The default returns {@code false}.
      *
      * @return Whether this user must have MFA.
      */

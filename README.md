@@ -4,7 +4,7 @@ Utilities on top of [Jakarta Security](https://jakarta.ee/specifications/securit
 
 OmniSecurity builds on Jakarta Security and does not replace it.
 Your application keeps its own user entity and its own user service.
-It lets them implement at least two interfaces, and OmniSecurity does the rest of the login by password or by magic link: the redirect to the login page, the return to the page which asked for login, and the hashing of passwords.
+It lets them implement at least two interfaces, and OmniSecurity does the rest of the login by password, by magic link or by a provider such as Google: the redirect to the login page, the return to the page which asked for login, and the hashing of passwords.
 So your application needs no `HttpAuthenticationMechanism` and no `IdentityStore` of its own.
 
 **Status: under development.**
@@ -29,6 +29,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
   - [Email verification](#email-verification)
   - [Password reset](#password-reset)
   - [Magic link](#magic-link)
+  - [Login by a provider](#login-by-a-provider)
   - [MFA](#mfa)
   - [Rate limits](#rate-limits)
 - [Server configuration](#server-configuration)
@@ -46,7 +47,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 
 | Application | Uses | Purpose |
 |---|---|---|
-| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset, magic link and MFA settings; optional |
+| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset, magic link, provider and MFA settings; optional |
 | User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash; for MFA also the secret, and whether it is required |
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified; for MFA also change the secret and the last used time step |
 | Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
@@ -55,9 +56,11 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me, email verification, password reset, magic links and MFA |
 | Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, magic links and MFA |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
+| External login service | [`SecurityExternalLoginStore`](src/main/java/org/omnifaces/security/SecurityExternalLoginStore.java) | link logins by a provider to users, sign users up by one; only for login by a provider |
+| Provider user finder | [`SecurityOAuthUserFinder`](src/main/java/org/omnifaces/security/SecurityOAuthUserFinder.java) | fully optional: read the user info of a provider which is no plain JSON object |
 | Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | fully optional: count attempts in a store which every node of a cluster shares, else each node counts in memory |
-| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
-| Without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links, MFA; for servlets, REST and filters |
+| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, login by a provider, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
+| Without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links, login by a provider, MFA; for servlets, REST and filters |
 
 ## Usage
 
@@ -96,7 +99,9 @@ Every string attribute takes these expressions:
 
 A `${...}` expression is resolved once, at the latest when your application starts, and cached in application scope, so a missing value fails the deployment.
 Use `#{...}` to evaluate it on every access instead.
-Only `beanName` does not support EL, neither `${bean.property}` nor `#{...}`, because CDI needs the name before any bean exists.
+Only `beanName` and `oauthCallbackPath` do not support EL on bean properties, neither `${bean.property}` nor `#{bean.property}`.
+For `beanName` that's because CDI needs the name before any bean exists.
+For `oauthCallbackPath` that's because the redirect URI must be the same in each request to the provider and in its registration there.
 
 Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended table and JPA entity.
 Let your user service implement [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) so OmniSecurity can find users, change their password hashes, and mark their emails verified; its javadoc shows the recommended JPA service.
@@ -497,7 +502,7 @@ public class ApplicationConfig {
 }
 ```
 
-The links need a `SecurityTokenStore`, as remember me does: with `@SecurityConfig(baseURL)` but no token store, your application fails to start.
+The links need a `SecurityTokenStore`, as remember me does: with `@SecurityConfig(baseURL)` but no token store, your application fails to start, unless it only has `baseURL` for its [providers](#login-by-a-provider) and has no `SecurityMailer`.
 Implement [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) to mail them.
 
 ```java
@@ -1127,10 +1132,311 @@ public class MagicLinkResource {
 
 </details>
 
+### Login by a provider
+
+A user can log in with an account elsewhere, such as Google, by OAuth 2.0.
+OmniSecurity supports Google, GitHub, LinkedIn, Microsoft and Facebook out of the box: they need only the client ID and secret you get there.
+Any other provider has the type `CUSTOM`, and needs a name and its URLs too.
+The types are in the enum [`SecurityOAuthProviderType`](src/main/java/org/omnifaces/security/SecurityOAuthProviderType.java); import them statically for the short form below.
+
+```java
+@SecurityConfig(
+    baseURL = "https://example.com",
+    oauthProviders = {
+        @SecurityOAuthProvider(
+            type = GOOGLE,
+            clientId = "${config:google.id}",
+            clientSecret = "${config:google.secret}"),
+        @SecurityOAuthProvider(
+            type = CUSTOM, name = "acme",
+            clientId = "${config:acme.id}", clientSecret = "${config:acme.secret}",
+            authorizationURL = "https://acme.example/authorize",
+            tokenURL = "https://acme.example/token",
+            userInfoURL = "https://acme.example/userinfo")
+    })
+public class ApplicationConfig {
+}
+```
+
+Each provider has a name, by which your pages and your code refer to it, such as `loginByProvider('google')`.
+It defaults to the type in lower case: `GOOGLE` has the name `google`.
+Set another name to have two providers of one type, such as two tenants of Microsoft.
+The name is case sensitive, does not support expressions, and must not change, because it is stored with each user who logs in by it.
+
+Register the redirect URI at the provider: `baseURL`, `/oauth/` and the name, here `https://example.com/oauth/google`.
+For another path, set `@SecurityConfig(oauthCallbackPath)`, by default `/oauth/{name}`; it must contain `{name}`.
+OmniSecurity handles that path itself, so your application needs no page there.
+Keep the path out of the security constraints of `web.xml`, and do not give the session cookie `SameSite=Strict`, because the browser then leaves the session out when the provider sends the user back.
+
+At Google, GitHub and Microsoft, the user picks an account on each login.
+
+A custom provider takes the client ID and secret in the body of the token request.
+Its user info is a JSON object with the claims `sub`, `email` and `email_verified`; name others by `subjectClaim`, `emailClaim` and `emailVerifiedClaim`.
+For any other user info, provide a CDI bean of [`SecurityOAuthUserFinder`](src/main/java/org/omnifaces/security/SecurityOAuthUserFinder.java), which gets the access token.
+
+#### Store the logins
+
+Provide a CDI bean of [`SecurityExternalLoginStore`](src/main/java/org/omnifaces/security/SecurityExternalLoginStore.java), which links a login by a provider to a user.
+Its javadoc has the table, the JPA entity and the JPA service.
+A user is found by the ID at the provider, never by the email, because an email can change or be given to another person.
+
+When nobody is linked to the login yet, this happens:
+
+| Email of the provider | User with that email | Result |
+|---|---|---|
+| none | | refused |
+| verified | none | `createUser` signs the user up, who is then logged in |
+| not verified | none | the same, but the user gets a verification link, and logs in after that |
+| any | exists | the user logs in in another way first, and then confirms the link |
+
+By default, `createUser` returns nothing, and nobody can sign up by a provider; implement it when you want that.
+The email of Microsoft and Facebook counts as not verified, because they do not tell.
+
+#### Log in
+
+`loginByProvider(name)` goes to the provider.
+After that, it goes to the page which asked for login, as any login does; with [MFA](#mfa), it asks for the code first.
+`loginByProvider(name, true)` also remembers the login, see [Remember me](#remember-me).
+When the login fails, or the user cancels it, it goes to the login page.
+
+When a user with the same email exists, the login page asks to log in as usual, such as by password.
+After that login, in the same session and within 10 minutes, OmniSecurity goes to the page of `@SecurityConfig(providerLinkPage)`, by default the login page, which asks whether to link the login by the provider.
+Show the provider and the email there: on a shared computer, it may be the login of somebody else.
+
+<details open>
+<summary><b>Faces</b></summary>
+
+The login page shows by itself why a login by a provider failed, in `<h:messages>`.
+
+```xml
+<c:if test="#{empty security.providerLink}">
+    <h:form>
+        <h:commandButton value="Login with Google" action="#{security.loginByProvider('google')}">
+            <f:ajax render=":messages" />
+        </h:commandButton>
+    </h:form>
+</c:if>
+<c:if test="#{not empty security.providerLink}">
+    <h:form>
+        <p>
+            A moment ago you tried to log in by #{security.providerLink.provider} as #{security.providerLink.email}, which is not linked to your account.
+            Do you want to link it, so that you can log in by it from now on?
+        </p>
+        <h:commandButton value="Link" action="#{security.confirmProviderLink}">
+            <f:ajax />
+        </h:commandButton>
+        <h:commandButton value="Not now" action="#{security.cancelProviderLink}">
+            <f:ajax />
+        </h:commandButton>
+    </h:form>
+</c:if>
+<h:messages id="messages" />
+```
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
+
+```java
+@WebServlet("/login-by-provider")
+public class ProviderLoginServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        authenticator.loginByProvider("google");
+    }
+}
+```
+
+The login page asks `consumeProviderStatus()` why a login by a provider failed; see [`SecurityProviderStatus`](src/main/java/org/omnifaces/security/SecurityProviderStatus.java) for the reasons.
+This servlet is the page which asks whether to link the login, by `@SecurityConfig(providerLinkPage = "/link-provider")`.
+
+```java
+@WebServlet("/link-provider")
+public class ProviderLinkServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.setAttribute("link", authenticator.getProviderLink().orElse(null));
+        request.getRequestDispatcher("/WEB-INF/link-provider.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        if (request.getParameter("confirm") != null) {
+            authenticator.confirmProviderLink();
+        }
+        else {
+            authenticator.cancelProviderLink();
+        }
+
+        response.sendRedirect(authenticator.consumeContinueURL());
+    }
+}
+```
+
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+The browser itself must go to the provider, so the script opens the URI which this resource returns, by `window.location`.
+The provider sends the browser back to your application, which is then logged in by its session.
+
+```java
+@Path("provider")
+@RequestScoped
+public class ProviderResource {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @POST
+    @Path("login")
+    @Produces(MediaType.TEXT_PLAIN)
+    public String login() {
+        return authenticator.createProviderLoginURI("google", false).toString();
+    }
+
+    @GET
+    @Path("status")
+    @Produces(MediaType.TEXT_PLAIN)
+    public String status() {
+        return authenticator.consumeProviderStatus().map(Enum::name).orElse("");
+    }
+
+    @GET
+    @Path("link")
+    @Produces(MediaType.APPLICATION_JSON)
+    public SecurityProviderLink link() {
+        return authenticator.getProviderLink().orElse(null);
+    }
+
+    @POST
+    @Path("confirm")
+    public Response confirm() {
+        return authenticator.confirmProviderLink()
+            ? Response.noContent().build()
+            : Response.status(Status.CONFLICT).build();
+    }
+}
+```
+
+</details>
+
+#### Link and unlink
+
+A logged-in user can also link a login by a provider from an account page, with any email.
+It asks for the current password, unless the user has none, so that a stolen session cannot add a login of the thief.
+A user without a password can still set one by [Password reset](#password-reset), also after unlinking the last provider.
+
+<details open>
+<summary><b>Faces</b></summary>
+
+```xml
+<h:form>
+    <h:panelGroup id="google" layout="block">
+        <h:commandButton value="Unlink Google" action="#{security.unlinkProvider('google')}"
+            rendered="#{security.linkedProviders.contains('google')}">
+            <f:ajax render="google" />
+        </h:commandButton>
+        <ui:fragment rendered="#{not security.linkedProviders.contains('google')}">
+            <h:inputSecret value="#{accountForm.password}" autocomplete="current-password"
+                rendered="#{not empty security.user.passwordHash}" />
+            <h:commandButton value="Link Google" action="#{security.linkProvider('google', accountForm.password)}">
+                <f:ajax execute="@form" render=":messages" />
+            </h:commandButton>
+        </ui:fragment>
+    </h:panelGroup>
+</h:form>
+<h:messages id="messages" />
+```
+
+</details>
+
+<details>
+<summary><b>Servlet</b></summary>
+
+After linking, the browser returns to the page with the form, where `consumeProviderStatus()` tells whether it is linked.
+
+```java
+@WebServlet("/user/providers")
+public class ProvidersServlet extends HttpServlet {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.setAttribute("status", authenticator.consumeProviderStatus().orElse(null));
+        request.setAttribute("linked", authenticator.getLinkedProviders());
+        request.getRequestDispatcher("/WEB-INF/providers.jsp").forward(request, response);
+    }
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        if (request.getParameter("unlink") != null) {
+            authenticator.unlinkProvider("google");
+        }
+        else if (authenticator.linkProvider("google", request.getParameter("password"))) {
+            return;
+        }
+
+        doGet(request, response);
+    }
+}
+```
+
+</details>
+
+<details>
+<summary><b>REST</b></summary>
+
+```java
+@Path("providers")
+@RequestScoped
+public class ProvidersResource {
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @GET
+    @Produces(MediaType.APPLICATION_JSON)
+    public List<String> linked() {
+        return authenticator.getLinkedProviders();
+    }
+
+    @POST
+    @Path("google")
+    @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
+    @Produces(MediaType.TEXT_PLAIN)
+    public Response link(@FormParam("password") String password) {
+        return authenticator.createProviderLinkURI("google", password)
+            .map(uri -> Response.ok(uri.toString()).build())
+            .orElseGet(() -> Response.status(Status.FORBIDDEN).build());
+    }
+
+    @DELETE
+    @Path("google")
+    public void unlink() {
+        authenticator.unlinkProvider("google");
+    }
+}
+```
+
+</details>
+
 ### MFA
 
 A user can protect its login by a second step: a 6-digit code of an authenticator app, such as [Google Authenticator](https://support.google.com/accounts/answer/1066447), by TOTP, time-based one-time password (RFC 6238).
-A login by password or magic link then asks for a code.
+A login by password, magic link or provider then asks for a code.
 Ten recovery codes stand in for the app when the phone is lost, each once.
 
 Your application supports MFA once it has all of these; there is no single setting which enables it:
@@ -1171,7 +1477,7 @@ With another key, the stored secrets cannot be decrypted any more: a code of the
 
 #### Ask for the code
 
-After the password or the magic link, OmniSecurity goes to the page of `@SecurityConfig(mfaPage)`, by default the login page.
+After the password, the magic link or the provider, OmniSecurity goes to the page of `@SecurityConfig(mfaPage)`, by default the login page.
 Nobody is logged in yet: the login waits in the session, for 10 minutes by default, see `@SecurityConfig(mfaMaxAge)`.
 A recovery code goes in the same field as a code of the app.
 After the code, it returns to the page which asked for login, as any login does.
@@ -1527,7 +1833,7 @@ Configure the limits by these settings of `@SecurityConfig`:
 
 | Setting | Default | Counts |
 |---|---|---|
-| `clientRateLimit` | `20/PT1M` | every password login, password change, turning on of MFA, code, sending of a link and use of a link, together, per IP address of the client |
+| `clientRateLimit` | `20/PT1M` | every password login, password change, turning on of MFA, code, sending of a link, use of a link and return from a provider to a login which waits for it, together, per IP address of the client |
 | `loginRateLimit` | `10/PT1M` | every password login, password change and turning on of MFA by password, per email |
 | `mfaRateLimit` | `5/PT15M` | every code of an authenticator app and recovery code, the valid ones included, per user |
 | `linkRateLimit` | `3/PT15M` | every sending of an email verification, password reset or magic link, together, per email |
@@ -1548,7 +1854,7 @@ A refusal by the latter looks like a wrong password, and for a link nothing is s
 When a limit refuses an attempt, the `#{security}` bean shows `tooManyAttemptsMessage`.
 Without Faces, `login` and `loginByCode` return `SEND_FAILURE` as for a wrong password or code, `changePassword` and `disableMfa` return `false`, `enableMfa` and `replaceRecoveryCodes` return an empty list, and the `send...` methods return `false`.
 `isRateLimited()` of `SecurityAuthenticator` then returns `true`, e.g. to answer a REST client with status 429.
-The limit per email refuses only the password login: a login by remember me or by magic link goes on, so whoever exhausts it cannot lock the user out.
+The limit per email refuses only the password login: a login by remember me, by magic link or by a provider goes on, so whoever exhausts it cannot lock the user out.
 The links have a limit of their own, so the sending of links cannot block the password login, nor the other way round.
 
 The IP address of the client is `getRemoteAddr()` of the request.

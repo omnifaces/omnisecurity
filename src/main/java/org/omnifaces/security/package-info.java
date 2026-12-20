@@ -20,10 +20,12 @@
  * <li>{@link SecurityUser} on its user entity, and a CDI bean of {@link SecurityUserStore}.</li>
  * <li>{@link SecurityToken} on its token entity, and a CDI bean of {@link SecurityTokenStore}: only for remember me, email verification, password reset, magic
  * links and MFA.</li>
+ * <li>A CDI bean of {@link SecurityExternalLoginStore}: only for login by the {@link SecurityConfig#oauthProviders()}, such as Google.</li>
  * <li>A CDI bean of {@link SecurityMailer}: only to mail the security token based links: email verification, password reset and magic links.</li>
  * <li>A CDI bean of {@link SecurityPasswordHasher}: fully optional, to hash passwords by another algorithm than the built-in PBKDF2.</li>
  * <li>A CDI bean of {@link SecurityRateLimiter}: fully optional, to count attempts in a store which every node of a cluster shares; else each node counts in
  * memory.</li>
+ * <li>A CDI bean of {@link SecurityOAuthUserFinder}: fully optional, for a provider whose user info is no plain JSON object.</li>
  * </ul>
  * <p>
  * The application uses:

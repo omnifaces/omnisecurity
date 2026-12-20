@@ -42,6 +42,7 @@ import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
+import org.omnifaces.security.test.ProviderMock;
 import org.omnifaces.security.test.mfa.AuthenticatorApp;
 
 /**
@@ -250,12 +251,31 @@ public class RateLimitIT extends OmniSecurityIT {
         assertEquals("true", post("disable", Map.of("code", recoveryCode)).body());
     }
 
+    @Test
+    void clientLimitRefusesCallbackOfProvider() {
+        try (var mock = new ProviderMock()) {
+            var claims = "{\"sub\":\"1\",\"email\":\"pia@example.com\",\"email_verified\":true}";
+            var callback = mock.logIn(provider(), claims);
+            exhaustClientLimit();
+            assertEquals("/" + LOGIN_PAGE, redirectPath(get(callback)));
+            var body = get(LOGIN_PAGE).body();
+            assertTrue(body.contains(TOO_MANY_ATTEMPTS_MESSAGE), body);
+
+            turnClientLimitOff();
+            assertEquals("/", redirectPath(get(mock.logIn(provider(), claims))));
+        }
+    }
+
     /**
      * Sets a client limit of one and uses it up by a link for an unknown email.
      */
     private void exhaustClientLimit() {
         post("limits", Map.of("client", "1/PT1H"));
         send("unknown@example.com");
+    }
+
+    private String provider() {
+        return post("provider", Map.of()).body();
     }
 
     private AuthenticatorApp scan() {

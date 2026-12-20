@@ -56,6 +56,19 @@ public class PasswordChanger {
     }
 
     /**
+     * Returns whether the client may try, and the given password is the current one of the given logged-in user, if the user has one: so that a stolen session
+     * cannot change how the user logs in.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @param password The password, for a user who has one.
+     * @return Whether the rate limits let the attempt through, and the given password is the current one, if the user has one.
+     */
+    public boolean isConfirmed(HttpServletRequest request, SecurityUser user, String password) {
+        return user.getPasswordHash() == null ? rateLimits.allowsClient(request) : password != null && isCurrent(request, user, password);
+    }
+
+    /**
      * Changes the password of the given user, who is logged in by the given request, when the given current password matches. It stores the hash of the new
      * password, gives the login of the session the new password hash, so that only the other sessions of the user are logged out, changes the session ID, and
      * forgets every login with remember me of the user, except the one of the given request, and it also forgets all magic links of the user. It counts as a

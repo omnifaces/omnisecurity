@@ -50,7 +50,8 @@ public class SecurityInitializer implements ServletContainerInitializer {
     /**
      * Fails the start of the application when CDI is not active for it, e.g. on TomEE with a {@code metadata-complete} {@code web.xml}, when a {@code ${...}}
      * expression of the settings has no value, when a setting without {@code #{...}} is invalid, see {@link SecuritySettings#resolve()}, or when the
-     * application has its own {@link RememberMeIdentityStore}, which makes the one of OmniSecurity ambiguous; and forgets the settings when it stops.
+     * application has its own {@link RememberMeIdentityStore}, which makes the one of OmniSecurity ambiguous, or when it lacks a store which the settings need;
+     * and forgets the settings when it stops.
      */
     private static final class Lifecycle implements ServletContextListener {
 
@@ -74,7 +75,12 @@ public class SecurityInitializer implements ServletContainerInitializer {
             settings.resolve();
             requireNoOwnRememberMeIdentityStore(beanManager);
 
-            if (settings.hasLinks()) {
+            if (settings.hasProviders()) {
+                CDI.current().select(ProviderClient.class).get().require(settings.getProviders());
+                CDI.current().select(ExternalLogins.class).get().require();
+            }
+
+            if (settings.hasLinks() && (!settings.hasProviders() || CDI.current().select(TokenLinks.class).get().canSend())) {
                 CDI.current().select(TokenStores.class).get().require();
             }
         }

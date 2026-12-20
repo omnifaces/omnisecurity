@@ -12,10 +12,10 @@
  */
 package org.omnifaces.security;
 
-import static jakarta.security.enterprise.authentication.mechanism.http.AuthenticationParameters.withParams;
 import static java.util.logging.Level.WARNING;
 
 import java.io.IOException;
+import java.net.URI;
 import java.util.List;
 import java.util.Optional;
 import java.util.logging.Logger;
@@ -23,24 +23,24 @@ import java.util.logging.Logger;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.security.enterprise.AuthenticationStatus;
-import jakarta.security.enterprise.SecurityContext;
-import jakarta.security.enterprise.credential.Credential;
 import jakarta.security.enterprise.credential.UsernamePasswordCredential;
-import jakarta.servlet.ServletException;
 
 import org.omnifaces.security.internal.Caching;
 import org.omnifaces.security.internal.CurrentExchange;
+import org.omnifaces.security.internal.ExternalLogins;
 import org.omnifaces.security.internal.LinkCredential;
 import org.omnifaces.security.internal.LinkKind;
+import org.omnifaces.security.internal.Logins;
 import org.omnifaces.security.internal.Mfa;
 import org.omnifaces.security.internal.PasswordChanger;
 import org.omnifaces.security.internal.PendingLoginCredential;
+import org.omnifaces.security.internal.ProviderLogins;
+import org.omnifaces.security.internal.ProviderOutcome;
 import org.omnifaces.security.internal.RateLimits;
 import org.omnifaces.security.internal.Redirects;
 import org.omnifaces.security.internal.RememberMeStore;
 import org.omnifaces.security.internal.SavedRequest;
 import org.omnifaces.security.internal.SecuritySettings;
-import org.omnifaces.security.internal.Sessions;
 import org.omnifaces.security.internal.TokenLinks;
 import org.omnifaces.security.internal.TokenStores;
 import org.omnifaces.security.internal.UserStores;
@@ -63,9 +63,10 @@ public class SecurityAuthenticator {
     private static final String NOT_LOGGED_IN = "Changing the password needs a logged-in user.";
     private static final String LOGIN_AFTER_SETUP_FAILED = "The login after turning MFA on failed; the user can log in again.";
     private static final String MFA_NOT_LOGGED_IN = "Turning MFA off and replacing recovery codes need a logged-in user.";
+    private static final String LINK_NOT_LOGGED_IN = "Linking and unlinking a provider need a logged-in user.";
 
     @Inject
-    private SecurityContext securityContext;
+    private Logins logins;
 
     @Inject
     private UserStores userStores;
@@ -86,55 +87,18 @@ public class SecurityAuthenticator {
     private RateLimits rateLimits;
 
     @Inject
+    private ProviderLogins providerLogins;
+
+    @Inject
+    private ExternalLogins externalLogins;
+
+    @Inject
     private Mfa mfa;
 
     /**
      * Creates the bean. CDI creates it: inject it rather than create it.
      */
     public SecurityAuthenticator() {
-    }
-
-    /**
-     * Logs in by the given credential: logs out first when logged in, forgets a login which waits for its second step, keeps the page which needed login, and
-     * changes the session ID on success.
-     */
-    private AuthenticationStatus authenticate(Credential credential, boolean rememberMe) {
-        var request = CurrentExchange.request();
-        var response = CurrentExchange.response();
-
-        if (request.getRemoteUser() != null) {
-            var savedRequest = SavedRequest.find(request);
-            logout();
-            savedRequest.ifPresent(url -> SavedRequest.save(request, url));
-        }
-
-        mfa.forgetPending(request);
-
-        var status = securityContext
-            .authenticate(
-                request, response, withParams().credential(credential).newAuthentication(true).rememberMe(rememberMe)
-            );
-
-        if (status == AuthenticationStatus.SEND_CONTINUE) {
-            return AuthenticationStatus.SEND_CONTINUE;
-        }
-
-        if (status != AuthenticationStatus.SUCCESS) {
-            // Liberty work around: its SecurityContext reports a continued authentication as SEND_FAILURE, see HandlerIT.
-            if (response.isCommitted()) {
-                return AuthenticationStatus.SEND_CONTINUE;
-            }
-
-            return AuthenticationStatus.SEND_FAILURE;
-        }
-
-        // GlassFish and Payara work around: their SecurityContext reports a mechanism which did nothing as SUCCESS, see HandlerIT.
-        if (request.getUserPrincipal() == null) {
-            return AuthenticationStatus.SEND_FAILURE;
-        }
-
-        Sessions.changeIdIfAny(request);
-        return AuthenticationStatus.SUCCESS;
     }
 
     /**
@@ -164,7 +128,7 @@ public class SecurityAuthenticator {
             return AuthenticationStatus.SEND_FAILURE;
         }
 
-        return authenticate(new UsernamePasswordCredential(email, password), rememberMe);
+        return logins.login(new UsernamePasswordCredential(email, password), rememberMe);
     }
 
     /**
@@ -185,26 +149,12 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When the current thread handles no request.
      */
     public void logout() {
-        var request = CurrentExchange.request();
-
-        try {
-            request.logout();
-        }
-        catch (ServletException e) {
-            throw new IllegalStateException(e);
-        }
-
-        var session = request.getSession(false);
-
-        if (session != null) {
-            session.invalidate();
-        }
-
-        rememberMeStore.removeGeneratedLoginToken();
+        logins.logout();
     }
 
     /**
-     * Returns the URL to continue to after login, and forgets it: the page which needed login, else the configured {@link SecurityConfig#landingPage()}.
+     * Returns the URL to continue to after login, and forgets it: the page which needed login, else the configured {@link SecurityConfig#landingPage()}. With
+     * {@link SecurityConfig#oauthProviders()}, check {@link #getProviderLink()} first: a login by a provider may wait to be linked.
      *
      * @return The URL to continue to after login.
      * @throws IllegalStateException When the current thread handles no request.
@@ -214,34 +164,10 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Redirects as {@link #loginAndRedirect(String, String, boolean)} does after a login with the given status, and returns whether the response is handled.
-     */
-    private boolean redirectAfter(AuthenticationStatus status) throws IOException {
-        return switch (status) {
-            case SUCCESS -> {
-                redirect(consumeContinueURL());
-                yield true;
-            }
-            case SEND_CONTINUE -> {
-                Redirects.completeFacesResponse();
-                yield true;
-            }
-            default -> {
-                var waits = mfa.isStarted(CurrentExchange.request());
-
-                if (waits) {
-                    redirect(SecuritySettings.urlOf(CurrentExchange.request(), SecuritySettings::getMfaPage));
-                }
-
-                yield waits;
-            }
-        };
-    }
-
-    /**
-     * Logs in by email and password as {@link #login(String, String, boolean)} does, and on success redirects to {@link #consumeContinueURL()}. When the login
-     * waits for its second step, it redirects to the {@link SecurityConfig#mfaPage()}. A Faces ajax request gets a partial redirect. Within a Faces request,
-     * Faces redirects, and the Faces response is completed whenever the response is handled, so a Faces action can call it.
+     * Logs in by email and password as {@link #login(String, String, boolean)} does, and on success redirects to {@link #consumeContinueURL()}, or to the
+     * {@link SecurityConfig#providerLinkPage()} when {@link #getProviderLink()} has a login by a provider which waits to be linked. When the login waits for
+     * its second step, it redirects to the {@link SecurityConfig#mfaPage()}. A Faces ajax request gets a partial redirect. Within a Faces request, Faces
+     * redirects, and the Faces response is completed whenever the response is handled, so a Faces action can call it.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed.
@@ -253,7 +179,7 @@ public class SecurityAuthenticator {
      * request.
      */
     public boolean loginAndRedirect(String email, String password, boolean rememberMe) throws IOException {
-        return redirectAfter(login(email, password, rememberMe));
+        return logins.redirectAfter(login(email, password, rememberMe));
     }
 
     /**
@@ -278,7 +204,7 @@ public class SecurityAuthenticator {
      */
     public void logoutAndRedirect() throws IOException {
         logout();
-        redirect(SecuritySettings.urlOf(CurrentExchange.request(), SecuritySettings::getLogoutPage));
+        Logins.redirect(SecuritySettings.urlOf(CurrentExchange.request(), SecuritySettings::getLogoutPage));
     }
 
     /**
@@ -304,9 +230,9 @@ public class SecurityAuthenticator {
      * their next request.
      * <p>
      * It checks only that the new password is not empty: let the application check its strength, e.g. by {@link SecurePassword} on its form, before calling
-     * this. A user without a password, who logs in only by magic link, gets {@code false}: let such a user set one by {@link #sendPasswordReset(String)}. When
-     * a store throws, the exception propagates. The store must commit the new password hash by itself, so do not call it within a transaction of the
-     * application: the current session gets the new password hash before the store commits it. It counts as a password login for
+     * this. A user without a password, who logs in only by magic link or by a provider, gets {@code false}: let such a user set one by
+     * {@link #sendPasswordReset(String)}. When a store throws, the exception propagates. The store must commit the new password hash by itself, so do not call
+     * it within a transaction of the application: the current session gets the new password hash before the store commits it. It counts as a password login for
      * {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#loginRateLimit()}; when one refuses it, the current password is not checked.
      *
      * @param currentPassword The current password as the user typed it, not hashed.
@@ -354,7 +280,7 @@ public class SecurityAuthenticator {
             return false;
         }
 
-        var status = authenticate(new LinkCredential(kind, token, password), false);
+        var status = logins.login(new LinkCredential(kind, token, password), false);
 
         if (status == AuthenticationStatus.SEND_CONTINUE) {
             Redirects.completeFacesResponse();
@@ -519,7 +445,7 @@ public class SecurityAuthenticator {
             return AuthenticationStatus.SEND_FAILURE;
         }
 
-        return authenticate(new LinkCredential(LinkKind.MAGIC_LINK, token, null), false);
+        return logins.login(new LinkCredential(LinkKind.MAGIC_LINK, token, null), false);
     }
 
     /**
@@ -531,12 +457,173 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When the current thread handles no request.
      */
     public boolean loginByMagicLinkAndRedirect(String token) throws IOException {
-        return redirectAfter(loginByMagicLink(token));
+        return logins.redirectAfter(loginByMagicLink(token));
     }
 
     /**
-     * Returns whether a login waits for a code in the current session: its user has MFA, and the password or magic link was valid. Ask for a code then, and
-     * call {@link #loginByCode(String)}; {@link #logout()} forgets the login. Nobody is logged in yet.
+     * Starts a login by the given provider, and returns the URI where the user logs in at the provider: go there, e.g. by a script after a call of a REST
+     * endpoint. The provider then sends the browser back to its {@link SecurityConfig#oauthCallbackPath()}, within 10 minutes, and OmniSecurity handles that
+     * request itself. It counts for {@link SecurityConfig#clientRateLimit()}. It finds the user by
+     * {@link SecurityExternalLoginStore#findByExternalLogin(String, String)}, logs in, the second step included, and redirects as
+     * {@link #loginAndRedirect(String, String, boolean)} does.
+     * <p>
+     * When the login is linked to no user and no user has its email, {@link SecurityExternalLoginStore#createUser(String, String, String, boolean)} may create
+     * one. When a user has its email, it is never linked by itself: whoever controls it at the provider need not be that user. The user then logs in in another
+     * way in the same session, and confirms, see {@link #getProviderLink()}. When nobody is logged in, it redirects to the {@link SecurityConfig#loginPage()},
+     * where {@link #consumeProviderStatus()} tells why.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
+     * @return The URI where the user logs in at the provider.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
+     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, when an attribute of the provider is
+     * invalid, or when the current thread handles no request.
+     */
+    public URI createProviderLoginURI(String provider, boolean rememberMe) {
+        if (rememberMe) {
+            tokenStores.require();
+        }
+
+        return providerLogins.start(CurrentExchange.request(), provider, rememberMe);
+    }
+
+    /**
+     * Logs in by the given provider: redirects to the URI of {@link #createProviderLoginURI(String, boolean)}. A Faces ajax request gets a partial redirect.
+     * Within a Faces request, Faces redirects, so a Faces action can call it.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
+     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, when an attribute of the provider is
+     * invalid, or when the current thread handles no request.
+     */
+    public void loginByProvider(String provider, boolean rememberMe) throws IOException {
+        Logins.redirect(createProviderLoginURI(provider, rememberMe).toString());
+    }
+
+    /**
+     * Logs in by the given provider, without remember me: {@link #loginByProvider(String, boolean)} with {@code false}.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
+     * @throws IllegalStateException When an attribute of the provider is invalid, or when the current thread handles no request.
+     */
+    public void loginByProvider(String provider) throws IOException {
+        loginByProvider(provider, false);
+    }
+
+    /**
+     * Returns how a login by a provider, or the linking of one, ended in the current session, and forgets it: e.g. for the {@link SecurityConfig#loginPage()}.
+     * On a Faces page, OmniSecurity shows the message for it by itself.
+     *
+     * @return The status, if a login by a provider or the linking of one ended within the last minute; empty after a login which succeeded.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public Optional<SecurityProviderStatus> consumeProviderStatus() {
+        return ProviderOutcome.consume(CurrentExchange.request());
+    }
+
+    /**
+     * Returns the login by a provider which waits to be linked to the logged-in user: the user has the email of it, and logged in in another way after it, in
+     * the same session, within 10 minutes. The redirect after login goes to the {@link SecurityConfig#providerLinkPage()} then. Show the provider and the
+     * email, because the login may be of somebody else who used the same browser, and let the user confirm it by {@link #confirmProviderLink()}, or refuse it
+     * by {@link #cancelProviderLink()}.
+     *
+     * @return The login by a provider which waits to be linked, if any.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public Optional<SecurityProviderLink> getProviderLink() {
+        return providerLogins.findLink(CurrentExchange.request());
+    }
+
+    /**
+     * Links the login of {@link #getProviderLink()} to the logged-in user, so that it logs in from now on. Go on by {@link #consumeContinueURL()}.
+     *
+     * @return Whether it is linked; {@code false} when no login waits, or it is linked to another user meanwhile.
+     * @throws IllegalStateException When no user is logged in, or the current thread handles no request.
+     */
+    public boolean confirmProviderLink() {
+        return providerLogins.confirmLink(CurrentExchange.request(), requireUser(LINK_NOT_LOGGED_IN));
+    }
+
+    /**
+     * Forgets the login of {@link #getProviderLink()}, without linking it. Go on by {@link #consumeContinueURL()}.
+     *
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public void cancelProviderLink() {
+        providerLogins.cancelLink(CurrentExchange.request());
+    }
+
+    /**
+     * Returns the providers by which the logged-in user can log in, e.g. for an account page.
+     *
+     * @return The names of the providers, see {@link SecurityOAuthProvider#name()}.
+     * @throws IllegalStateException When no user is logged in, the application has no {@link SecurityExternalLoginStore}, or the current thread handles no
+     * request.
+     */
+    public List<String> getLinkedProviders() {
+        return externalLogins.findProviders(requireUser(LINK_NOT_LOGGED_IN));
+    }
+
+    /**
+     * Starts the linking of a login by the given provider to the logged-in user, when the given current password matches, and returns the URI where the user
+     * logs in at the provider, as {@link #createProviderLoginURI(String, boolean)} does. The login may have another email than the user. The provider sends the
+     * browser back, and OmniSecurity redirects to the page of the current request, by its {@code Referer}, else to the {@link SecurityConfig#landingPage()};
+     * {@link #consumeProviderStatus()} tells there how it ended. The password counts for the rate limits, as by {@link #changePassword(String, String)}.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @param currentPassword The current password as the user typed it, not hashed, so that a stolen session cannot link a login of the thief. It is ignored
+     * when the user has no password.
+     * @return The URI where the user logs in at the provider; empty when the password is wrong, or a rate limit refuses it.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
+     * @throws IllegalStateException When no user is logged in, when an attribute of the provider is invalid, or when the current thread handles no request.
+     */
+    public Optional<URI> createProviderLinkURI(String provider, String currentPassword) {
+        var request = CurrentExchange.request();
+        return Optional.of(requireUser(LINK_NOT_LOGGED_IN))
+            .filter(user -> passwordChanger.isConfirmed(request, user, currentPassword))
+            .map(user -> providerLogins.startLink(request, provider));
+    }
+
+    /**
+     * Links a login by the given provider to the logged-in user: redirects to the URI of {@link #createProviderLinkURI(String, String)}, as
+     * {@link #loginByProvider(String, boolean)} does.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @param currentPassword The current password as the user typed it, not hashed; ignored when the user has no password.
+     * @return Whether it redirected; {@code false} when the password is wrong, or a rate limit refuses it, with the response left alone.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
+     * @throws IllegalStateException When no user is logged in, when an attribute of the provider is invalid, or when the current thread handles no request.
+     */
+    public boolean linkProvider(String provider, String currentPassword) throws IOException {
+        var uri = createProviderLinkURI(provider, currentPassword);
+
+        if (uri.isPresent()) {
+            Logins.redirect(uri.get().toString());
+        }
+
+        return uri.isPresent();
+    }
+
+    /**
+     * Unlinks all logins by the given provider from the logged-in user: they no longer log in. A user without a password who has no provider left can still set
+     * a password by {@link #sendPasswordReset(String)}, or log in by {@link #sendMagicLink(String)}, when the application offers it.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @throws IllegalStateException When no user is logged in, the application has no {@link SecurityExternalLoginStore}, or the current thread handles no
+     * request.
+     */
+    public void unlinkProvider(String provider) {
+        externalLogins.unlink(requireUser(LINK_NOT_LOGGED_IN), provider);
+    }
+
+    /**
+     * Returns whether a login waits for a code in the current session: its user has MFA, and the password, magic link or login by a provider was valid. Ask for
+     * a code then, and call {@link #loginByCode(String)}; {@link #logout()} forgets the login. Nobody is logged in yet.
      *
      * @return Whether a login waits for a code in the current session.
      * @throws IllegalStateException When the current thread handles no request.
@@ -547,8 +634,8 @@ public class SecurityAuthenticator {
 
     /**
      * Returns whether a login waits for the setup of MFA in the current session: its user has none, but must have it, see {@link SecurityUser#isMfaRequired()},
-     * and the password or magic link was valid. Offer the setup then, see {@link #getTotpSetup()}; {@link #logout()} forgets the login. Nobody is logged in
-     * yet.
+     * and the password, magic link or login by a provider was valid. Offer the setup then, see {@link #getTotpSetup()}; {@link #logout()} forgets the login.
+     * Nobody is logged in yet.
      *
      * @return Whether a login waits for the setup of MFA in the current session.
      * @throws IllegalStateException When the current thread handles no request.
@@ -573,7 +660,7 @@ public class SecurityAuthenticator {
     }
 
     private AuthenticationStatus finish(PendingLoginCredential credential) {
-        return authenticate(credential, credential.rememberMe());
+        return logins.login(credential, credential.rememberMe());
     }
 
     /**
@@ -586,7 +673,7 @@ public class SecurityAuthenticator {
      * one than the secret was stored with, or when the current thread handles no request.
      */
     public boolean loginByCodeAndRedirect(String code) throws IOException {
-        return redirectAfter(loginByCode(code));
+        return logins.redirectAfter(loginByCode(code));
     }
 
     /**
@@ -612,10 +699,10 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Turns MFA on for the user of {@link #getTotpSetup()}, when the given code of the authenticator app matches: from now on, a login by password or magic
-     * link also needs a code. It stores the encrypted secret by {@link SecurityUserStore#createTotpSecret(SecurityUser, String, long)}, and the hashes of ten
-     * recovery codes by the {@link SecurityTokenStore}. Show the recovery codes to the user: each stands in once for a code when the authenticator app is gone,
-     * and they cannot be read again.
+     * Turns MFA on for the user of {@link #getTotpSetup()}, when the given code of the authenticator app matches: from now on, a login by password, magic link
+     * or provider also needs a code. It stores the encrypted secret by {@link SecurityUserStore#createTotpSecret(SecurityUser, String, long)}, and the hashes
+     * of ten recovery codes by the {@link SecurityTokenStore}. Show the recovery codes to the user: each stands in once for a code when the authenticator app
+     * is gone, and they cannot be read again.
      * <p>
      * A logged-in user stays logged in, with a new session ID. It forgets every login with remember me of the user, except the one of the current device, and
      * with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on their next request. A login which waits for the
@@ -723,15 +810,12 @@ public class SecurityAuthenticator {
 
     /**
      * Redirects after {@link #verifyEmail(String)} or {@link #resetPassword(String, String)}: to the {@link SecurityConfig#loginPage()}, or to
-     * {@link #consumeContinueURL()} when logged in.
+     * {@link #consumeContinueURL()} when logged in, or the {@link SecurityConfig#providerLinkPage()} as {@link #loginAndRedirect(String, String, boolean)}
+     * does.
      */
     static void redirectAfterLink() throws IOException {
         var request = CurrentExchange.request();
-        redirect(request.getRemoteUser() != null ? SavedRequest.consumeContinueURL(request) : SecuritySettings.urlOf(request, SecuritySettings::getLoginPage));
-    }
-
-    static void redirect(String url) throws IOException {
-        Redirects.redirect(CurrentExchange.request(), CurrentExchange.response(), url);
+        Logins.redirect(request.getRemoteUser() != null ? Logins.consumeNextURL(request) : SecuritySettings.urlOf(request, SecuritySettings::getLoginPage));
     }
 
     /**

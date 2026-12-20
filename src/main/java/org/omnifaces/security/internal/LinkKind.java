@@ -14,6 +14,7 @@ package org.omnifaces.security.internal;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import org.omnifaces.security.SecurityConfig;
@@ -53,7 +54,8 @@ public enum LinkKind {
 
     /**
      * A password reset link, which sets a new password, and therefore goes to every user: it is also how a user whose email is not verified recovers. Its use
-     * proves that the user controls the email, so it verifies the email too. It forgets every login with remember me and every magic link of the user.
+     * proves that the user controls the email, so it verifies the email too. It forgets every login with remember me and every magic link of the user. When the
+     * email was not verified yet, it also unlinks every login by a provider: whoever linked it did not prove to control the email.
      */
     PASSWORD_RESET(
         SecurityTokenType.PASSWORD_RESET, false, "passwordResetPage", "passwordResetMaxAge", "passwordResetAutoLogin", Duration.ofMinutes(1), Duration.ofDays(1)
@@ -67,6 +69,11 @@ public enum LinkKind {
         @Override
         void onVerify(Use use, SecurityUser user) {
             use.userStore().updatePasswordHash(user, use.passwordHash().get());
+
+            if (!user.isEmailVerified()) {
+                use.unlinkProviders().accept(user);
+            }
+
             markEmailVerified(use, user);
             PasswordChanger.forgetLogins(use.tokenStore(), user);
         }
@@ -105,8 +112,12 @@ public enum LinkKind {
      * @param userStore The user store of the application.
      * @param tokenStore The token store of the application.
      * @param passwordHash The hash of the new password, for {@link LinkKind#PASSWORD_RESET}.
+     * @param unlinkProviders What unlinks every login by a provider from a user.
      */
-    record Use(SecurityUserStore<SecurityUser> userStore, SecurityTokenStore<SecurityUser> tokenStore, Supplier<String> passwordHash) {
+    record Use(
+        SecurityUserStore<SecurityUser> userStore, SecurityTokenStore<SecurityUser> tokenStore, Supplier<String> passwordHash,
+        Consumer<SecurityUser> unlinkProviders
+    ) {
     }
 
     private final SecurityTokenType tokenType;

@@ -74,6 +74,13 @@ final class Tokens {
         return Base64.getEncoder().encodeToString(digest(token));
     }
 
+    /**
+     * Returns the PKCE challenge of the given verifier by the method {@code S256}, see RFC 7636.
+     */
+    static String challenge(String verifier) {
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(digest(verifier));
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     private static String check(String token, String email) {

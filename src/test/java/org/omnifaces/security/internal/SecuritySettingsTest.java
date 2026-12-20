@@ -40,6 +40,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.SecurityOAuthProvider;
+import org.omnifaces.security.SecurityOAuthProviderType;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 class SecuritySettingsTest {
@@ -329,6 +331,15 @@ class SecuritySettingsTest {
 
     private final List<SecuritySettings> registered = new ArrayList<>();
 
+    @SecurityConfig(
+        baseURL = "https://example.com", oauthProviders = {
+            @SecurityOAuthProvider(type = SecurityOAuthProviderType.GOOGLE, clientId = "id", clientSecret = "secret"),
+            @SecurityOAuthProvider(type = SecurityOAuthProviderType.MICROSOFT, name = "staff", clientId = "id", clientSecret = "secret")
+        }
+    )
+    private static final class TwoProviders {
+    }
+
     private SecuritySettings register(ServletContext servletContext, SecurityConfig config) {
         var settings = SecuritySettings.register(servletContext, config);
         registered.add(settings);
@@ -338,6 +349,14 @@ class SecuritySettingsTest {
     @AfterEach
     void unregister() {
         registered.forEach(SecuritySettings::unregister);
+    }
+
+    @Test
+    void unknownProviderNameIsRejectedWithExistingNames() {
+        var settings = register(servletContext(), TwoProviders.class.getAnnotation(SecurityConfig.class));
+        assertEquals("google", settings.getProvider("google").name());
+        var exception = assertThrows(IllegalArgumentException.class, () -> settings.getProvider("GOOGLE"));
+        assertEquals("@SecurityConfig(oauthProviders) has no provider with name GOOGLE, only: google, staff", exception.getMessage());
     }
 
     @Test

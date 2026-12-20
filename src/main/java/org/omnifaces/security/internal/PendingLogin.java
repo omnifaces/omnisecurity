@@ -22,7 +22,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.omnifaces.security.SecurityUser;
 
 /**
- * A login whose first step, by password or magic link, succeeded, and which waits in the session for its second step. Nobody is logged in by it.
+ * A login whose first step, by password, magic link or provider, succeeded, and which waits in the session for its second step. Nobody is logged in by it.
  *
  * @param callerName The caller name of the user.
  * @param rememberMe Whether the login lasts beyond the session.

@@ -20,7 +20,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Predicate;
@@ -74,6 +73,9 @@ public class TokenLinks {
     @Inject
     private RateLimits rateLimits;
 
+    @Inject
+    private ExternalLogins externalLogins;
+
     private record Link(SecurityUser user, URI uri) {
     }
 
@@ -112,6 +114,13 @@ public class TokenLinks {
         }
 
         return (Instance.Handle) mailers.getHandle();
+    }
+
+    /**
+     * Returns whether the application has a {@link SecurityMailer}, without which no link can be sent.
+     */
+    boolean canSend() {
+        return !mailers.isUnsatisfied();
     }
 
     private Optional<Link> create(
@@ -159,6 +168,14 @@ public class TokenLinks {
      * executor, or the current thread is no thread of the application.
      */
     public boolean send(LinkKind kind, String email) {
+        return send(kind, email, user -> true);
+    }
+
+    /**
+     * Sends a link as {@link #send(LinkKind, String)} does, but only to a user whom the given predicate allows. It returns the same for any other user, so the
+     * outcome does not tell whether the email is registered.
+     */
+    boolean send(LinkKind kind, String email, Predicate<SecurityUser> allowed) {
         var settings = Settings.of(kind);
         var tokenStore = tokenStores.get();
 
@@ -172,7 +189,7 @@ public class TokenLinks {
         try {
             executor.execute(() -> {
                 try {
-                    create(kind, settings, tokenStore, email, user -> allowsUser.test(user.getEmail()))
+                    create(kind, settings, tokenStore, email, allowed.and(user -> allowsUser.test(user.getEmail())))
                         .ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri()));
                 }
                 catch (RuntimeException e) {
@@ -247,7 +264,11 @@ public class TokenLinks {
      */
     public Optional<SecurityUser> verify(LinkKind kind, String token, String password) {
         return tokenStores.find()
-            .flatMap(tokenStore -> verify(new LinkKind.Use(userStores.get(), tokenStore, () -> passwordHashing.hash(password)), kind, token));
+            .flatMap(
+                tokenStore -> verify(
+                    new LinkKind.Use(userStores.get(), tokenStore, () -> passwordHashing.hash(password), externalLogins::unlinkAll), kind, token
+                )
+            );
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
@@ -280,7 +301,7 @@ public class TokenLinks {
             return Optional.empty();
         }
 
-        var path = request.getServletPath() + Objects.toString(request.getPathInfo(), "");
+        var path = SavedRequest.pathOf(request);
 
         for (var kind : MAGIC_LINK_FIRST) {
             if (path.equals(settings.getLinkPath(kind))) {

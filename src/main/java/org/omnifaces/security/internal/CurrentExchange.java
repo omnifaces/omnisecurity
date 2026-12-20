@@ -29,7 +29,7 @@ import jakarta.servlet.http.HttpServletResponse;
  * on all dispatches twice: before the declared filters, so that a filter which handles the request itself, as some web frameworks do, finds an exchange; and
  * after them, so that a servlet and what it calls see the request and response as those filters wrapped them. A FORWARD or INCLUDE keeps an exchange which
  * passed the declared filters; a FORWARD by a declared filter, e.g. a URL rewrite filter, gets its own. Before the declared filters, it lets {@link LinkOpener}
- * handle a request which opens a link with a token, with the exchange set.
+ * handle a request which opens a link with a token, and {@link ProviderLogins} the callback of a provider, with the exchange set.
  */
 public final class CurrentExchange extends HttpFilter {
 
@@ -56,6 +56,13 @@ public final class CurrentExchange extends HttpFilter {
     }
 
     @Override
+    public void init() {
+        if (afterDeclaredFilters && Expression.FACES_AVAILABLE && SecuritySettings.of(getServletContext()).hasProviders()) {
+            ProviderMessages.register(getServletContext());
+        }
+    }
+
+    @Override
     protected void doFilter(HttpServletRequest request, HttpServletResponse response, FilterChain chain) throws IOException, ServletException {
         var previous = CURRENT.get();
 
@@ -67,7 +74,7 @@ public final class CurrentExchange extends HttpFilter {
         CURRENT.set(new Exchange(request, response, afterDeclaredFilters));
 
         try {
-            if (afterDeclaredFilters || request.getDispatcherType() != DispatcherType.REQUEST || !LinkOpener.open(request, response)) {
+            if (afterDeclaredFilters || request.getDispatcherType() != DispatcherType.REQUEST || !isHandled(request, response)) {
                 chain.doFilter(request, response);
             }
         }
@@ -111,6 +118,10 @@ public final class CurrentExchange extends HttpFilter {
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
+
+    private static boolean isHandled(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        return ProviderLogins.open(request, response) || LinkOpener.open(request, response);
+    }
 
     private static Exchange current() {
         var exchange = CURRENT.get();

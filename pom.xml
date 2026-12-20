@@ -691,7 +691,7 @@
                                     <goal>verify</goal>
                                 </goals>
                                 <configuration>
-                                    <test>NoFacesIT</test>
+                                    <test>NoFacesIT,ProviderNoFacesIT</test>
                                     <summaryFile>${project.build.directory}/failsafe-reports/failsafe-summary-without-faces.xml</summaryFile>
                                     <systemPropertyVariables>
                                         <it.server>liberty-nofaces</it.server>

@@ -1,0 +1,44 @@
+<!--
+
+    Copyright OmniFaces
+
+    Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+    the License. You may obtain a copy of the License at
+
+        https://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+    an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+    specific language governing permissions and limitations under the License.
+
+-->
+<!DOCTYPE html>
+<html xmlns:h="jakarta.faces.html" xmlns:f="jakarta.faces.core" xmlns:c="jakarta.tags.core">
+<h:head>
+    <title>Login</title>
+</h:head>
+<h:body>
+    <c:if test="#{empty security.providerLink}">
+        <h:form id="form">
+            <h:inputText id="email" value="#{accountForm.email}" />
+            <h:inputSecret id="password" value="#{accountForm.password}" />
+            <h:commandButton id="login" value="Login" action="#{security.login(accountForm.email, accountForm.password)}" />
+            <h:commandButton id="provider" value="Login by custom" action="#{security.loginByProvider('custom')}" />
+            <h:commandButton id="providerAjax" value="Login by custom by ajax" action="#{security.loginByProvider('custom')}">
+                <f:ajax render=":messages" />
+            </h:commandButton>
+        </h:form>
+    </c:if>
+    <c:if test="#{not empty security.providerLink}">
+        <h:form id="linkForm">
+            <p id="link">#{security.providerLink.provider} #{security.providerLink.email}</p>
+            <h:commandButton id="confirm" value="Link" action="#{security.confirmProviderLink}" />
+            <h:commandButton id="confirmAjax" value="Link by ajax" action="#{security.confirmProviderLink}">
+                <f:ajax />
+            </h:commandButton>
+            <h:commandButton id="cancel" value="Do not link" action="#{security.cancelProviderLink}" />
+        </h:form>
+    </c:if>
+    <h:messages id="messages" globalOnly="true" />
+</h:body>
+</html>

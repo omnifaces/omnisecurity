@@ -26,7 +26,9 @@ import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.servlet.ServletContext;
 
+import org.omnifaces.security.internal.Logins;
 import org.omnifaces.security.internal.Mfa;
+import org.omnifaces.security.internal.ProviderOutcome;
 import org.omnifaces.security.internal.RateLimits;
 import org.omnifaces.security.internal.SecuritySettings;
 import org.omnifaces.security.internal.UnverifiedLogin;
@@ -55,6 +57,7 @@ public class SecurityFacade {
 
     private SecurityUser user;
     private boolean mfaEnabled;
+    private List<String> linkedProviders;
     private SecurityTotpSetup totpSetup;
     private List<String> recoveryCodes = List.of();
     private final LinkUser emailVerificationUser = new LinkUser();
@@ -93,8 +96,9 @@ public class SecurityFacade {
     }
 
     /**
-     * Logs in by email and password. On success, it redirects to the page which needed login, else to the configured {@link SecurityConfig#landingPage()}. When
-     * the user has MFA or must have it, it redirects to the {@link SecurityConfig#mfaPage()} for the second step. On failure, it adds the configured
+     * Logs in by email and password. On success, it redirects to the page which needed login, else to the configured {@link SecurityConfig#landingPage()}; but
+     * first to the {@link SecurityConfig#providerLinkPage()} when {@link #getProviderLink()} has a login by a provider which waits to be linked. When the user
+     * has MFA or must have it, it redirects to the {@link SecurityConfig#mfaPage()} for the second step. On failure, it adds the configured
      * {@link SecurityConfig#loginFailedMessage()} as a global error message, or the {@link SecurityConfig#emailNotVerifiedMessage()} when only the email is not
      * verified, see {@link SecurityConfig#emailVerificationRequired()}, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
      * When a mechanism of the application wrote the response already, it completes the Faces response.
@@ -291,6 +295,108 @@ public class SecurityFacade {
     }
 
     /**
+     * Logs in by the given provider, see {@link SecurityAuthenticator#loginByProvider(String, boolean)}. When the login fails after the user comes back from
+     * the provider, the next Faces page, normally the {@link SecurityConfig#loginPage()}, shows why as a global message.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
+     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, or when an attribute of the provider is
+     * invalid.
+     */
+    public void loginByProvider(String provider, boolean rememberMe) throws IOException {
+        authenticator.loginByProvider(provider, rememberMe);
+    }
+
+    /**
+     * Logs in by the given provider, without remember me: {@link #loginByProvider(String, boolean)} with {@code false}.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
+     * @throws IllegalStateException When an attribute of the provider is invalid.
+     */
+    public void loginByProvider(String provider) throws IOException {
+        loginByProvider(provider, false);
+    }
+
+    /**
+     * Returns the login by a provider which waits to be linked to the logged-in user, see {@link SecurityAuthenticator#getProviderLink()}.
+     *
+     * @return The login by a provider which waits to be linked, or {@code null} when there is none.
+     */
+    public SecurityProviderLink getProviderLink() {
+        return authenticator.getProviderLink().orElse(null);
+    }
+
+    /**
+     * Links the login of {@link #getProviderLink()} to the logged-in user, see {@link SecurityAuthenticator#confirmProviderLink()}, and redirects as
+     * {@link #redirectAfterLogin()} does. The next Faces page shows the {@link SecurityConfig#providerLinkedMessage()} or the
+     * {@link SecurityConfig#providerLinkFailedMessage()} as a global message.
+     *
+     * @throws IOException When the redirect fails.
+     * @throws IllegalStateException When no user is logged in.
+     */
+    public void confirmProviderLink() throws IOException {
+        ProviderOutcome.save(authenticator.confirmProviderLink() ? SecurityProviderStatus.LINKED : SecurityProviderStatus.LINK_FAILED);
+        redirectAfterLogin();
+    }
+
+    /**
+     * Forgets the login of {@link #getProviderLink()}, without linking it, and redirects as {@link #redirectAfterLogin()} does.
+     *
+     * @throws IOException When the redirect fails.
+     */
+    public void cancelProviderLink() throws IOException {
+        authenticator.cancelProviderLink();
+        redirectAfterLogin();
+    }
+
+    /**
+     * Returns the providers by which the logged-in user can log in, see {@link SecurityAuthenticator#getLinkedProviders()}.
+     *
+     * @return The names of the providers, see {@link SecurityOAuthProvider#name()}.
+     * @throws IllegalStateException When no user is logged in, or the application has no {@link SecurityExternalLoginStore}.
+     */
+    public List<String> getLinkedProviders() {
+        if (linkedProviders == null) {
+            linkedProviders = authenticator.getLinkedProviders();
+        }
+
+        return linkedProviders;
+    }
+
+    /**
+     * Links a login by the given provider to the logged-in user, see {@link SecurityAuthenticator#linkProvider(String, String)}. When the password is wrong, it
+     * adds the configured {@link SecurityConfig#passwordChangeFailedMessage()} as a global error message, or the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it. After the user comes back from the provider, the page shows the
+     * {@link SecurityConfig#providerLinkedMessage()} or the {@link SecurityConfig#providerLinkFailedMessage()} as a global message.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @param currentPassword The current password as the user typed it, not hashed; ignored when the user has no password.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
+     * @throws IllegalStateException When no user is logged in, or when an attribute of the provider is invalid.
+     */
+    public void linkProvider(String provider, String currentPassword) throws IOException {
+        if (!authenticator.linkProvider(provider, currentPassword)) {
+            addFailureMessage(settings().getPasswordChangeFailedMessage());
+        }
+    }
+
+    /**
+     * Unlinks all logins by the given provider from the logged-in user, see {@link SecurityAuthenticator#unlinkProvider(String)}.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @throws IllegalStateException When no user is logged in, or the application has no {@link SecurityExternalLoginStore}.
+     */
+    public void unlinkProvider(String provider) {
+        authenticator.unlinkProvider(provider);
+        linkedProviders = null;
+    }
+
+    /**
      * Returns whether a login waits for a code, see {@link SecurityAuthenticator#isMfaPending()}: the {@link SecurityConfig#mfaPage()} then asks for it.
      *
      * @return Whether a login waits for a code.
@@ -400,13 +506,13 @@ public class SecurityFacade {
     }
 
     /**
-     * Redirects to the page which needed login, else to the configured {@link SecurityConfig#landingPage()}, as {@link #login(String, String)} does: after a
-     * login which waited for the setup of MFA, once the user saw the recovery codes.
+     * Redirects to the page which needed login, else to the configured {@link SecurityConfig#landingPage()}, as {@link #login(String, String)} does, the
+     * {@link SecurityConfig#providerLinkPage()} included: after a login which waited for the setup of MFA, once the user saw the recovery codes.
      *
      * @throws IOException When the redirect fails.
      */
     public void redirectAfterLogin() throws IOException {
-        SecurityAuthenticator.redirect(authenticator.consumeContinueURL());
+        Logins.redirectToNext();
     }
 
     /**
