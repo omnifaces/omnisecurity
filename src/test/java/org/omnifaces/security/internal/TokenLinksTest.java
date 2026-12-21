@@ -57,6 +57,7 @@ class TokenLinksTest {
         default -> throw new UnsupportedOperationException(method);
     });
     private final List<String> calls = new ArrayList<>();
+    private boolean marksEmailVerified = true;
     private boolean failingDeleteStale;
     private boolean failingPersist;
 
@@ -141,24 +142,41 @@ class TokenLinksTest {
     }
 
     @Test
-    void passwordResetTokenSetsHashVerifiesEmailAndForgetsRememberMeAndMagicLinksAfterDeletingToken() {
+    void passwordResetTokenVerifiesEmailAndForgetsProvidersRememberMeAndLinksBeforeAndAfterSettingHash() {
         assertSame(user, TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN).orElseThrow());
         assertEquals(
             List.of(
-                "find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET, "delete " + Tokens.hash(TOKEN), "hash", "updatePasswordHash " + HASH,
-                "unlinkProviders", "markEmailVerified", "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
-                "deleteStale " + SecurityTokenType.MAGIC_LINK
+                "find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET, "delete " + Tokens.hash(TOKEN), "hash", "markEmailVerified",
+                "unlinkProviders", "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
+                "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
+                "deleteStale " + SecurityTokenType.PASSWORD_RESET,
+                "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION, "updatePasswordHash " + HASH, "unlinkProviders",
+                "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
+                "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
+                "deleteStale " + SecurityTokenType.PASSWORD_RESET,
+                "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION
             ),
             calls
         );
     }
 
     @Test
-    void passwordResetTokenOfVerifiedUserDoesNotMarkEmailAgainAndKeepsProviders() {
+    void passwordResetTokenOfVerifiedUserChecksEmailAndUnlinksProviders() {
         emailVerified = true;
         TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN);
-        assertFalse(calls.contains("markEmailVerified"), calls::toString);
-        assertFalse(calls.contains("unlinkProviders"), calls::toString);
+        assertTrue(calls.contains("markEmailVerified"), calls::toString);
+        assertTrue(calls.contains("unlinkProviders"), calls::toString);
+    }
+
+    @Test
+    void linkWhoseEmailChangesDuringItsUseGivesNoUserAndChangesNothingElse() {
+        marksEmailVerified = false;
+
+        for (var kind : List.of(LinkKind.EMAIL_VERIFICATION, LinkKind.PASSWORD_RESET)) {
+            calls.clear();
+            assertTrue(TokenLinks.verify(use(store(true), userStore()), kind, TOKEN).isEmpty());
+            assertEquals("markEmailVerified", calls.get(calls.size() - 1));
+        }
     }
 
     @Test
@@ -310,7 +328,7 @@ class TokenLinksTest {
         return stub(SecurityUserStore.class, (method, args) -> switch (method) {
             case "markEmailVerified" -> {
                 calls.add(method);
-                yield null;
+                yield marksEmailVerified;
             }
             case "updatePasswordHash" -> {
                 calls.add(method + " " + args[1]);

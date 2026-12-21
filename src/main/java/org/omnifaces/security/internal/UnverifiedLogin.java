@@ -18,7 +18,8 @@ import org.omnifaces.security.SecurityUser;
 
 /**
  * Refuses a login of a user whose email is not verified, when {@link SecuritySettings#isEmailVerificationRequired()}: by password, by magic link, by a
- * provider, by a check of the application and by remember me. Marks a request in which a password login failed only because of that: the password matched.
+ * provider, by a check of the application and by remember me. Marks a request in which a login failed only because of that after its first step succeeded, e.g.
+ * the password matched; also one which must set up MFA, which always needs a verified email.
  */
 public final class UnverifiedLogin {
 
@@ -44,20 +45,27 @@ public final class UnverifiedLogin {
     }
 
     /**
-     * Marks the given request: its password login failed only because the email is not verified.
+     * Marks the given request: the first step of its login succeeded, and it failed only because the email is not verified.
      */
     static void mark(HttpServletRequest request) {
         request.setAttribute(KEY, Boolean.TRUE);
     }
 
     /**
-     * Returns whether a password login in the current request failed only because the email is not verified.
+     * Returns whether the first step of a login in the current request succeeded, and it failed only because the email is not verified.
      *
-     * @return Whether a password login in the current request failed only because the email is not verified.
+     * @return Whether a login in the current request failed only because the email is not verified.
      * @throws IllegalStateException When the current thread handles no request.
      */
     public static boolean isMarked() {
-        return CurrentExchange.request().getAttribute(KEY) != null;
+        return isMarked(CurrentExchange.request());
+    }
+
+    /**
+     * Does what {@link #isMarked()} does, for the given request.
+     */
+    static boolean isMarked(HttpServletRequest request) {
+        return request.getAttribute(KEY) != null;
     }
 
 }

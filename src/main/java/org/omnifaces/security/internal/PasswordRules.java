@@ -186,6 +186,18 @@ public final class PasswordRules {
     }
 
     /**
+     * Returns whether the length of the given password lies within the bounds of the given constraint.
+     *
+     * @param normalized The password, see {@link #normalize(String)}.
+     * @param constraint The constraint.
+     * @return Whether the length of the given password lies within the bounds of the given constraint.
+     */
+    static boolean isAllowedLength(String normalized, SecurePassword constraint) {
+        var length = length(normalized);
+        return length >= constraint.min() && length <= constraint.max();
+    }
+
+    /**
      * Returns the kinds of runs which the given constraint refuses.
      *
      * @param constraint The constraint.

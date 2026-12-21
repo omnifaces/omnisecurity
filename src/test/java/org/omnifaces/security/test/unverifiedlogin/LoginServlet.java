@@ -25,7 +25,7 @@ import org.omnifaces.security.SecurityAuthenticator;
 import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.internal.TokenLinks;
 
-@WebServlet({ "/login", "/magiclink", "/status" })
+@WebServlet({ "/login", "/magiclink", "/status", "/setup", "/unverified" })
 public class LoginServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
@@ -44,6 +44,19 @@ public class LoginServlet extends HttpServlet {
         switch (request.getServletPath()) {
             case "/magiclink" -> writer.print(tokenLinks.create(LinkKind.MAGIC_LINK, email).map(URI::toString).orElse(""));
             case "/status" -> writer.print(authenticator.loginByMagicLink(request.getParameter("token")).name());
+            case "/setup" -> writer.print(authenticator.getTotpSetup().isPresent());
+            case "/unverified" -> {
+                var token = request.getParameter("token");
+
+                if (token == null) {
+                    authenticator.login(email, request.getParameter("password"));
+                }
+                else {
+                    authenticator.loginByMagicLink(token);
+                }
+
+                writer.print(authenticator.isEmailNotVerified() + " " + authenticator.isMfaSetupPending());
+            }
             default -> writer.print(
                 authenticator.login(email, request.getParameter("password"), Boolean.parseBoolean(request.getParameter("rememberMe"))).name()
             );

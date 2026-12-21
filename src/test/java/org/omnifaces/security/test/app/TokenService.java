@@ -18,6 +18,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -40,14 +41,14 @@ public class TokenService implements SecurityTokenStore<User> {
 
     @Override
     public void persist(User user, String hash, SecurityTokenType type, Instant expires) {
-        entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type, expires));
+        entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type.name(), expires));
     }
 
     @Override
     public Optional<LoginToken> find(String hash, SecurityTokenType type) {
         return entityManager.createQuery("SELECT t FROM LoginToken t WHERE t.hash = :hash AND t.type = :type AND t.expires > :now", LoginToken.class)
             .setParameter("hash", hash)
-            .setParameter("type", type)
+            .setParameter("type", type.name())
             .setParameter("now", now())
             .getResultStream()
             .findFirst();
@@ -56,7 +57,7 @@ public class TokenService implements SecurityTokenStore<User> {
     @Override
     public boolean update(String hash, SecurityTokenType type, Instant expires) {
         return entityManager.createQuery("UPDATE LoginToken t SET t.type = :type, t.expires = :expires WHERE t.hash = :hash AND t.type <> :type")
-            .setParameter("type", type)
+            .setParameter("type", type.name())
             .setParameter("expires", LocalDateTime.ofInstant(expires, ZoneOffset.UTC))
             .setParameter("hash", hash)
             .executeUpdate() > 0;
@@ -72,7 +73,7 @@ public class TokenService implements SecurityTokenStore<User> {
         entityManager.createQuery("DELETE FROM LoginToken t WHERE t.user = :user AND (t.expires <= :now OR t.type = :type)")
             .setParameter("user", entityManager.getReference(User.class, user.getId()))
             .setParameter("now", now())
-            .setParameter("type", type)
+            .setParameter("type", Objects.toString(type, null))
             .executeUpdate();
     }
 
@@ -101,7 +102,7 @@ public class TokenService implements SecurityTokenStore<User> {
 
     public void ageRotated(Duration age) {
         entityManager.createQuery("SELECT t FROM LoginToken t WHERE t.type = :type", LoginToken.class)
-            .setParameter("type", SecurityTokenType.REMEMBER_ME_ROTATED)
+            .setParameter("type", SecurityTokenType.REMEMBER_ME_ROTATED.name())
             .getResultList().forEach(token -> token.age(age));
     }
 

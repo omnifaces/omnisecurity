@@ -37,6 +37,12 @@ public class ExternalLogins {
     @Inject
     private Instance<SecurityExternalLoginStore<?>> stores;
 
+    @Inject
+    private TokenStores tokenStores;
+
+    @Inject
+    private RememberMeStore rememberMeStore;
+
     @SuppressWarnings("unchecked")
     private final FirstUse<Optional<SecurityExternalLoginStore<SecurityUser>>> store = new FirstUse<>(
         () -> stores.isUnsatisfied() ? Optional.empty() : Optional.of((SecurityExternalLoginStore<SecurityUser>) stores.get())
@@ -63,7 +69,7 @@ public class ExternalLogins {
         Optional<SecurityUser> created;
 
         try {
-            created = get().createUser(provider, login.subject(), login.email(), login.emailVerified());
+            created = get().createUser(provider, login);
         }
         catch (RuntimeException e) {
             return Optional.of(find(provider, login.subject()).orElseThrow(() -> e));
@@ -117,7 +123,8 @@ public class ExternalLogins {
     }
 
     /**
-     * Unlinks all logins by the given provider from the given user.
+     * Unlinks all logins by the given provider from the given user, who is logged in by the current request, and forgets every login with remember me of the
+     * user, except the one of that request: a remember me does not tell by which login it came.
      *
      * @param user The user.
      * @param provider The name of the provider.
@@ -125,6 +132,7 @@ public class ExternalLogins {
      */
     public void unlink(SecurityUser user, String provider) {
         get().unlinkExternalLogin(user, provider);
+        tokenStores.find().ifPresent(tokenStore -> rememberMeStore.forgetOthers(tokenStore, user));
     }
 
     /**

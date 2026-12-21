@@ -55,7 +55,12 @@ public class NamedUserStore implements SecurityUserStore<NamedUser> {
     }
 
     @Override
-    public void markEmailVerified(NamedUser user) {
+    public boolean replacePasswordHash(NamedUser user, String currentHash, String newHash) {
+        return users.replace(user.id(), new NamedUser(user.id(), user.email(), currentHash), new NamedUser(user.id(), user.email(), newHash));
+    }
+
+    @Override
+    public boolean markEmailVerified(NamedUser user) {
         throw new UnsupportedOperationException();
     }
 

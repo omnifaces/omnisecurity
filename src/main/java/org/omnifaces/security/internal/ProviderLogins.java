@@ -24,6 +24,7 @@ import java.util.logging.Logger;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.spi.CDI;
 import jakarta.inject.Inject;
+import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -122,7 +123,7 @@ public class ProviderLogins {
             return false;
         }
 
-        var linked = externalLogins.link(user, pending.get().provider(), pending.get().subject());
+        var linked = linkWhileLoggedIn(request, user, pending.get().provider(), pending.get().subject());
         PendingProviderLink.forget(request);
         return linked;
     }
@@ -134,6 +135,23 @@ public class ProviderLogins {
      */
     public void cancelLink(HttpServletRequest request) {
         PendingProviderLink.forget(request);
+    }
+
+    /**
+     * Links the login with the given subject by the given provider to the given logged-in user, and returns whether it is linked now. A change of the password
+     * in another session, e.g. by a reset, ends the session, also while the callback waits for the provider: a link which it makes during that is undone.
+     */
+    boolean linkWhileLoggedIn(HttpServletRequest request, SecurityUser user, String provider, String subject) {
+        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user) || !externalLogins.link(user, provider, subject)) {
+            return false;
+        }
+
+        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user)) {
+            externalLogins.unlink(user, provider);
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -191,7 +209,7 @@ public class ProviderLogins {
     private boolean link(HttpServletRequest request, PendingAuthorization pending, SecurityOAuthUser login) {
         try {
             return pending.linkTo().equals(request.getRemoteUser()) && userStores.get().findByCallerName(pending.linkTo())
-                .filter(user -> externalLogins.link(user, pending.provider(), login.subject()))
+                .filter(user -> linkWhileLoggedIn(request, user, pending.provider(), login.subject()))
                 .isPresent();
         }
         catch (RuntimeException e) {
@@ -201,9 +219,10 @@ public class ProviderLogins {
     }
 
     /**
-     * Logs in the user of the given login, and returns why it did not, or empty when the response is handled.
+     * Logs in the user of the given login, and returns why it did not, or empty when the response is handled. When the login is unlinked meanwhile, it logs out
+     * again, which also deletes the remember me token of the login.
      */
-    private Optional<SecurityProviderStatus> login(HttpServletRequest request, PendingAuthorization pending, SecurityOAuthUser login) throws IOException {
+    Optional<SecurityProviderStatus> login(HttpServletRequest request, PendingAuthorization pending, SecurityOAuthUser login) throws IOException {
         Optional<SecurityUser> user;
 
         try {
@@ -219,9 +238,22 @@ public class ProviderLogins {
             return Optional.of(SecurityProviderStatus.LOGIN_FAILED);
         }
 
-        return logins.redirectAfter(logins.login(new ProviderCredential(user.get()), pending.rememberMe()))
-            ? Optional.empty()
-            : Optional.of(PendingLogin.isRefused(request) ? SecurityProviderStatus.MFA_SETUP_REFUSED : SecurityProviderStatus.LOGIN_FAILED);
+        var status = logins.login(new ProviderCredential(user.get()), pending.rememberMe());
+
+        if (status == AuthenticationStatus.SUCCESS && externalLogins.find(pending.provider(), login.subject()).isEmpty()) {
+            logins.logout();
+            return Optional.of(SecurityProviderStatus.LOGIN_FAILED);
+        }
+
+        if (logins.redirectAfter(status)) {
+            return Optional.empty();
+        }
+
+        if (UnverifiedLogin.isMarked(request)) {
+            return Optional.of(refuse(request, login, user));
+        }
+
+        return Optional.of(PendingLogin.isRefused(request) ? SecurityProviderStatus.MFA_SETUP_REFUSED : SecurityProviderStatus.LOGIN_FAILED);
     }
 
     /**

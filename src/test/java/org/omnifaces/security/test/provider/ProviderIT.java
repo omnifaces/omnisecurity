@@ -510,7 +510,7 @@ public class ProviderIT extends OmniSecurityIT {
     }
 
     @Test
-    void passwordResetUnlinksLoginsOfUserWhoseEmailWasNotVerified() {
+    void passwordResetUnlinksLogins() {
         var email = email();
         logInUnverified(email, email);
         resetPassword(email);
@@ -521,8 +521,23 @@ public class ProviderIT extends OmniSecurityIT {
         var verified = signUp();
         resetPassword(verified);
         newBrowser();
-        logIn(CUSTOM, verified, verified);
-        assertLoggedIn(verified);
+        assertRefused(logIn(CUSTOM, verified, verified), SecurityProviderStatus.NOT_LINKED);
+    }
+
+    @Test
+    void unlinkForgetsRememberMeOfOtherDevices() {
+        var email = signUp();
+        post("logout", Map.of());
+        get(mock.logIn(location(post("start", Map.of("provider", CUSTOM, "rememberMe", "true"))), claims(email, email, true)));
+        expireSession();
+        var otherDevice = browser();
+        newBrowser();
+        get(mock.logIn(location(post("start", Map.of("provider", CUSTOM, "rememberMe", "true"))), claims(email, email, true)));
+        post("unlink", Map.of("provider", CUSTOM));
+        expireSession();
+        assertLoggedIn(email);
+        switchTo(otherDevice);
+        assertNotLoggedIn();
     }
 
     @Test

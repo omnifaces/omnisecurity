@@ -163,10 +163,10 @@ public interface SecurityUser {
     /**
      * Returns whether this user must have MFA, e.g. {@code true} for every user, or {@code getCallerGroups().contains("ADMIN")} for administrators only. Such a
      * user who has none yet is logged in by password, magic link or provider only after setting it up, see {@link SecurityAuthenticator#isMfaSetupPending()}
-     * and {@link #isMfaSetupAllowedAtLogin()}. Its remember me cookie no longer logs in, and with {@link SecurityConfig#refreshLoginOnUserChange()}, its
-     * sessions are logged out on their next request, except a session of {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. Do not return
-     * {@code false} because the application verifies this user by itself, e.g. by a passkey: a login by password would then need no second step either. The
-     * default returns {@code false}.
+     * and {@link #isMfaSetupAllowedAtLogin()}, and only when its email is verified. Its remember me cookie no longer logs in, and with
+     * {@link SecurityConfig#refreshLoginOnUserChange()}, its sessions are logged out on their next request, except a session of
+     * {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. Do not return {@code false} because the application verifies this user by itself,
+     * e.g. by a passkey: a login by password would then need no second step either. The default returns {@code false}.
      *
      * @return Whether this user must have MFA.
      */

@@ -94,8 +94,8 @@ public interface SecurityPasswordHasher {
 
     /**
      * Returns whether the given hash is outdated, e.g. made with fewer iterations or another algorithm than {@link #hash(String)} uses now. After a successful
-     * login, OmniSecurity then hashes the password again and passes it to {@link SecurityUserStore#updatePasswordHash(SecurityUser, String)}. The default
-     * returns {@code false}.
+     * login, OmniSecurity then hashes the password again and passes it to {@link SecurityUserStore#replacePasswordHash(SecurityUser, String, String)}. The
+     * default returns {@code false}.
      *
      * @param hash A hash which {@link #verify(String, String)} read without exception, whether the password matched or not.
      * @return Whether the given hash is outdated.

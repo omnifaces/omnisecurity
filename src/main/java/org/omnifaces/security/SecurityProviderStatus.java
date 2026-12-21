@@ -37,9 +37,9 @@ public enum SecurityProviderStatus {
     EMAIL_NOT_VERIFIED,
 
     /**
-     * The email is not verified yet, see {@link SecurityConfig#emailVerificationRequired()}. The user of the login, also a new one, gets an email verification
-     * link. When the email is of another user, nothing is mailed, and that user can link the login, as with {@link #NOT_LINKED}. Show the same message for
-     * both, so that it does not tell whether the email is registered.
+     * The email is not verified yet, see {@link SecurityConfig#emailVerificationRequired()}, or the user must set up MFA, which needs a verified email. The
+     * user of the login, also a new one, gets an email verification link. When the email is of another user, nothing is mailed, and that user can link the
+     * login, as with {@link #NOT_LINKED}. Show the same message for both, so that it does not tell whether the email is registered.
      */
     EMAIL_VERIFICATION_SENT,
 

@@ -44,12 +44,12 @@ class PasswordVerifier {
     /**
      * Returns the user with the given email when the given password matches, and the email is verified or need not be, see
      * {@link SecuritySettings#isEmailVerificationRequired()}. Whether the email is known does not show in the response time, see
-     * {@link PasswordHashing#verify(String, String)}. An outdated hash of a matching password is replaced; when that fails, the login still succeeds. When only
-     * the email is not verified, it marks the given request, see {@link UnverifiedLogin}. It checks no password when the limit per client or the one per given
-     * email refuses the login, see {@link RateLimits#allowsClient(HttpServletRequest)} and
-     * {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}. When the limit per email of the found user refuses it, see
-     * {@link RateLimits#allowsLoginOfUser(Optional, String)}, it goes on as for an unknown email, so that neither the response nor its time tells whether the
-     * email is registered.
+     * {@link PasswordHashing#verify(String, String)}. An outdated hash of a matching password is replaced; when that fails, the login still succeeds. Hashing
+     * takes a while, so it then finds the user again, and when its password changed meanwhile, the given one must match the new one too. When only the email is
+     * not verified, it marks the given request, see {@link UnverifiedLogin}. It checks no password when the limit per client or the one per given email refuses
+     * the login, see {@link RateLimits#allowsClient(HttpServletRequest)} and {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}. When the
+     * limit per email of the found user refuses it, see {@link RateLimits#allowsLoginOfUser(Optional, String)}, it goes on as for an unknown email, so that
+     * neither the response nor its time tells whether the email is registered.
      *
      * @param request The request which logs in.
      * @param email The email, in any case and with any surrounding whitespace.
@@ -74,25 +74,36 @@ class PasswordVerifier {
             return Optional.empty();
         }
 
-        if (verification == PasswordHashing.Verification.MATCH_OUTDATED) {
-            rehash(userStores.get(), user, password);
-        }
+        var verifiedHash = verification == PasswordHashing.Verification.MATCH_OUTDATED ? rehash(userStores.get(), user, password) : hash;
+        var current = userStores.findByEmail(email).filter(stored -> matches(stored, verifiedHash, password));
 
-        if (UnverifiedLogin.refuses(request, user)) {
+        if (current.isPresent() && UnverifiedLogin.refuses(request, current.get())) {
             UnverifiedLogin.mark(request);
             return Optional.empty();
         }
 
-        return Optional.of(user);
+        return current;
     }
 
-    private void rehash(SecurityUserStore<SecurityUser> store, SecurityUser user, String password) {
+    /**
+     * Replaces the outdated hash of the given user by a new one of the given password, and returns the hash which the user has after that, as far as known.
+     */
+    private String rehash(SecurityUserStore<SecurityUser> store, SecurityUser user, String password) {
+        var outdated = user.getPasswordHash();
+
         try {
-            store.updatePasswordHash(user, passwordHashing.hash(password));
+            var replacement = passwordHashing.hash(password);
+            return store.replacePasswordHash(user, outdated, replacement) ? replacement : outdated;
         }
         catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
             logger.log(WARNING, "Replacing the outdated password hash failed; the next login tries again.", e);
+            return outdated;
         }
+    }
+
+    private boolean matches(SecurityUser stored, String verifiedHash, String password) {
+        return verifiedHash.equals(stored.getPasswordHash())
+            || passwordHashing.verify(password, stored.getPasswordHash()) != PasswordHashing.Verification.MISMATCH;
     }
 
 }

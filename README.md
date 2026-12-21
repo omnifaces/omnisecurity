@@ -137,6 +137,7 @@ A request for a protected page then goes to the login page.
 A login needs a verified email by default, see [Email verification](#email-verification).
 To start without mail, set `@SecurityConfig(emailVerificationRequired = "false")`.
 When your application never verifies emails, or does so before it stores the user, let `isEmailVerified()` of your user entity return `true`.
+Do not log in within a transaction of your own: the login may replace an outdated password hash, which that transaction may not see.
 
 <details open>
 <summary><b>Faces</b></summary>
@@ -277,7 +278,7 @@ Your user service must commit the new password hash by itself, so do not call it
 Check the strength of the new password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one.
 
 It logs out every other login of the user: each other session on its next request, see [Logged-in sessions](#logged-in-sessions), and each remember me, except the one of the current device.
-It also forgets all magic links of the user.
+It also deletes the magic links and the password reset link of the user, and the verification link when the email is verified already.
 The current session stays logged in, with a new session ID.
 With `@SecurityConfig(refreshLoginOnUserChange = "false")`, the other sessions stay logged in until they expire.
 It counts as a password login for the [rate limits](#rate-limits).
@@ -419,7 +420,7 @@ Only that last reason does not apply to a login by [your own check](#login-by-yo
 A password change or reset thus logs out the other sessions of the user.
 A change of the email logs out every session of the user, its own included, because the email is the caller name by default: override `getCallerName` of the user entity, and `findByCallerName`, to keep the sessions.
 This costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap.
-In a cluster, use a cache which every node sees changed, else a session on another node sees a change only once its cache entry expires.
+In a cluster, use a cache which every node sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password change until then.
 With `@SecurityConfig(refreshLoginOnUserChange = "false")`, a session keeps the groups of its login until it is logged out or expires.
 
 ### Remember me
@@ -689,8 +690,9 @@ A user whose email is not verified cannot log in, see `isEmailVerified()` of `Se
 Someone who signs up with the email of another person thus cannot log in, as long as that person does not verify the email.
 On the verification page, ask therefore only whoever signed up to verify, e.g. "Did you sign up? Then verify your email. Else ignore this link."
 Only when the password matches, the `#{security}` bean shows `emailNotVerifiedMessage` instead of `loginFailedMessage`, so the message tells nothing to whoever does not know the password.
-Without Faces, `login` returns `SEND_FAILURE` in both cases.
+Without Faces, `login` returns `SEND_FAILURE` in both cases, and `isEmailNotVerified()` of `SecurityAuthenticator` then tells them apart.
 With `@SecurityConfig(emailVerificationRequired = "false")`, the logins do not check it, and your application decides what such a user may do, e.g. by `#{security.user.emailVerified}`.
+Only [turning MFA on](#turn-mfa-on-and-off) then still needs a verified email.
 
 Store the user unverified on sign-up, commit, and then send the link by `sendEmailVerification(email)` of the `#{security}` bean or of the injected `SecurityAuthenticator`.
 It sends nothing for an unknown email, or one which is verified already, and shows the same message, `emailVerificationSentMessage`, in every case, or `tooManyAttemptsMessage`, see [Rate limits](#rate-limits).
@@ -703,7 +705,7 @@ It neither logs in nor logs out: whoever signed up chose the password, so the li
 `getEmailVerificationUser(token)` tells whose email the link verifies, without using it up: `null` by the `#{security}` bean, or an empty `Optional` by `SecurityAuthenticator`, when the link is used or expired.
 
 A link works for one day by default: configure it by `@SecurityConfig(emailVerificationMaxAge)`, from one minute to seven days.
-When the email of a user changes, let `isEmailVerified()` return `false` again, and send a new link.
+When the email of a user changes, let `isEmailVerified()` return `false` again, and send a new link; for a user with MFA, see [Turn MFA on and off](#turn-mfa-on-and-off).
 A link which was sent to the old email no longer works.
 Until the new email is verified, the user cannot log in, also not by a remember me cookie.
 
@@ -852,8 +854,10 @@ A form on that page sets the new password by `resetPassword(token, newPassword)`
 Check the strength of the password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one.
 `getPasswordResetUser(token)` tells whose password the link resets, without using it up: `null` by the `#{security}` bean, or an empty `Optional` by `SecurityAuthenticator`, when the link is used or expired.
 
-On success, `resetPassword` stores the hash of the new password by `updatePasswordHash`, and marks the email verified, because the link proves that the user controls it.
-It forgets every login with remember me of the user, and its magic links.
+Your stores must commit by themselves, so do not call `resetPassword` within a transaction of your own.
+On success, it stores the hash of the new password by `updatePasswordHash`, and marks the email verified, because the link proves that the user controls it.
+It forgets every login with remember me of the user, and deletes all its links.
+It also unlinks every [login by a provider](#login-by-a-provider), because whoever linked it need not be the one who controls the email; the user can link it again.
 It does not log in, as the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) advises.
 A caller who is logged in as the user is logged out at once.
 The user then logs in with the new password, which also lets the browser offer to save it.
@@ -1011,6 +1015,7 @@ So the page can tell a used link apart, and tell a caller who is logged in alrea
 With `@SecurityConfig(magicLinkAutoLogin = "true")`, opening the link logs in by itself, and redirects as the login does.
 A caller who is logged in already is logged out first; with an invalid token, the page renders, and the caller stays logged in, unless the same link is used up at the same time.
 The page also renders, with the link used up, when the user must [log in by your own check](#required-mfa-and-your-own-check): show a hint there when `#{security.mfaSetupRefused}`, or without Faces when `isMfaSetupRefused()` of `SecurityAuthenticator`.
+The same holds for a user who must first verify the email to [set up MFA](#require-mfa): show a hint when `#{security.emailNotVerified}`, or without Faces when `isEmailNotVerified()`.
 Logging in by opening the link has two risks, which the button avoids.
 A mail scanner which opens the link uses it up before the user does.
 And one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker (login CSRF).
@@ -1158,6 +1163,7 @@ public class MagicLinkResource {
 
 A user can log in with an account elsewhere, such as Google, by OAuth 2.0.
 OmniSecurity supports Google, GitHub, LinkedIn, Microsoft and Facebook out of the box: they need only the client ID and secret you get there.
+The login by LinkedIn follows its documentation, but has not been tried with a real LinkedIn account yet.
 Any other provider has the type `CUSTOM`, and needs a name and its URLs too.
 The types are in the enum [`SecurityOAuthProviderType`](src/main/java/org/omnifaces/security/SecurityOAuthProviderType.java); import them statically for the short form below.
 
@@ -1361,6 +1367,8 @@ public class ProviderResource {
 A logged-in user can also link a login by a provider from an account page, with any email.
 It asks for the current password, unless the user has none, so that a stolen session cannot add a login of the thief.
 A user without a password can still set one by [Password reset](#password-reset), also after unlinking the last provider.
+Unlinking a provider also forgets every [remember me](#remember-me) of the user, except the one of the current device.
+A session which is logged in already stays logged in; to log out every other session as well, change the password.
 
 <details open>
 <summary><b>Faces</b></summary>
@@ -1656,8 +1664,11 @@ Whoever can read the sessions, e.g. where the server stores them on disk or shar
 The recovery codes show once, in the response of the request which made them.
 That response, and each with the secret, gets `Cache-Control: no-store`.
 A servlet or REST endpoint calls `getTotpSetup()`, `enableMfa` and `replaceRecoveryCodes` before it writes the response.
-Turning MFA on needs the current password, so that a stolen session cannot lock out the user; a user without a password leaves it empty.
-To move to another phone, the user turns MFA off and on again.
+Turning MFA on needs a verified email, also with `@SecurityConfig(emailVerificationRequired = "false")`: whoever signs up with the email of another person could else lock out that person, because a password reset leaves MFA on.
+For a user whose email is not verified, `totpSetup` is `null`, so the example below hides the form, and a login which must set up MFA fails with `emailNotVerifiedMessage`.
+It also needs the current password, so that a stolen session cannot lock out the user; a user without a password leaves it empty.
+MFA which is on stays on when the email changes, so for a user with MFA, store the new email only after it is verified: the user could else give the account the email of another person, who is then locked out as well.
+To move to another phone, the user turns MFA off and on again, which needs a verified email too.
 A user who must have MFA is logged out by turning it off, and sets up the new phone at the next login; a login by [your own check](#login-by-your-own-check) stays.
 
 Turning MFA on or off logs out the other sessions of the user, see [Logged-in sessions](#logged-in-sessions).
@@ -1676,7 +1687,7 @@ Do not draw the QR code by `<p:barcode type="qr">` of PrimeFaces: it keeps the `
 ```xml
 <h:panelGroup id="mfa" layout="block">
     <h:form>
-        <ui:fragment rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
+        <ui:fragment rendered="#{not security.mfaEnabled and security.user.emailVerified and not security.user.mfaRequired}">
             <o:qrCode value="#{security.totpSetup.uri}" alt="QR code for your authenticator app" />
             <p>Or type this key: #{security.totpSetup.secret}</p>
             <h:inputSecret value="#{mfaForm.password}" />
@@ -1822,6 +1833,8 @@ public boolean isMfaRequired() {
 ```
 
 Such a user who has no MFA yet sets it up before the login is finished.
+That needs a verified email, also with `@SecurityConfig(emailVerificationRequired = "false")`, see [Turn MFA on and off](#turn-mfa-on-and-off).
+When your application never verifies emails, let `isEmailVerified()` return `true`, else such a user cannot log in.
 Let the page of `@SecurityConfig(mfaPage)` offer that when `#{security.mfaSetupPending}`, by `#{security.enableMfa(code)}` without password.
 The user is then logged in, and sees the recovery codes; the last button goes to the page which asked for login.
 
@@ -1945,7 +1958,7 @@ This is what a login by password, magic link or provider then does for a user wh
 | The user has | `isMfaSetupAllowedAtLogin()` | Login by password, magic link or provider |
 |---|---|---|
 | an authenticator app | has no effect | asks for the code |
-| no app and no passkey | `true`, the default | asks to set up an app |
+| no app and no passkey | `true`, the default | asks to set up an app, when the email is verified |
 | no app, but a passkey | `false` | fails, with a hint to use the passkey |
 
 The hint shows only when the password, magic link or login by a provider is valid, so it tells nothing to whoever does not know the password.

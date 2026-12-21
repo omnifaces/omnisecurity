@@ -229,6 +229,7 @@
                         <manifestEntries>
                             <URL>${project.url}</URL>
                             <Extension-Name>${project.artifactId}</Extension-Name>
+                            <Automatic-Module-Name>org.omnifaces.security</Automatic-Module-Name>
                         </manifestEntries>
                     </archive>
                 </configuration>

@@ -12,6 +12,8 @@
  */
 package org.omnifaces.security.internal;
 
+import java.util.function.BooleanSupplier;
+
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
@@ -71,15 +73,16 @@ public class PasswordChanger {
     /**
      * Changes the password of the given user, who is logged in by the given request, when the given current password matches. It stores the hash of the new
      * password, gives the login of the session the new password hash, so that only the other sessions of the user are logged out, changes the session ID, and
-     * forgets every login with remember me of the user, except the one of the given request, and it also forgets all magic links of the user. It counts as a
-     * password login for the rate limits, see {@link RateLimits#allowsClient(HttpServletRequest)} and
+     * forgets every login with remember me of the user, except the one of the given request, and all its links, except an email verification link which it
+     * still needs. It counts as a password login for the rate limits, see {@link RateLimits#allowsClient(HttpServletRequest)} and
      * {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}.
      *
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
      * @param currentPassword The current password.
      * @param newPassword The new password, not empty.
-     * @return Whether the password is changed; {@code false} when a rate limit refuses it, or the current password does not match.
+     * @return Whether the password is changed; {@code false} when a rate limit refuses it, the current password does not match, or another request changed the
+     * password at the same time.
      */
     public boolean change(HttpServletRequest request, SecurityUser user, String currentPassword, String newPassword) {
         if (!isCurrent(request, user, currentPassword)) {
@@ -87,21 +90,53 @@ public class PasswordChanger {
         }
 
         var passwordHash = passwordHashing.hash(newPassword);
-        userStores.get().updatePasswordHash(user, passwordHash);
-        SessionLoginInterceptor.restamp(request, passwordHash, user.getTotpSecret());
-        tokenStores.find().ifPresent(tokenStore -> {
-            rememberMeStore.forgetOthers(tokenStore, user);
-            tokenStore.deleteStale(user, SecurityTokenType.MAGIC_LINK);
-        });
+        SessionLoginInterceptor.prepareStamp(request, passwordHash, user.getTotpSecret());
+        var changed = changeAndForget(
+            () -> userStores.get().replacePasswordHash(user, user.getPasswordHash(), passwordHash),
+            () -> tokenStores.find().ifPresent(tokenStore -> {
+                rememberMeStore.forgetOthers(tokenStore, user);
+                forgetLinks(tokenStore, user, user.isEmailVerified());
+            })
+        );
+
+        if (changed) {
+            SessionLoginInterceptor.restamp(request, passwordHash, user.getTotpSecret());
+        }
+
+        return changed;
+    }
+
+    /**
+     * Runs the given change of the password or the MFA of a user, and what forgets its other logins, both before and after the change, and returns whether the
+     * change was made. A login which uses one of them before the change gets the stamp of the old state, so its session and its remember me end with the
+     * change. After the change, none is left to use, and the second time deletes what such a login stored meanwhile.
+     */
+    static boolean changeAndForget(BooleanSupplier change, Runnable forget) {
+        forget.run();
+
+        if (!change.getAsBoolean()) {
+            return false;
+        }
+
+        forget.run();
         return true;
     }
 
     /**
-     * Forgets every login with remember me of the given user and its magic links, after its password changed.
+     * Forgets every login with remember me of the given user and all its links, after a link proved that the user controls the email, and its password changed.
      */
     static void forgetLogins(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
         RememberMeStore.forget(tokenStore, user);
+        forgetLinks(tokenStore, user, true);
+    }
+
+    private static void forgetLinks(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, boolean emailVerified) {
         tokenStore.deleteStale(user, SecurityTokenType.MAGIC_LINK);
+        tokenStore.deleteStale(user, SecurityTokenType.PASSWORD_RESET);
+
+        if (emailVerified) {
+            tokenStore.deleteStale(user, SecurityTokenType.EMAIL_VERIFICATION);
+        }
     }
 
 }

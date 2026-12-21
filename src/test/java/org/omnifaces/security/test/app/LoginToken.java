@@ -19,8 +19,6 @@ import java.time.ZoneOffset;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.ForeignKey;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
@@ -29,7 +27,6 @@ import jakarta.persistence.ManyToOne;
 
 import org.apache.openjpa.persistence.jdbc.ForeignKeyAction;
 import org.omnifaces.security.SecurityToken;
-import org.omnifaces.security.SecurityTokenType;
 
 @Entity
 public class LoginToken implements SecurityToken<User> {
@@ -50,9 +47,8 @@ public class LoginToken implements SecurityToken<User> {
     @Column(nullable = false, unique = true, length = 44)
     private String hash;
 
-    @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
-    private SecurityTokenType type;
+    private String type;
 
     @Column(nullable = false)
     private LocalDateTime expires;
@@ -61,7 +57,7 @@ public class LoginToken implements SecurityToken<User> {
         // Required by JPA.
     }
 
-    public LoginToken(User user, String hash, SecurityTokenType type, Instant expires) {
+    public LoginToken(User user, String hash, String type, Instant expires) {
         this.user = user;
         this.hash = hash;
         this.type = type;

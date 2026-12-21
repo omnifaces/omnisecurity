@@ -42,7 +42,12 @@ public class DependentUserStore implements SecurityUserStore<SecurityUser> {
     }
 
     @Override
-    public void markEmailVerified(SecurityUser user) {
+    public boolean replacePasswordHash(SecurityUser user, String currentHash, String newHash) {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean markEmailVerified(SecurityUser user) {
         throw new UnsupportedOperationException();
     }
 

@@ -17,16 +17,19 @@ import jakarta.enterprise.context.Initialized;
 import jakarta.enterprise.event.Observes;
 
 import org.omnifaces.security.SecurityPasswords;
+import org.omnifaces.security.test.app.User;
 import org.omnifaces.security.test.app.UserService;
 
 @ApplicationScoped
 public class TestUsers {
 
     public static final String UNVERIFIED = "unverified@example.com";
+    public static final String MFA_REQUIRED = "mfarequired@example.com";
     public static final String PASSWORD = "secret";
 
     void create(@Observes @Initialized(ApplicationScoped.class) Object event, UserService userService, SecurityPasswords passwords) {
         userService.create(UNVERIFIED, false, passwords.hash(PASSWORD));
+        userService.create(MFA_REQUIRED, false, passwords.hash(PASSWORD), User.MFA_GROUP);
     }
 
 }

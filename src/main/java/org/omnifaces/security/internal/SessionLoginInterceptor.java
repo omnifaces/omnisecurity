@@ -31,6 +31,7 @@ import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageCont
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.omnifaces.security.SecurityUser;
+import org.omnifaces.security.SecurityUserStore;
 
 /**
  * Keeps the login of the intercepted mechanism in the session, and logs in by it on every request of that session. With
@@ -51,10 +52,12 @@ class SessionLoginInterceptor implements Serializable {
     private static final long serialVersionUID = 1L;
     private static final Logger logger = Logger.getLogger(SessionLoginInterceptor.class.getName());
     private static final int CONTEXT_PARAMETER = 2;
+    private static final int FIND_ATTEMPTS = 2;
     private static final String VALIDATE_REQUEST = "validateRequest";
     private static final String CLEAN_SUBJECT = "cleanSubject";
     private static final String KEY = SessionLoginInterceptor.class.getName();
     private static final String DECISION_KEY = KEY + ".DECISION";
+    private static final String BY_SESSION_KEY = KEY + ".BY_SESSION";
     private static final String STAMP_FORMAT = "%s\n%s";
     private static final String NONE = "";
     private static final String USER_NOT_FOUND = "No user by caller name %s after login, so the login is not kept in the session."
@@ -66,9 +69,20 @@ class SessionLoginInterceptor implements Serializable {
      * @param callerName The caller name of the user.
      * @param groups The groups of the user at login.
      * @param stamp The stamp of the user, see {@link #stampOf(SecurityUser)}.
+     * @param nextStamp The stamp which the user gets by a change which this session is making, if any, see {@link #prepareStamp}.
      * @param byApplication Whether the application itself verified the user, so that the login needs no MFA.
      */
-    record Login(String callerName, Set<String> groups, String stamp, boolean byApplication) implements Serializable {
+    record Login(String callerName, Set<String> groups, String stamp, String nextStamp, boolean byApplication) implements Serializable {
+
+        private Login withStamps(String stamp, String nextStamp) {
+            return new Login(callerName, groups, stamp, nextStamp, byApplication);
+        }
+
+        private boolean isOf(SecurityUser user) {
+            var current = stampOf(user);
+            return current.equals(stamp) || current.equals(nextStamp);
+        }
+
     }
 
     /**
@@ -103,6 +117,7 @@ class SessionLoginInterceptor implements Serializable {
                 var groups = restore(request, login);
 
                 if (groups != null) {
+                    markBySession(request);
                     return context.notifyContainerAboutLogin(new CallerPrincipal(login.callerName()), groups);
                 }
             }
@@ -131,7 +146,15 @@ class SessionLoginInterceptor implements Serializable {
 
         var decision = request.getAttribute(DECISION_KEY) instanceof Decision decided ? decided : new Decision(stampOf(user), false);
         request.removeAttribute(DECISION_KEY);
-        request.getSession().setAttribute(KEY, new Login(callerName, Set.copyOf(user.getCallerGroups()), decision.stamp(), decision.byApplication()));
+        request.getSession().setAttribute(KEY, new Login(callerName, Set.copyOf(user.getCallerGroups()), decision.stamp(), null, decision.byApplication()));
+        markBySession(request);
+    }
+
+    /**
+     * Marks the given request as logged in by the login of its session, see {@link #isCurrent}.
+     */
+    static void markBySession(HttpServletRequest request) {
+        request.setAttribute(BY_SESSION_KEY, Boolean.TRUE);
     }
 
     /**
@@ -151,6 +174,15 @@ class SessionLoginInterceptor implements Serializable {
     }
 
     /**
+     * Returns whether the password hash and the TOTP secret of the given user are still those by which the login of the given request was decided. Without such
+     * a decision, e.g. by a mechanism of the application, it compares with the given other state of the user.
+     */
+    static boolean isDecidedBy(HttpServletRequest request, SecurityUser user, SecurityUser other) {
+        var stamp = request.getAttribute(DECISION_KEY) instanceof Decision decided ? decided.stamp() : stampOf(other);
+        return stamp.equals(stampOf(user));
+    }
+
+    /**
      * Returns the groups to log in with by the given login of the session of the given request: those of the login, or with
      * {@link SecuritySettings#isRefreshLoginOnUserChange()} the current ones of its user. Returns {@code null} when it logs out, because its user is gone, has
      * another password hash or TOTP secret, has an email which is no longer verified, or must have MFA and has none unless the application itself verified the
@@ -161,9 +193,9 @@ class SessionLoginInterceptor implements Serializable {
             return login.groups();
         }
 
-        var user = userStores.get().findByCallerName(login.callerName()).orElse(null);
+        var user = findCurrent(userStores.get(), request, login.callerName());
 
-        if (user == null || !isCurrent(request, user) || UnverifiedLogin.refuses(request, user) || PendingLogin.needsSetup(user) && !login.byApplication()) {
+        if (user == null || UnverifiedLogin.refuses(request, user) || PendingLogin.needsSetup(user) && !login.byApplication()) {
             var session = request.getSession(false);
 
             if (session != null) {
@@ -177,14 +209,37 @@ class SessionLoginInterceptor implements Serializable {
     }
 
     /**
+     * Returns whether the given logged-in user of the given request still is logged in by the login of its session: with
+     * {@link SecuritySettings#isRefreshLoginOnUserChange()}, its password and MFA did not change in another session since the request started. It is always
+     * {@code true} for a request which a mechanism of the application logged in, whose session keeps no login.
+     */
+    static boolean isCurrent(SecurityUserStore<SecurityUser> userStore, HttpServletRequest request, SecurityUser user) {
+        return request.getAttribute(BY_SESSION_KEY) == null || !SecuritySettings.of(request.getServletContext()).isRefreshLoginOnUserChange()
+            || findCurrent(userStore, request, user.getCallerName()) != null;
+    }
+
+    /**
+     * Lets the login of the session of the given request also accept the stamp of the given password hash and TOTP secret, which this request is about to
+     * store, so that a parallel request of the same session stays logged in between the store and {@link #restamp}. When the store fails, the login keeps
+     * accepting that stamp, which is harmless: the session is the one which made the change.
+     */
+    static void prepareStamp(HttpServletRequest request, String passwordHash, String totpSecret) {
+        var session = request.getSession(false);
+
+        if (session != null && session.getAttribute(KEY) instanceof Login login) {
+            session.setAttribute(KEY, login.withStamps(login.stamp(), stampOf(passwordHash, totpSecret)));
+        }
+    }
+
+    /**
      * Gives the login of the session of the given request a new stamp of the given password hash and TOTP secret, e.g. after its own password change, and
-     * changes the session ID.
+     * changes the session ID. Call {@link #prepareStamp} before the change.
      */
     static void restamp(HttpServletRequest request, String passwordHash, String totpSecret) {
         var session = request.getSession(false);
 
         if (session != null && session.getAttribute(KEY) instanceof Login login) {
-            session.setAttribute(KEY, new Login(login.callerName(), login.groups(), stampOf(passwordHash, totpSecret), login.byApplication()));
+            session.setAttribute(KEY, login.withStamps(stampOf(passwordHash, totpSecret), null));
         }
 
         Sessions.changeIdIfAny(request);
@@ -213,12 +268,24 @@ class SessionLoginInterceptor implements Serializable {
     }
 
     /**
-     * Returns whether the stamp of the given user is the one of the login of the session of the given request. It reads the login again, because a password or
-     * MFA change in a parallel request of the same session gives it a new stamp after the change is stored.
+     * Returns the user with the given caller name when the login of the session of the given request has its stamp, else {@code null}. A parallel request of
+     * the same session may change the password or the MFA between finding the user and reading the login, so on a mismatch it looks once more.
      */
-    private static boolean isCurrent(HttpServletRequest request, SecurityUser user) {
-        var login = find(request);
-        return login != null && login.stamp().equals(stampOf(user));
+    static SecurityUser findCurrent(SecurityUserStore<SecurityUser> userStore, HttpServletRequest request, String callerName) {
+        for (var attempt = 0; attempt < FIND_ATTEMPTS; attempt++) {
+            var user = userStore.findByCallerName(callerName).orElse(null);
+            var login = find(request);
+
+            if (user == null || login == null) {
+                return null;
+            }
+
+            if (login.isOf(user)) {
+                return user;
+            }
+        }
+
+        return null;
     }
 
     /**

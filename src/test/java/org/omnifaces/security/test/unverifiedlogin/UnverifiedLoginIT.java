@@ -13,6 +13,7 @@
 package org.omnifaces.security.test.unverifiedlogin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.omnifaces.security.test.unverifiedlogin.TestUsers.MFA_REQUIRED;
 import static org.omnifaces.security.test.unverifiedlogin.TestUsers.PASSWORD;
 import static org.omnifaces.security.test.unverifiedlogin.TestUsers.UNVERIFIED;
 
@@ -26,7 +27,8 @@ import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 /**
- * With {@code emailVerificationRequired = "false"}, no login needs a verified email: not by password, not by magic link, and not by remember me.
+ * With {@code emailVerificationRequired = "false"}, no login needs a verified email: not by password, not by magic link, and not by remember me. Only the setup
+ * of MFA does.
  */
 public class UnverifiedLoginIT extends OmniSecurityIT {
 
@@ -53,6 +55,22 @@ public class UnverifiedLoginIT extends OmniSecurityIT {
         assertEquals(AuthenticationStatus.SUCCESS.name(), post("login", Map.of("email", UNVERIFIED, "password", PASSWORD, "rememberMe", "true")).body());
         expireSession();
         assertEquals(UNVERIFIED, get(WHOAMI).body());
+    }
+
+    @Test
+    void unverifiedEmailCannotSetUpMfa() {
+        post("login", Map.of("email", UNVERIFIED, "password", PASSWORD));
+        assertEquals("false", post("setup", Map.of()).body());
+    }
+
+    @Test
+    void unverifiedEmailWhichMustSetUpMfaIsRefusedAsUnverified() {
+        assertEquals(AuthenticationStatus.SEND_FAILURE.name(), post("login", Map.of("email", MFA_REQUIRED, "password", PASSWORD)).body());
+        assertEquals("true false", post("unverified", Map.of("email", MFA_REQUIRED, "password", PASSWORD)).body());
+        assertEquals("false false", post("unverified", Map.of("email", MFA_REQUIRED, "password", "wrong")).body());
+        assertEquals("false false", post("unverified", Map.of("email", UNVERIFIED, "password", PASSWORD)).body());
+        var token = tokenOf(post("magiclink", Map.of("email", MFA_REQUIRED)).body());
+        assertEquals("true false", post("unverified", Map.of("token", token)).body());
     }
 
     @Test

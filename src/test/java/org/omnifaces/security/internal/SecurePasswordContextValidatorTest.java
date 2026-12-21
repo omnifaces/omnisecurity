@@ -14,8 +14,10 @@ package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.List;
 
 import jakarta.validation.ConstraintDeclarationException;
@@ -30,6 +32,8 @@ import org.omnifaces.security.forms.ContextForms;
  */
 class SecurePasswordContextValidatorTest {
 
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final int HUGE_LENGTH = 100_000;
     private static final String GUESSABLE = PasswordRules.GUESSABLE_MESSAGE;
     private static final String EMAIL = "alice.example@example.com";
     private static final String NAME = "Alice Wonderland";
@@ -146,6 +150,12 @@ class SecurePasswordContextValidatorTest {
     void passwordGuessableWithoutWordsIsLeftToSecurePassword() {
         assertEquals(List.of(), violations(new FieldForm(EMAIL, NAME, "Password2024!")));
         assertEquals(List.of(), violations(new FieldForm(EMAIL, NAME, "qwerty123456")));
+    }
+
+    @Test
+    void passwordOfRefusedLengthIsLeftToSecurePassword() {
+        assertEquals(List.of(), violations(new FieldForm(EMAIL, NAME, "alice")));
+        assertTimeoutPreemptively(TIMEOUT, () -> assertEquals(List.of(), violations(new FieldForm(EMAIL, NAME, "a".repeat(HUGE_LENGTH)))));
     }
 
     @Test

@@ -20,6 +20,7 @@ import java.net.URLEncoder;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 import javax.crypto.SecretKey;
@@ -84,7 +85,9 @@ public class Mfa {
 
     /**
      * Returns the given user of the first step of a login, unless its login needs a second step: then it starts a {@link PendingLogin}, and returns empty. It
-     * also returns empty when {@link PendingLogin#refuses(SecurityUser)} the user, and marks the request, see {@link #isSetupRefused(HttpServletRequest)}.
+     * also returns empty when {@link PendingLogin#refuses(SecurityUser)} the user, and marks the request, see {@link #isSetupRefused(HttpServletRequest)}. It
+     * decides by the user as stored now, and returns empty when its password changed since the first step: that change ends every login before it. A user who
+     * must set up MFA while its email is not verified is refused as well, and marks the request, see {@link UnverifiedLogin}.
      *
      * @param request The request which logs in.
      * @param user The user whom the first step verified, if any.
@@ -96,11 +99,20 @@ public class Mfa {
             return user;
         }
 
-        // Checking the password takes a while, and may replace its hash, so the user is decided on as stored now.
-        var current = userStores.get().findByCallerName(user.get().getCallerName()).orElse(user.get());
+        var verified = user.get();
+        var current = userStores.get().findByCallerName(verified.getCallerName()).orElse(verified);
+
+        if (!Objects.equals(current.getPasswordHash(), verified.getPasswordHash())) {
+            return Optional.empty();
+        }
 
         if (PendingLogin.refuses(current)) {
             PendingLogin.markRefused(request);
+            return Optional.empty();
+        }
+
+        if (PendingLogin.needsSetup(current) && !current.isEmailVerified()) {
+            UnverifiedLogin.mark(request);
             return Optional.empty();
         }
 
@@ -233,10 +245,11 @@ public class Mfa {
 
     /**
      * Returns the user who can set up MFA in the given request, without having it yet: the given logged-in user, else the one whose login waits for the setup.
+     * Its email must be verified: whoever signs up with the email of another person could else lock out that person, as a password reset leaves MFA on.
      */
     private Optional<SecurityUser> findSetupUser(HttpServletRequest request, Optional<SecurityUser> loggedIn) {
         return loggedIn.or(() -> PendingLogin.find(request).filter(PendingLogin::setup).flatMap(pending -> findUser(request, pending)))
-            .filter(user -> user.getTotpSecret() == null);
+            .filter(user -> user.getTotpSecret() == null && user.isEmailVerified());
     }
 
     /**
@@ -285,7 +298,8 @@ public class Mfa {
      * a password must give it. It stores the secret encrypted, unless another request did so first, gives the login of the session the new stamp, so that only
      * the other sessions of the user are logged out, changes the session ID, stores new recovery codes, and forgets every login with remember me of the user,
      * except the one of the given request. When a store throws after the secret is stored, or the user does not return it, it deletes the secret again, and the
-     * exception propagates.
+     * exception propagates. When the password of the user changed meanwhile, e.g. by a reset, it deletes the secret again as well, and returns empty: else
+     * whoever knew the old password would keep the login, and lock out the user.
      *
      * @param request The request.
      * @param loggedIn The logged-in user, if any.
@@ -320,6 +334,9 @@ public class Mfa {
         }
 
         var encrypted = TotpSecrets.encrypt(secretKey, secret.get());
+        SessionLoginInterceptor.prepareStamp(request, user.getPasswordHash(), encrypted);
+
+        rememberMeStore.forgetOthers(tokenStore, user); // Also below: see PasswordChanger#changeAndForget.
 
         if (!storeSecret(userStores.get(), user, encrypted, confirmed.getAsLong())) {
             return Optional.empty();
@@ -327,11 +344,17 @@ public class Mfa {
 
         try {
             SessionLoginInterceptor.restamp(request, user.getPasswordHash(), encrypted);
-            checkSecret(userStores.get(), user, encrypted);
+            var stored = findStored(userStores.get(), user, encrypted);
+
+            if (!Objects.equals(stored.getPasswordHash(), user.getPasswordHash())) {
+                deleteSecret(request, user);
+                return Optional.empty();
+            }
+
             var recoveryCodes = storeRecoveryCodes(tokenStore, user);
             rememberMeStore.forgetOthers(tokenStore, user);
             request.getSession().removeAttribute(SETUP_KEY);
-            return Optional.of(new Enabled(recoveryCodes, findLogin(request, loggedIn)));
+            return Optional.of(new Enabled(recoveryCodes, findLogin(request, loggedIn, stored)));
         }
         catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
             undoEnable(request, user, e);
@@ -340,12 +363,12 @@ public class Mfa {
     }
 
     /**
-     * Returns the credential which finishes the login which waits for the setup in the given request, with the user as stored now, unless a user is logged in.
+     * Returns the credential which finishes the login of the given user, who has MFA now, and whose login waits for the setup in the given request, unless a
+     * user is logged in.
      */
-    private Optional<PendingLoginCredential> findLogin(HttpServletRequest request, Optional<SecurityUser> loggedIn) {
-        return (loggedIn.isPresent() ? Optional.<PendingLogin>empty() : PendingLogin.find(request)).flatMap(
-            pending -> userStores.get().findByCallerName(pending.callerName()).map(user -> new PendingLoginCredential(user, pending.rememberMe()))
-        );
+    private static Optional<PendingLoginCredential> findLogin(HttpServletRequest request, Optional<SecurityUser> loggedIn, SecurityUser user) {
+        return (loggedIn.isPresent() ? Optional.<PendingLogin>empty() : PendingLogin.find(request))
+            .map(pending -> new PendingLoginCredential(user, pending.rememberMe()));
     }
 
     /**
@@ -354,12 +377,20 @@ public class Mfa {
      */
     private void undoEnable(HttpServletRequest request, SecurityUser user, Exception failure) {
         try {
-            userStores.get().deleteTotpSecret(user);
-            SessionLoginInterceptor.restamp(request, user.getPasswordHash(), null);
+            deleteSecret(request, user);
         }
         catch (Exception e) {
             failure.addSuppressed(e);
         }
+    }
+
+    /**
+     * Deletes the secret of the given user, and gives the login of the session of the given request the new stamp.
+     */
+    private void deleteSecret(HttpServletRequest request, SecurityUser user) {
+        SessionLoginInterceptor.prepareStamp(request, user.getPasswordHash(), null);
+        userStores.get().deleteTotpSecret(user);
+        SessionLoginInterceptor.restamp(request, user.getPasswordHash(), null);
     }
 
     /**
@@ -395,8 +426,7 @@ public class Mfa {
             return false;
         }
 
-        userStores.get().deleteTotpSecret(user);
-        SessionLoginInterceptor.restamp(request, user.getPasswordHash(), null);
+        deleteSecret(request, user);
         tokenStores.find().ifPresent(tokenStore -> tokenStore.deleteStale(user, SecurityTokenType.RECOVERY_CODE));
         return true;
     }
@@ -457,14 +487,14 @@ public class Mfa {
     }
 
     /**
-     * Checks that the given user, as stored now, returns the given encrypted secret.
+     * Returns the given user as stored now, with the given encrypted secret.
      *
-     * @throws IllegalStateException When it does not.
+     * @throws IllegalStateException When the user as stored now does not return that secret.
      */
-    static void checkSecret(SecurityUserStore<SecurityUser> userStore, SecurityUser user, String encrypted) {
-        if (userStore.findByCallerName(user.getCallerName()).filter(stored -> encrypted.equals(stored.getTotpSecret())).isEmpty()) {
-            throw new IllegalStateException(String.format(SECRET_NOT_RETURNED, user.getClass().getName()));
-        }
+    static SecurityUser findStored(SecurityUserStore<SecurityUser> userStore, SecurityUser user, String encrypted) {
+        return userStore.findByCallerName(user.getCallerName())
+            .filter(stored -> encrypted.equals(stored.getTotpSecret()))
+            .orElseThrow(() -> new IllegalStateException(String.format(SECRET_NOT_RETURNED, user.getClass().getName())));
     }
 
     private static boolean isRecoveryCodeOf(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String hash) {

@@ -41,14 +41,14 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     public void persist(User user, String hash, SecurityTokenType type, Instant expires) {
- *         entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type, expires));
+ *         entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type.name(), expires));
  *     }
  *
  *     &#64;Override
  *     public Optional&lt;LoginToken&gt; find(String hash, SecurityTokenType type) {
  *         return entityManager.createQuery("SELECT t FROM LoginToken t WHERE t.hash = :hash AND t.type = :type AND t.expires &gt; :now", LoginToken.class)
  *             .setParameter("hash", hash)
- *             .setParameter("type", type)
+ *             .setParameter("type", type.name())
  *             .setParameter("now", Instant.now())
  *             .getResultStream()
  *             .findFirst();
@@ -57,7 +57,7 @@ import java.util.Optional;
  *     &#64;Override
  *     public boolean update(String hash, SecurityTokenType type, Instant expires) {
  *         return entityManager.createQuery("UPDATE LoginToken t SET t.type = :type, t.expires = :expires WHERE t.hash = :hash AND t.type &lt;&gt; :type")
- *             .setParameter("type", type)
+ *             .setParameter("type", type.name())
  *             .setParameter("expires", expires)
  *             .setParameter("hash", hash)
  *             .executeUpdate() &gt; 0;
@@ -73,7 +73,7 @@ import java.util.Optional;
  *         entityManager.createQuery("DELETE FROM LoginToken t WHERE t.user = :user AND (t.expires &lt;= :now OR t.type = :type)")
  *             .setParameter("user", entityManager.getReference(User.class, user.getId()))
  *             .setParameter("now", Instant.now())
- *             .setParameter("type", type)
+ *             .setParameter("type", Objects.toString(type, null))
  *             .executeUpdate();
  *     }
  *
@@ -92,8 +92,8 @@ public interface SecurityTokenStore<U extends SecurityUser> {
 
     /**
      * Persists a new token. OmniSecurity also calls it to store the token of a link again, when the use of the link failed, so that the link stays usable, and
-     * by {@link SecurityAuthenticator#changePassword(String, String)} and {@link SecurityAuthenticator#enableMfa(String, String)} to keep the remember me of
-     * the current device.
+     * by {@link SecurityAuthenticator#changePassword(String, String)}, {@link SecurityAuthenticator#enableMfa(String, String)} and
+     * {@link SecurityAuthenticator#unlinkProvider(String)} to keep the remember me of the current device.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *
@@ -146,8 +146,8 @@ public interface SecurityTokenStore<U extends SecurityUser> {
      * {@link SecurityAuthenticator#sendPasswordReset(String)}, by {@link SecurityAuthenticator#resetPassword(String, String)}, by
      * {@link SecurityAuthenticator#changePassword(String, String)}, by {@link SecurityAuthenticator#sendMagicLink(String)}, by
      * {@link SecurityAuthenticator#enableMfa(String, String)}, by {@link SecurityAuthenticator#disableMfa(String)}, by
-     * {@link SecurityAuthenticator#replaceRecoveryCodes(String)}, and when a {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace
-     * period.
+     * {@link SecurityAuthenticator#replaceRecoveryCodes(String)}, by {@link SecurityAuthenticator#unlinkProvider(String)}, and when a
+     * {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace period.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *

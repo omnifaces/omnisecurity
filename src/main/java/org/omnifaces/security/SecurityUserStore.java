@@ -24,7 +24,7 @@ import java.util.Optional;
  * <p>
  * Note: when using JPA, do not use {@code merge} to manage the user entity. The user which OmniSecurity passes to a method which changes it may be stale: the
  * instance which it found before, without the changes since: those of the application, which may change it beyond the control of OmniSecurity, and those of the
- * calls of OmniSecurity itself, e.g. a password reset calls {@link #updatePasswordHash(SecurityUser, String)} and then {@link #markEmailVerified(SecurityUser)}
+ * calls of OmniSecurity itself, e.g. a password reset calls {@link #markEmailVerified(SecurityUser)} and then {@link #updatePasswordHash(SecurityUser, String)}
  * with the same instance. {@code merge} would write the stale state back, and undo those changes. Find the entity by its ID instead, as below, and change only
  * what the method asks.
  * <p>
@@ -54,8 +54,31 @@ import java.util.Optional;
  *     }
  *
  *     &#64;Override
- *     public void markEmailVerified(User user) {
- *         entityManager.find(User.class, user.getId()).setEmailVerified(true);
+ *     public boolean replacePasswordHash(User user, String currentHash, String newHash) {
+ *         return isUpdated(
+ *             user, entityManager.createQuery("UPDATE User u SET u.passwordHash = :newHash WHERE u.id = :id AND u.passwordHash = :currentHash")
+ *                 .setParameter("newHash", newHash)
+ *                 .setParameter("id", user.getId())
+ *                 .setParameter("currentHash", currentHash)
+ *         );
+ *     }
+ *
+ *     &#64;Override
+ *     public boolean markEmailVerified(User user) {
+ *         return isUpdated(
+ *             user, entityManager.createQuery("UPDATE User u SET u.emailVerified = TRUE WHERE u.id = :id AND u.email = :email")
+ *                 .setParameter("id", user.getId())
+ *                 .setParameter("email", user.getEmail())
+ *         );
+ *     }
+ *
+ *     private boolean isUpdated(User user, Query update) {
+ *         if (update.executeUpdate() == 0) {
+ *             return false;
+ *         }
+ *
+ *         entityManager.refresh(entityManager.find(User.class, user.getId())); // A transaction which found the user before has its old state.
+ *         return true;
  *     }
  *
  *     // Only for MFA.
@@ -93,8 +116,9 @@ public interface SecurityUserStore<U extends SecurityUser> {
     /**
      * Returns the user with the given caller name. OmniSecurity calls this to obtain the logged-in user, see {@link SecurityAuthenticator#getUser()}, with the
      * name which {@link SecurityUser#getCallerName()} returned at login, and with {@link SecurityConfig#refreshLoginOnUserChange()} on every request of a
-     * logged-in session: keep it fast, e.g. by a second-level cache of the user entity, which in a cluster every node must see changed. The default returns
-     * {@link #findByEmail(String)}, matching the default of {@link SecurityUser#getCallerName()}. Override both or neither.
+     * logged-in session: keep it fast, e.g. by a second-level cache of the user entity, which in a cluster every node must see changed, else a login after a
+     * password change fails on a node which still has the old user. The default returns {@link #findByEmail(String)} of the lower cased name, matching the
+     * default of {@link SecurityUser#getCallerName()}. Override both or neither.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *
@@ -102,7 +126,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * @return The user with the given caller name, if any.
      */
     default Optional<U> findByCallerName(String callerName) {
-        return findByEmail(callerName);
+        return findByEmail(callerName.toLowerCase(Locale.ROOT));
     }
 
     /**
@@ -117,10 +141,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
     Optional<U> findByEmail(String email);
 
     /**
-     * Changes the password hash of the given user, e.g. after a password reset, or a password change by
-     * {@link SecurityAuthenticator#changePassword(String, String)}. OmniSecurity also calls it during login, to replace an outdated hash; it then logs a
-     * failure and lets the login succeed. It may run in the transaction of the code which logs in: give it its own transaction, e.g.
-     * {@code @Transactional(REQUIRES_NEW)}, when its failure must not roll back that transaction.
+     * Changes the password hash of the given user, whatever it is now. OmniSecurity calls it after a password reset by
+     * {@link SecurityAuthenticator#resetPassword(String, String)}.
      * <p>
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Find the entity by its ID, and change only its
      * password hash.
@@ -133,18 +155,43 @@ public interface SecurityUserStore<U extends SecurityUser> {
     void updatePasswordHash(U user, String passwordHash);
 
     /**
-     * Records that the given user proved to control its email, so that {@link SecurityUser#isEmailVerified()} returns {@code true} from now on. OmniSecurity
-     * calls it when an email verification link of {@link SecurityAuthenticator#sendEmailVerification(String)} or a password reset link of
-     * {@link SecurityAuthenticator#sendPasswordReset(String)} is used by a user whose email is not verified yet.
+     * Changes the password hash of the given user, if it still is the given current one. OmniSecurity calls it after a password change by
+     * {@link SecurityAuthenticator#changePassword(String, String)}, and during login, to replace an outdated hash. Both verify the password first, which takes
+     * a while: a password reset meanwhile must win. It must therefore compare and change the hash at once, e.g. by one
+     * {@code UPDATE ... WHERE password_hash = :currentHash} as in the example above, and return whether that changed a row. Then refresh the user in the
+     * {@code EntityManager}, which may live longer than one call of the store.
      * <p>
-     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Find the entity by its ID, and change only whether
-     * its email is verified.
+     * During login, OmniSecurity logs a failure and lets the login succeed. It may run in the transaction of the code which logs in: give it its own
+     * transaction, e.g. {@code @Transactional(REQUIRES_NEW)}, when its failure must not roll back that transaction.
+     * <p>
+     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *
      * @param user The user.
+     * @param currentHash The password hash which must still be the current one.
+     * @param newHash The new password hash, as generated by {@link SecurityPasswords#hash(String)}.
+     * @return Whether the password hash was changed; {@code false} when the user has another one by now.
      */
-    void markEmailVerified(U user);
+    boolean replacePasswordHash(U user, String currentHash, String newHash);
+
+    /**
+     * Records that the given user proved to control its email, so that {@link SecurityUser#isEmailVerified()} returns {@code true} from now on. OmniSecurity
+     * calls it when an email verification link of {@link SecurityAuthenticator#sendEmailVerification(String)} or a password reset link of
+     * {@link SecurityAuthenticator#sendPasswordReset(String)} is used. For a password reset it does so also when the email is verified already: it must then
+     * return {@code true} as well, unless the user has another email by now. The link proves only the {@link SecurityUser#getEmail()} of the given user, and
+     * the user may change the email at the same time. It must therefore compare the email and store this at once, e.g. by one
+     * {@code UPDATE ... WHERE email = :email} as in the example above, and return whether that changed a row. Then refresh the user in the
+     * {@code EntityManager}, which may live longer than one call of the store.
+     * <p>
+     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID and email.
+     * <p>
+     * See the user table recommended in {@link SecurityUser}.
+     *
+     * @param user The user, with the email which the link proved.
+     * @return Whether the email is verified now; {@code false} when the user has another email by now, and the link then fails.
+     */
+    boolean markEmailVerified(U user);
 
     /**
      * Gives the given user, who has no secret yet, the secret which it shares with its authenticator app, and the last used time step, see

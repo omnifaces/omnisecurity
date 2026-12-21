@@ -83,9 +83,8 @@ import java.time.Instant;
  *     &#64;Column(nullable = false, unique = true, length = 44)
  *     private String hash;
  *
- *     &#64;Enumerated(EnumType.STRING)
  *     &#64;Column(nullable = false, length = 32)
- *     private SecurityTokenType type;
+ *     private String type;
  *
  *     &#64;Column(nullable = false)
  *     private Instant expires;
@@ -93,6 +92,9 @@ import java.time.Instant;
  *     // Constructors, and the getters of the user and the expiry.
  * }
  * </pre>
+ * <p>
+ * Map {@code type} as {@code String}, not as {@code @Enumerated}: a later version of OmniSecurity may add a {@link SecurityTokenType}, while the DDL which
+ * Hibernate generates for an enum allows only the names of today, by a check constraint or a database enum.
  * <p>
  * The {@code ON DELETE CASCADE} comes from {@code foreignKeyDefinition}, which Hibernate and EclipseLink put in the DDL they generate. Give the
  * {@code @ForeignKey} a {@code name}: EclipseLink needs one. EclipseLink ignores {@code options} and OpenJPA ignores {@code foreignKeyDefinition}: on OpenJPA

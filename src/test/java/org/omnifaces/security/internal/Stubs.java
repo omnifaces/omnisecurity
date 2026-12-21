@@ -50,4 +50,18 @@ final class Stubs {
         }));
     }
 
+    /**
+     * Sets the given field of the given bean, as CDI does by {@code @Inject}.
+     */
+    static void inject(Object bean, String field, Object value) {
+        try {
+            var injected = bean.getClass().getDeclaredField(field);
+            injected.setAccessible(true);
+            injected.set(bean, value);
+        }
+        catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException(field, e);
+        }
+    }
+
 }

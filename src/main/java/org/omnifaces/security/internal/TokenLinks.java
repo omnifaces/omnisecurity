@@ -260,15 +260,16 @@ public class TokenLinks {
      * @param kind The kind of link.
      * @param token The token of the link.
      * @param password The new password as the user typed it, for {@link LinkKind#PASSWORD_RESET}; it is hashed only when the token is valid.
-     * @return The user, if the token is valid.
+     * @return The user, if the token is valid; after a password reset, as stored now.
      */
     public Optional<SecurityUser> verify(LinkKind kind, String token, String password) {
-        return tokenStores.find()
+        var verified = tokenStores.find()
             .flatMap(
                 tokenStore -> verify(
                     new LinkKind.Use(userStores.get(), tokenStore, () -> passwordHashing.hash(password), externalLogins::unlinkAll), kind, token
                 )
             );
+        return kind == LinkKind.PASSWORD_RESET ? verified.map(user -> userStores.get().findByCallerName(user.getCallerName()).orElse(user)) : verified;
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
@@ -314,9 +315,9 @@ public class TokenLinks {
 
     /**
      * Returns the user of the given token of a link of the given kind by the given token store, and deletes the token, when it is valid. A token which was
-     * generated for an earlier email of the user is invalid. Only the call which deletes the token uses it, so a token which is used twice at the same time
-     * works once. Then {@link LinkKind#onVerify(LinkKind.Use, SecurityUser)} runs; when it throws, the token is stored again, with its expiry, so that the link
-     * stays usable, and the exception propagates.
+     * generated for an earlier email of the user is invalid, also when the email changes meanwhile. Only the call which deletes the token uses it, so a token
+     * which is used twice at the same time works once. Then {@link LinkKind#onVerify(LinkKind.Use, SecurityUser)} runs; when it throws, the token is stored
+     * again, with its expiry, so that the link stays usable, and the exception propagates.
      */
     static Optional<SecurityUser> verify(LinkKind.Use use, LinkKind kind, String token) {
         if (isEmpty(token)) {
@@ -334,14 +335,12 @@ public class TokenLinks {
         var user = found.get().getUser();
 
         try {
-            kind.onVerify(use, user);
+            return kind.onVerify(use, user) ? Optional.of(user) : Optional.empty();
         }
         catch (RuntimeException e) {
             restore(tokenStore, user, hash, kind, found.get().getExpires(), e);
             throw e;
         }
-
-        return Optional.of(user);
     }
 
     /**

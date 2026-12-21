@@ -18,6 +18,7 @@ import java.util.Optional;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.Query;
 import jakarta.transaction.Transactional;
 
 import org.omnifaces.security.SecurityUserStore;
@@ -59,8 +60,31 @@ public class UserService implements SecurityUserStore<User> {
     }
 
     @Override
-    public void markEmailVerified(User user) {
-        entityManager.find(User.class, user.getId()).setEmailVerified(true);
+    public boolean replacePasswordHash(User user, String currentHash, String newHash) {
+        return isUpdated(
+            user, entityManager.createQuery("UPDATE User u SET u.passwordHash = :newHash WHERE u.id = :id AND u.passwordHash = :currentHash")
+                .setParameter("newHash", newHash)
+                .setParameter("id", user.getId())
+                .setParameter("currentHash", currentHash)
+        );
+    }
+
+    @Override
+    public boolean markEmailVerified(User user) {
+        return isUpdated(
+            user, entityManager.createQuery("UPDATE User u SET u.emailVerified = TRUE WHERE u.id = :id AND u.email = :email")
+                .setParameter("id", user.getId())
+                .setParameter("email", user.getEmail())
+        );
+    }
+
+    private boolean isUpdated(User user, Query update) {
+        if (update.executeUpdate() == 0) {
+            return false;
+        }
+
+        entityManager.refresh(entityManager.find(User.class, user.getId()));
+        return true;
     }
 
     @Override

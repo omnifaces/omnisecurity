@@ -138,11 +138,11 @@ public @interface SecurityConfig {
      * secret, has an email which is no longer verified while {@link #emailVerificationRequired()}, or must have MFA and has none; that last reason does not
      * apply to a login by {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. So a password change or reset logs out the other sessions of
      * the user. That costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap; in a cluster, use a cache
-     * which every node sees changed, else a session on another node sees a change only once its cache entry expires. The password hash changes also when a
-     * login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the user are then logged out as well. The caller name
-     * changes with the email by default, see {@link SecurityUser#getCallerName()}: every session of the user, its own included, is then logged out. When
-     * {@code false}, a session keeps the groups of its login until it is logged out or expires. A {@code #{...}} in it is evaluated on every request of a
-     * logged-in session.
+     * which every node sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password
+     * change until then. The password hash changes also when a login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the
+     * user are then logged out as well. The caller name changes with the email by default, see {@link SecurityUser#getCallerName()}: every session of the user,
+     * its own included, is then logged out. When {@code false}, a session keeps the groups of its login until it is logged out or expires. A {@code #{...}} in
+     * it is evaluated on every request of a logged-in session.
      *
      * @return Whether every request of a logged-in session finds the user again.
      * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
@@ -290,8 +290,8 @@ public @interface SecurityConfig {
      * such a user gets no magic link, and a login by magic link, by a provider, by a check of the application or by remember me fails. Someone who signs up
      * with the email of another person thus cannot log in, as long as that person does not verify the email. With {@link #refreshLoginOnUserChange()}, a
      * logged-in session of a user whose email is no longer verified is logged out on its next request. When {@code false}, the application decides what a user
-     * whose email is not verified may do. A {@code #{...}} in it is evaluated on the thread which logs in, and on the thread which calls
-     * {@link SecurityAuthenticator#sendMagicLink(String)}.
+     * whose email is not verified may do; only turning MFA on always needs a verified email, see {@link SecurityAuthenticator#enableMfa(String, String)}. A
+     * {@code #{...}} in it is evaluated on the thread which logs in, and on the thread which calls {@link SecurityAuthenticator#sendMagicLink(String)}.
      *
      * @return Whether a login needs a verified email.
      * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
@@ -351,9 +351,10 @@ public @interface SecurityConfig {
 
     /**
      * Returns the message which the {@code security} bean shows when a password login fails because the email is not verified, see
-     * {@link #emailVerificationRequired()}. The default is {@code Your email is not verified yet. Open the link in the verification mail.} It shows only when
-     * the password matches, so it tells nothing to a caller who does not know the password. It also shows after a login by a provider which did not verify the
-     * email, when the application has no {@link SecurityMailer}, whether the email is registered or not.
+     * {@link #emailVerificationRequired()}, or when a login fails because the user must set up MFA, which needs a verified email. The default is
+     * {@code Your email is not verified yet. Open the link in the verification mail.} It shows only when the password matches, or the magic link is valid, so
+     * it tells nothing to another caller. It also shows after a login by a provider which did not verify the email, when the application has no
+     * {@link SecurityMailer}, whether the email is registered or not.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailNotVerified}}.
      *
@@ -504,7 +505,7 @@ public @interface SecurityConfig {
      * When {@code true}, a GET of the {@link #magicLinkPage()} with a valid token logs in as {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}
      * does: a caller who is logged in already is logged out first; the session ID changes, and it redirects. With an invalid token, the page renders, and a
      * caller who is logged in stays logged in, unless the same link is used up at the same time. The page also renders, with the link used up, when
-     * {@link SecurityAuthenticator#isMfaSetupRefused()}.
+     * {@link SecurityAuthenticator#isMfaSetupRefused()} or {@link SecurityAuthenticator#isEmailNotVerified()}.
      * <p>
      * When {@code false}, the default, the page logs in by a button. Two risks of {@code true} are absent then: a mail scanner which follows the link uses up
      * the token before the user does, and one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker

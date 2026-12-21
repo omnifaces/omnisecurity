@@ -22,6 +22,7 @@ import jakarta.persistence.PersistenceContext;
 import jakarta.transaction.Transactional;
 
 import org.omnifaces.security.SecurityExternalLoginStore;
+import org.omnifaces.security.SecurityOAuthUser;
 
 @ApplicationScoped
 @Transactional
@@ -66,13 +67,13 @@ public class ExternalLoginService implements SecurityExternalLoginStore<User> {
     }
 
     @Override
-    public Optional<User> createUser(String provider, String subject, String email, boolean emailVerified) {
-        if (email.startsWith(NO_SIGN_UP)) {
+    public Optional<User> createUser(String provider, SecurityOAuthUser login) {
+        if (login.email().startsWith(NO_SIGN_UP)) {
             return Optional.empty();
         }
 
-        var user = userService.create(email, emailVerified, null);
-        entityManager.persist(new ExternalLogin(user, provider, subject));
+        var user = userService.create(login.email(), login.emailVerified(), null);
+        entityManager.persist(new ExternalLogin(user, provider, login.subject()));
         return Optional.of(user);
     }
 

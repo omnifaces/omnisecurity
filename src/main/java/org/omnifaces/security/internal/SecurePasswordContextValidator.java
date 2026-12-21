@@ -37,7 +37,7 @@ import org.omnifaces.security.internal.PasswordRules.Run;
  * Validates {@link SecurePassword.Context} by {@link PasswordRules}: finds the {@link SecurePassword} properties of the validated class and its superclasses,
  * and the properties of {@link SecurePassword.Context#words()}, once per class, and reads each by its public getter, else by its field. A CDI client proxy
  * holds no state in its fields, so a CDI bean needs getters. A password is refused only when the words of the properties make it guessable, so that a password
- * which {@link SecurePasswordValidator} refuses gets no second message.
+ * which {@link SecurePasswordValidator} refuses, also by its length, gets no second message.
  */
 public class SecurePasswordContextValidator implements ConstraintValidator<SecurePassword.Context, Object> {
 
@@ -74,12 +74,12 @@ public class SecurePasswordContextValidator implements ConstraintValidator<Secur
     }
 
     /**
-     * A {@link SecurePassword} property, with the runs and the common words of its constraint.
+     * A {@link SecurePassword} property, with its constraint, and the runs and the common words of that.
      */
-    private record PasswordProperty(Property property, Set<Run> runs, List<String> commonWords) {
+    private record PasswordProperty(Property property, SecurePassword constraint, Set<Run> runs, List<String> commonWords) {
 
         PasswordProperty(Property property, SecurePassword constraint) {
-            this(property, PasswordRules.runsOf(constraint), PasswordRules.commonWordsOf(constraint));
+            this(property, constraint, PasswordRules.runsOf(constraint), PasswordRules.commonWordsOf(constraint));
         }
 
     }
@@ -156,7 +156,17 @@ public class SecurePasswordContextValidator implements ConstraintValidator<Secur
 
     // Helpers ---------------------------------------------------------------------------------------------------------
 
-    private static boolean isGuessableBy(String password, PasswordProperty property, List<String> words) {
+    /**
+     * Returns whether the given words make the given password guessable. The time to look for them grows steeply with the length of the password, which bean
+     * validation passes also when its {@link SecurePassword} refuses it: a password of a refused length is therefore not looked at.
+     */
+    private static boolean isGuessableBy(String value, PasswordProperty property, List<String> words) {
+        var password = PasswordRules.normalize(value);
+
+        if (!PasswordRules.isAllowedLength(password, property.constraint())) {
+            return false;
+        }
+
         var otherWords = new ArrayList<>(property.commonWords());
         otherWords.addAll(SecurePasswordValidator.contextWords());
 

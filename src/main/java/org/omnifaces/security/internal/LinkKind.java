@@ -41,8 +41,8 @@ public enum LinkKind {
         }
 
         @Override
-        void onVerify(Use use, SecurityUser user) {
-            markEmailVerified(use, user);
+        boolean onVerify(Use use, SecurityUser user) {
+            return user.isEmailVerified() || use.userStore().markEmailVerified(user);
         }
 
         @Override
@@ -54,8 +54,8 @@ public enum LinkKind {
 
     /**
      * A password reset link, which sets a new password, and therefore goes to every user: it is also how a user whose email is not verified recovers. Its use
-     * proves that the user controls the email, so it verifies the email too. It forgets every login with remember me and every magic link of the user. When the
-     * email was not verified yet, it also unlinks every login by a provider: whoever linked it did not prove to control the email.
+     * proves that the user controls the email, so it verifies the email too. It forgets every login with remember me and every link of the user, and unlinks
+     * every login by a provider: whoever linked it need not be the one who controls the email.
      */
     PASSWORD_RESET(
         SecurityTokenType.PASSWORD_RESET, false, "passwordResetPage", "passwordResetMaxAge", "passwordResetAutoLogin", Duration.ofMinutes(1), Duration.ofDays(1)
@@ -67,15 +67,21 @@ public enum LinkKind {
         }
 
         @Override
-        void onVerify(Use use, SecurityUser user) {
-            use.userStore().updatePasswordHash(user, use.passwordHash().get());
+        boolean onVerify(Use use, SecurityUser user) {
+            var passwordHash = use.passwordHash().get();
 
-            if (!user.isEmailVerified()) {
-                use.unlinkProviders().accept(user);
+            if (!use.userStore().markEmailVerified(user)) {
+                return false;
             }
 
-            markEmailVerified(use, user);
-            PasswordChanger.forgetLogins(use.tokenStore(), user);
+            PasswordChanger.changeAndForget(() -> {
+                use.userStore().updatePasswordHash(user, passwordHash);
+                return true;
+            }, () -> {
+                use.unlinkProviders().accept(user);
+                PasswordChanger.forgetLogins(use.tokenStore(), user);
+            });
+            return true;
         }
 
         @Override
@@ -94,8 +100,8 @@ public enum LinkKind {
         }
 
         @Override
-        void onVerify(Use use, SecurityUser user) {
-            // A magic link only logs in.
+        boolean onVerify(Use use, SecurityUser user) {
+            return true; // A magic link only logs in.
         }
 
         @Override
@@ -184,20 +190,13 @@ public enum LinkKind {
 
     /**
      * Acts on the use of a valid token of this kind of the given user, after the token is claimed by its deletion; when it throws, the token is stored again.
+     * Returns whether the link still is for the current email of the user.
      */
-    abstract void onVerify(Use use, SecurityUser user);
+    abstract boolean onVerify(Use use, SecurityUser user);
 
     /**
      * Mails the given link of this kind to the given user by the given mailer.
      */
     abstract void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link);
-
-    // Helpers ---------------------------------------------------------------------------------------------------------
-
-    private static void markEmailVerified(Use use, SecurityUser user) {
-        if (!user.isEmailVerified()) {
-            use.userStore().markEmailVerified(user);
-        }
-    }
 
 }

@@ -31,7 +31,6 @@ import org.omnifaces.security.internal.Mfa;
 import org.omnifaces.security.internal.ProviderOutcome;
 import org.omnifaces.security.internal.RateLimits;
 import org.omnifaces.security.internal.SecuritySettings;
-import org.omnifaces.security.internal.UnverifiedLogin;
 
 /**
  * The {@code security} bean, for Faces pages, e.g.:
@@ -114,12 +113,7 @@ public class SecurityFacade {
      */
     public void login(String email, String password, boolean rememberMe) throws IOException {
         if (!authenticator.loginAndRedirect(email, password, rememberMe)) {
-            if (UnverifiedLogin.isMarked()) {
-                addGlobalMessage(true, settings().getEmailNotVerifiedMessage());
-            }
-            else {
-                addLoginFailedMessage();
-            }
+            addLoginFailedMessage();
         }
     }
 
@@ -296,7 +290,8 @@ public class SecurityFacade {
     /**
      * Logs in by the token of a magic link, see {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}. On success, it redirects as
      * {@link #login(String, String)} does. On failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message, or the
-     * {@link SecurityConfig#mfaSetupRefusedMessage()} or the {@link SecurityConfig#tooManyAttemptsMessage()} as {@link #login(String, String)} does.
+     * {@link SecurityConfig#emailNotVerifiedMessage()}, the {@link SecurityConfig#mfaSetupRefusedMessage()} or the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} as {@link #login(String, String)} does.
      *
      * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @throws IOException When the redirect fails.
@@ -426,6 +421,17 @@ public class SecurityFacade {
      */
     public boolean isMfaSetupPending() {
         return authenticator.isMfaSetupPending();
+    }
+
+    /**
+     * Returns whether a login in the current request failed only because the email of its user is not verified, see
+     * {@link SecurityAuthenticator#isEmailNotVerified()}. The login methods of this bean show the {@link SecurityConfig#emailNotVerifiedMessage()} by
+     * themselves; with {@link SecurityConfig#magicLinkAutoLogin()}, the {@link SecurityConfig#magicLinkPage()} must show a hint for it.
+     *
+     * @return Whether a login in the current request failed only because the email is not verified.
+     */
+    public boolean isEmailNotVerified() {
+        return authenticator.isEmailNotVerified();
     }
 
     /**
@@ -586,7 +592,12 @@ public class SecurityFacade {
     }
 
     private void addLoginFailedMessage() {
-        addFailureMessage(authenticator.isMfaSetupRefused() ? settings().getMfaSetupRefusedMessage() : settings().getLoginFailedMessage());
+        if (isEmailNotVerified()) {
+            addGlobalMessage(true, settings().getEmailNotVerifiedMessage());
+        }
+        else {
+            addFailureMessage(authenticator.isMfaSetupRefused() ? settings().getMfaSetupRefusedMessage() : settings().getLoginFailedMessage());
+        }
     }
 
     private static void addMfaFailedMessage() {

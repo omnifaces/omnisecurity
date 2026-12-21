@@ -50,6 +50,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
 
     private static final Duration ROTATION_GRACE = Duration.ofMinutes(1);
     private static final String ROTATING_KEY = RememberMeStore.class.getName() + ".ROTATING";
+    private static final String ROTATED_HASH_KEY = RememberMeStore.class.getName() + ".ROTATED_HASH";
     private static final String GENERATED_KEY = RememberMeStore.class.getName() + ".GENERATED";
     private static final String COOKIE_NAME = LocalAuthenticationMechanism.class.getAnnotation(RememberMe.class).cookieName();
     private static final String ROTATED_TOKEN_USED = "A remember me token of caller %s was used again after it was rotated: deleted all its remember me tokens.";
@@ -63,17 +64,42 @@ public class RememberMeStore implements RememberMeIdentityStore {
     @Inject
     private HttpServletRequest request;
 
+    /**
+     * Stores a new token of the user with the given caller name, and returns it. It then deletes the token again when all tokens of the user were deleted
+     * meanwhile, because that may have happened before this one was stored: when the password or the MFA of the user changed since the login was decided, or
+     * when the token which this request rotated is gone. The cookie then holds a deleted token.
+     */
     @Override
     public String generateLoginToken(CallerPrincipal callerPrincipal, Set<String> groups) {
         var tokenStore = tokenStores.get();
-        var user = userStores.get().findByCallerName(callerPrincipal.getName())
-            .orElseThrow(() -> new IllegalStateException("No user by caller name " + callerPrincipal.getName()));
+        var user = findUser(callerPrincipal).orElseThrow(() -> new IllegalStateException("No user by caller name " + callerPrincipal.getName()));
         var token = Tokens.generate();
         var hash = Tokens.hash(token);
         tokenStore.deleteStale(user, null);
         tokenStore.persist(user, hash, SecurityTokenType.REMEMBER_ME, expires());
         request.setAttribute(GENERATED_KEY, hash);
+
+        if (
+            isRotatedDeleted(tokenStore) || findUser(callerPrincipal).filter(current -> SessionLoginInterceptor.isDecidedBy(request, current, user)).isEmpty()
+        ) {
+            removeGeneratedLoginToken();
+        }
+
         return token;
+    }
+
+    /**
+     * Returns whether this request rotated a token which is deleted by now. It answers once per rotation: a later login of the same request, e.g. after a
+     * logout, which deletes the rotated token, does not come from it.
+     */
+    private boolean isRotatedDeleted(SecurityTokenStore<SecurityUser> tokenStore) {
+        var rotated = request.getAttribute(ROTATED_HASH_KEY) instanceof String hash ? hash : null;
+        request.removeAttribute(ROTATED_HASH_KEY);
+        return rotated != null && tokenStore.find(rotated, SecurityTokenType.REMEMBER_ME_ROTATED).isEmpty();
+    }
+
+    private Optional<SecurityUser> findUser(CallerPrincipal callerPrincipal) {
+        return userStores.get().findByCallerName(callerPrincipal.getName());
     }
 
     /**
@@ -84,7 +110,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
      */
     @Override
     public CredentialValidationResult validate(RememberMeCredential credential) {
-        request.removeAttribute(ROTATING_KEY);
+        forgetRotation(request);
         var maxAge = SecuritySettings.current().getRememberMeMaxAge();
         var hash = Tokens.hash(credential.getToken());
         var user = tokenStores.find().flatMap(tokenStore -> validate(tokenStore, request, hash, maxAge));
@@ -94,7 +120,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
         }
 
         if (UnverifiedLogin.refuses(request, user.get()) || PendingLogin.needsSetup(user.get())) {
-            request.removeAttribute(ROTATING_KEY);
+            forgetRotation(request);
             tokenStores.get().delete(hash);
             return INVALID_RESULT;
         }
@@ -228,6 +254,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
         if (token.isPresent() && tokenStore.update(hash, SecurityTokenType.REMEMBER_ME_ROTATED, now.plus(maxAge))) {
             var user = token.get().getUser();
             request.setAttribute(ROTATING_KEY, user);
+            request.setAttribute(ROTATED_HASH_KEY, hash);
             return Optional.of(user);
         }
 
@@ -244,11 +271,19 @@ public class RememberMeStore implements RememberMeIdentityStore {
     }
 
     /**
-     * Forgets every login with remember me of the given user by the given token store: deletes all its remember me tokens, also the rotated ones.
+     * Forgets every login with remember me of the given user by the given token store: deletes all its remember me tokens, also the rotated ones. It deletes
+     * the rotated ones in between: a request which rotates a token at the same time then stores its new token either before the last deletion, or after its
+     * rotated token is gone, see {@link #generateLoginToken(CallerPrincipal, Set)}.
      */
     static void forget(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
         tokenStore.deleteStale(user, SecurityTokenType.REMEMBER_ME);
         tokenStore.deleteStale(user, SecurityTokenType.REMEMBER_ME_ROTATED);
+        tokenStore.deleteStale(user, SecurityTokenType.REMEMBER_ME);
+    }
+
+    private static void forgetRotation(HttpServletRequest request) {
+        request.removeAttribute(ROTATING_KEY);
+        request.removeAttribute(ROTATED_HASH_KEY);
     }
 
     /**

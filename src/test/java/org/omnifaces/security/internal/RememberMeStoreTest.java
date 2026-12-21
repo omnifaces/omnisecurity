@@ -120,7 +120,13 @@ class RememberMeStoreTest {
     }
 
     private void assertRememberMeTokensDeleted() {
-        assertEquals(List.of("deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED), calls);
+        assertEquals(
+            List.of(
+                "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
+                "deleteStale " + SecurityTokenType.REMEMBER_ME
+            ),
+            calls
+        );
         assertTrue(attributes.isEmpty(), attributes::toString);
     }
 

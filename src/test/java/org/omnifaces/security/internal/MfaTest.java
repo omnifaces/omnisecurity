@@ -54,10 +54,10 @@ class MfaTest {
 
     @Test
     void userMustReturnStoredSecret() {
-        assertDoesNotThrow(() -> Mfa.checkSecret(storeOf(user(ENCRYPTED)), user(null), ENCRYPTED));
+        assertDoesNotThrow(() -> Mfa.findStored(storeOf(user(ENCRYPTED)), user(null), ENCRYPTED));
 
         for (var stored : new SecurityUser[] { user(null), user("v1.encr"), null }) {
-            var exception = assertThrows(IllegalStateException.class, () -> Mfa.checkSecret(storeOf(stored), user(null), ENCRYPTED));
+            var exception = assertThrows(IllegalStateException.class, () -> Mfa.findStored(storeOf(stored), user(null), ENCRYPTED));
             assertTrue(exception.getMessage().contains("getTotpSecret") && !exception.getMessage().contains(ENCRYPTED), exception.getMessage());
         }
     }
