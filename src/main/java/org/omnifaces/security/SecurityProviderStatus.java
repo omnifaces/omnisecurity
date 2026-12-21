@@ -43,6 +43,9 @@ public enum SecurityProviderStatus {
      */
     EMAIL_VERIFICATION_SENT,
 
+    /** The user must have MFA, has none, and may not set it up at login, see {@link SecurityUser#isMfaSetupAllowedAtLogin()}. */
+    MFA_SETUP_REFUSED,
+
     /** The login is linked to the logged-in user. */
     LINKED,
 

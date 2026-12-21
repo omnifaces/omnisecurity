@@ -13,9 +13,10 @@
 package org.omnifaces.security.test.magiclinkautologin;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.test.OmniSecurityIT;
 
 @SecurityConfig(
-    baseURL = TestConfig.BASE_URL, magicLinkAutoLogin = "true", tokenParameter = "#{testTenant.tokenParameter}", landingPage = "#{request.isUserInRole('USER') ? '/user/landing' : '/'}"
+    baseURL = TestConfig.BASE_URL, clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, magicLinkAutoLogin = "true", tokenParameter = "#{testTenant.tokenParameter}", landingPage = "#{request.isUserInRole('USER') ? '/user/landing' : '/'}"
 )
 public class TestConfig {
 

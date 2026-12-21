@@ -21,6 +21,7 @@ import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
 import jakarta.inject.Inject;
+import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -37,8 +38,8 @@ import org.omnifaces.security.test.app.UserService;
  * Creates and changes the user of the {@code email} parameter as the application would, and calls {@link SecurityAuthenticator}. Prints the outcome.
  */
 @WebServlet(
-    { "/create", "/require", "/sethash", "/unverify", "/createlink", "/login", "/link", "/verify", "/reset", "/code", "/pending", "/setup", "/latesetup",
-        "/enable", "/disable", "/recoverycodes", "/changepassword", "/logout" }
+    { "/create", "/require", "/forbidsetup", "/sethash", "/unverify", "/createlink", "/login", "/link", "/verify", "/reset", "/code", "/pending", "/setup",
+        "/latesetup", "/enable", "/disable", "/recoverycodes", "/changepassword", "/logout" }
 )
 public class AccountServlet extends HttpServlet {
 
@@ -48,6 +49,7 @@ public class AccountServlet extends HttpServlet {
     static final String OUTDATED = "outdated";
     static final String PENDING = "PENDING";
     static final String SETUP_PENDING = "SETUP_PENDING";
+    static final String SETUP_REFUSED = " SETUP_REFUSED";
     static final String NONE = "NONE";
     private static final int OUTDATED_ITERATIONS = 2_048;
     private static final int HASH_BITS = 256;
@@ -77,11 +79,12 @@ public class AccountServlet extends HttpServlet {
         switch (request.getServletPath()) {
             case "/create" -> userService.create(email, true, hash(password));
             case "/require" -> userService.addGroup(email, User.MFA_GROUP);
+            case "/forbidsetup" -> userService.addGroup(email, User.NO_MFA_SETUP_GROUP);
             case "/sethash" -> userService.updatePasswordHash(userService.findByEmail(email).orElseThrow(), hash(password));
             case "/unverify" -> userService.markEmailUnverified(email);
             case "/createlink" -> writer.print(tokenLinks.create(LinkKind.valueOf(request.getParameter("kind")), email).orElseThrow());
-            case "/login" -> writer.print(authenticator.login(email, password, Boolean.parseBoolean(request.getParameter("rememberMe"))).name());
-            case "/link" -> writer.print(authenticator.loginByMagicLink(token).name());
+            case "/login" -> writer.print(print(authenticator.login(email, password, Boolean.parseBoolean(request.getParameter("rememberMe")))));
+            case "/link" -> writer.print(print(authenticator.loginByMagicLink(token)));
             case "/verify" -> writer.print(authenticator.verifyEmail(token));
             case "/reset" -> writer.print(authenticator.resetPassword(token, password));
             case "/code" -> writer.print(authenticator.loginByCode(code).name() + (authenticator.isRateLimited() ? " LIMITED" : ""));
@@ -98,6 +101,10 @@ public class AccountServlet extends HttpServlet {
             case "/logout" -> authenticator.logout();
             default -> throw new IllegalArgumentException(request.getServletPath());
         }
+    }
+
+    private String print(AuthenticationStatus status) {
+        return status.name() + (authenticator.isMfaSetupRefused() ? SETUP_REFUSED : "");
     }
 
     private String hash(String password) {

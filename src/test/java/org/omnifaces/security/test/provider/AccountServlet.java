@@ -31,7 +31,7 @@ import org.omnifaces.security.test.app.UserService;
  * Creates and changes the user of the {@code email} parameter as the application would, and calls {@link SecurityAuthenticator}. Prints the outcome.
  */
 @WebServlet(
-    { "/create", "/createunverified", "/require", "/delete", "/start", "/starturi", "/status", "/login", "/code",
+    { "/create", "/createunverified", "/require", "/forbidsetup", "/delete", "/start", "/starturi", "/status", "/login", "/code",
         "/setup", "/enable", "/logout", "/pendinglink", "/confirm", "/cancel", "/link", "/linked", "/unlink", "/createreset", "/reset", "/verify" }
 )
 public class AccountServlet extends HttpServlet {
@@ -66,6 +66,7 @@ public class AccountServlet extends HttpServlet {
             case "/create" -> userService.create(email, passwords.hash(PASSWORD));
             case "/createunverified" -> userService.create(email, false, passwords.hash(PASSWORD));
             case "/require" -> userService.addGroup(email, User.MFA_GROUP);
+            case "/forbidsetup" -> userService.addGroup(email, User.NO_MFA_SETUP_GROUP);
             case "/delete" -> userService.delete(email);
             case "/start" -> authenticator.loginByProvider(provider, request.getParameter("rememberMe") != null);
             case "/starturi" -> writer.print(authenticator.createProviderLoginURI(provider, false));

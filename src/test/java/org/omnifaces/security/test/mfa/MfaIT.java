@@ -21,6 +21,7 @@ import static org.omnifaces.security.test.mfa.AccountServlet.OUTDATED;
 import static org.omnifaces.security.test.mfa.AccountServlet.PASSWORD;
 import static org.omnifaces.security.test.mfa.AccountServlet.PENDING;
 import static org.omnifaces.security.test.mfa.AccountServlet.SETUP_PENDING;
+import static org.omnifaces.security.test.mfa.AccountServlet.SETUP_REFUSED;
 
 import java.net.http.HttpResponse;
 import java.util.HashMap;
@@ -43,8 +44,8 @@ import org.omnifaces.util.QrCodes.ErrorCorrection;
 
 /**
  * A user with MFA is logged in only after a code of its authenticator app or a recovery code, each of which works once. Until then, the login waits in the
- * session, reaches no protected page, and sets no remember me cookie. A user who must have MFA and has none sets it up first. Turning MFA on or off logs out
- * the other sessions of the user. Each test has a user of its own, as the codes are limited per user.
+ * session, reaches no protected page, and sets no remember me cookie. A user who must have MFA and has none sets it up first, or is told to log in another way
+ * when that is not allowed. Turning MFA on or off logs out the other sessions of the user. Each test has a user of its own, as the codes are limited per user.
  */
 public class MfaIT extends OmniSecurityIT {
 
@@ -57,6 +58,8 @@ public class MfaIT extends OmniSecurityIT {
     private static final String LOGIN_PAGE = "/login.xhtml";
     private static final String MFA_PAGE = "/user/mfa.xhtml";
     private static final String CODE_FAILED = "The code is wrong or expired.";
+    private static final String LOGIN_FAILED = "Login failed.";
+    private static final String SETUP_REFUSED_MESSAGE = "You cannot log in this way. Use your other way to log in, such as a passkey.";
     private static final String PASSWORD_FAILED = "The current password is wrong.";
     private static final String TOO_MANY_ATTEMPTS = "Too many attempts. Try again later.";
     private static final int MAX_CODES = 5;
@@ -457,6 +460,34 @@ public class MfaIT extends OmniSecurityIT {
     }
 
     @Test
+    void loginTellsThatSetupIsRefusedOnlyWhenPasswordMatches() {
+        var email = createUserWithoutSetup();
+        assertEquals(SEND_FAILURE + SETUP_REFUSED, login(email));
+        assertEquals(NONE, pending());
+        assertEquals(SEND_FAILURE, login(email, "wrong", false).body());
+        assertNotLoggedIn();
+    }
+
+    @Test
+    void magicLinkTellsThatSetupIsRefused() {
+        var email = createUserWithoutSetup();
+        var token = Map.of("token", createToken(LinkKind.MAGIC_LINK, email));
+        assertEquals(SEND_FAILURE + SETUP_REFUSED, post("link", token).body());
+        assertEquals(NONE, pending());
+        assertEquals(SEND_FAILURE, post("link", token).body());
+        assertNotLoggedIn();
+    }
+
+    @Test
+    void facesPageTellsThatSetupIsRefusedOnlyWhenPasswordMatches() {
+        var email = createUserWithoutSetup();
+        var refused = submit(LOGIN_PAGE, Map.of("email", email, "password", PASSWORD), "login").body();
+        assertTrue(refused.contains(SETUP_REFUSED_MESSAGE) && !refused.contains(LOGIN_FAILED), refused);
+        var failed = submit(LOGIN_PAGE, Map.of("email", email, "password", "wrong"), "login").body();
+        assertTrue(failed.contains(LOGIN_FAILED) && !failed.contains(SETUP_REFUSED_MESSAGE), failed);
+    }
+
+    @Test
     void sessionAndRememberMeEndWhenMfaBecomesRequired() {
         var email = createUser(PASSWORD);
         login(email, PASSWORD, true);
@@ -584,6 +615,15 @@ public class MfaIT extends OmniSecurityIT {
     private String createRequiredUser() {
         var email = createUser(PASSWORD);
         post("require", Map.of("email", email));
+        return email;
+    }
+
+    /**
+     * Creates a user who must have MFA, has none, and may not set it up at login.
+     */
+    private String createUserWithoutSetup() {
+        var email = createRequiredUser();
+        post("forbidsetup", Map.of("email", email));
         return email;
     }
 

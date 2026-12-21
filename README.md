@@ -31,8 +31,8 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
   - [Password reset](#password-reset)
   - [Magic link](#magic-link)
   - [Login by a provider](#login-by-a-provider)
-  - [Login by your own check](#login-by-your-own-check)
   - [MFA](#mfa)
+  - [Login by your own check](#login-by-your-own-check)
   - [Rate limits](#rate-limits)
 - [Server configuration](#server-configuration)
 - [License](#license)
@@ -1010,7 +1010,8 @@ So the page can tell a used link apart, and tell a caller who is logged in alrea
 
 With `@SecurityConfig(magicLinkAutoLogin = "true")`, opening the link logs in by itself, and redirects as the login does.
 A caller who is logged in already is logged out first; with an invalid token, the page renders, and the caller stays logged in, unless the same link is used up at the same time.
-This has two risks, which the button avoids.
+The page also renders, with the link used up, when the user must [log in by your own check](#required-mfa-and-your-own-check): show a hint there when `#{security.mfaSetupRefused}`, or without Faces when `isMfaSetupRefused()` of `SecurityAuthenticator`.
+Logging in by opening the link has two risks, which the button avoids.
 A mail scanner which opens the link uses it up before the user does.
 And one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker (login CSRF).
 
@@ -1036,7 +1037,7 @@ A message about its format tells nothing about whether the email is registered.
 ```
 
 The page of the link has a button which logs in.
-On failure, `loginByMagicLink(token)` shows the login failed message.
+On failure, `loginByMagicLink(token)` shows the login failed message, or why it was refused, as the login by password does.
 A link which is used up between showing the page and clicking the button logs nobody in, and shows "used or expired".
 
 ```xml
@@ -1195,6 +1196,8 @@ At Google, GitHub and Microsoft, the user picks an account on each login.
 A custom provider takes the client ID and secret in the body of the token request.
 Its user info is a JSON object with the claims `sub`, `email` and `email_verified`; name others by `subjectClaim`, `emailClaim` and `emailVerifiedClaim`.
 For any other user info, provide a CDI bean of [`SecurityOAuthUserFinder`](src/main/java/org/omnifaces/security/SecurityOAuthUserFinder.java), which gets the access token.
+
+To log in users whom your application verifies by itself, e.g. by a passkey, see [Login by your own check](#login-by-your-own-check).
 
 #### Store the logins
 
@@ -1455,96 +1458,6 @@ public class ProvidersResource {
 
 </details>
 
-### Login by your own check
-
-Your application can verify a user by itself, e.g. by a passkey, a client certificate or an old single sign-on, and let OmniSecurity do the rest of the login.
-Pass the user to `loginVerifiedUser(user, rememberMe)` of the injected [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java), or to `loginVerifiedUserAndRedirect(user, rememberMe)`, which also returns to the page which asked for login.
-They change the session ID, support remember me, and refuse a user who is gone, or whose email is not verified while that is required.
-They ask for no second step: your check stands for the whole login, also for a user who has [MFA](#mfa).
-
-**These methods trust you: they log in whichever user you pass, and check no password and no code.**
-Call them only right after your own check, when it is as strong as the whole login must be, and with the user whom that check proved, never with one whom a request parameter names.
-That is why the `#{security}` bean does not have them: call them from a bean of your own.
-They count for no [rate limit](#rate-limits), so limit the attempts of your own check.
-
-#### Passkeys
-
-OmniSecurity does not verify passkeys itself.
-Use a library for that, such as [WebAuthn4J](https://github.com/webauthn4j/webauthn4j), and log in the user whom it verified:
-
-1. While a user is logged in, a script on the page registers a passkey by `navigator.credentials.create()`, with a random challenge.
-   Ask for `residentKey: "required"`, so that the login page needs no email, and for `userVerification: "required"`, so that the device asks for a fingerprint, face or PIN.
-   Let the library verify the answer, and then store the public key and the credential ID with the user.
-2. On the login page, a script asks the browser to sign a new random challenge by `navigator.credentials.get()`, also with `userVerification: "required"`, and posts the answer.
-   Keep each challenge in the session, and let it work once.
-3. Let the library verify the answer against the challenge, the origin of your application and the stored public key, and require that the device verified the user.
-4. The credential ID tells which user it is: log that one in.
-
-```java
-@WebServlet("/login/passkey")
-public class PasskeyLoginServlet extends HttpServlet {
-
-    @Inject
-    private PasskeyService passkeyService; // Of your application: does step 3 and 4.
-
-    @Inject
-    private SecurityAuthenticator authenticator;
-
-    @Override
-    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        var user = passkeyService.verify(request); // An empty Optional when the answer is not valid.
-
-        if (user.isEmpty() || !authenticator.loginVerifiedUserAndRedirect(user.get(), false)) {
-            response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
-        }
-    }
-}
-```
-
-This servlet redirects, so let the script post the answer by a form.
-When the script calls `fetch`, use `loginVerifiedUser`, which returns the `AuthenticationStatus` as `login` does.
-
-Such a passkey is two factors by itself: the device, and the fingerprint, face or PIN.
-That is why step 3 must require that the device verified the user.
-
-#### Your own check and required MFA
-
-This matters only when you also [require MFA](#require-mfa).
-
-A user who must have MFA, and has no authenticator app, normally sets one up at the next login, after the password.
-Until then, whoever has the password can do that with an app of their own.
-For most users, that ends once they set up the app.
-But a user who logs in by a passkey never needs an app, so for that user it would never end, and the passkey would protect nothing.
-
-Close that by `isMfaSetupAllowedAtLogin()` of your user entity: return `false` for a user who has a passkey.
-
-```java
-@OneToMany(mappedBy = "user", fetch = FetchType.EAGER)
-private Set<Passkey> passkeys; // Of your application.
-
-@Override
-public boolean isMfaSetupAllowedAtLogin() {
-    return passkeys.isEmpty();
-}
-```
-
-OmniSecurity calls it outside the transaction of your user service, so what it reads must be loaded already: that is why the collection is eager here.
-
-This is what a login by password, magic link or provider then does for a user who must have MFA:
-
-| The user has | `isMfaSetupAllowedAtLogin()` | Login by password, magic link or provider |
-|---|---|---|
-| an authenticator app | has no effect | asks for the code |
-| no app and no passkey | `true`, the default | asks to set up an app |
-| no app, but a passkey | `false` | fails, as with a wrong password: the user must use the passkey |
-
-Do not let `isMfaRequired()` return `false` for a user who has a passkey: a login by password would then need no second step at all.
-
-When a user without an app loses the passkey, let an administrator check who it is, and delete the passkey: the user then sets up an app at the next login.
-To prevent that, let the user add an app on a page for logged-in users, see [Turn MFA on and off](#turn-mfa-on-and-off).
-The Faces example there hides it from a user who must have MFA, so leave out `not security.user.mfaRequired`.
-A user who must have MFA and has no app gets no remember me, also when you ask for it.
-
 ### MFA
 
 A user can protect its login by a second step: a 6-digit code of an authenticator app, such as [Google Authenticator](https://support.google.com/accounts/answer/1066447), by TOTP, time-based one-time password ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)).
@@ -1681,6 +1594,7 @@ public class MfaServlet extends HttpServlet {
 
 `login` and `loginByMagicLink` return `SEND_FAILURE` while the login waits for its second step.
 `isMfaPending()` then tells that a code is needed, and `isMfaSetupPending()` that the user must set up MFA first.
+When no login waits, `isMfaSetupRefused()` tells that the user must log in by your own check, see [Required MFA and your own check](#required-mfa-and-your-own-check).
 The login waits in the session, so the client must keep the session cookie.
 This resource takes the place of the `LoginResource` of [Login](#login), and answers status 401 with the next step.
 
@@ -1710,8 +1624,19 @@ public class MfaLoginResource {
             return Response.noContent().build();
         }
 
-        var next = authenticator.isMfaPending() ? "code" : authenticator.isMfaSetupPending() ? "setup" : "login";
-        return Response.status(Status.UNAUTHORIZED).type(MediaType.TEXT_PLAIN).entity(next).build();
+        return Response.status(Status.UNAUTHORIZED).type(MediaType.TEXT_PLAIN).entity(findNextStep()).build();
+    }
+
+    private String findNextStep() {
+        if (authenticator.isMfaPending()) {
+            return "code";
+        }
+
+        if (authenticator.isMfaSetupPending()) {
+            return "setup";
+        }
+
+        return authenticator.isMfaSetupRefused() ? "other" : "login"; // "other": your own check, e.g. a passkey.
     }
 }
 ```
@@ -1928,12 +1853,113 @@ The user is then logged in, and sees the recovery codes; the last button goes to
 ```
 
 Until then, whoever has the password of such a user can set up an authenticator app of their own.
-For a user whom your application verifies by itself, e.g. by a passkey, prevent that by `isMfaSetupAllowedAtLogin()`, see [Your own check and required MFA](#your-own-check-and-required-mfa).
+For a user whom your application verifies by itself, e.g. by a passkey, prevent that by `isMfaSetupAllowedAtLogin()`, see [Required MFA and your own check](#required-mfa-and-your-own-check).
 When MFA becomes required for a user who has none, its remember me stops working.
 Its sessions end on their next request as well, unless `@SecurityConfig(refreshLoginOnUserChange)` is `false`.
 A session of a login by your own check stays.
 
 Without Faces, the `MfaServlet` of [Ask for the code](#ask-for-the-code) and the `MfaResource` of [Turn MFA on and off](#turn-mfa-on-and-off) offer this setup as well.
+
+### Login by your own check
+
+Your application can verify a user by itself, e.g. by a passkey, a client certificate or an old single sign-on, and let OmniSecurity do the rest of the login.
+Pass the user to `loginVerifiedUser(user, rememberMe)` of the injected [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java), or to `loginVerifiedUserAndRedirect(user, rememberMe)`, which also returns to the page which asked for login.
+They change the session ID, support remember me, and refuse a user who is gone, or whose email is not verified while that is required.
+They ask for no second step: your check stands for the whole login, also for a user who has [MFA](#mfa).
+
+**These methods trust you: they log in whichever user you pass, and check no password and no code.**
+Call them only right after your own check, when it is as strong as the whole login must be, and with the user whom that check proved, never with one whom a request parameter names.
+That is why the `#{security}` bean does not have them: call them from a bean of your own.
+They count for no [rate limit](#rate-limits), so limit the attempts of your own check.
+
+#### Passkeys
+
+OmniSecurity does not verify passkeys itself.
+To verify a new passkey, the server must read CBOR, a binary format, with the public key in COSE, a key format on top of that.
+Neither Java SE nor Jakarta EE has a parser for these, and OmniSecurity has no dependencies.
+A parser of its own would read input which an attacker can choose, which is better left to a library made for it.
+The browser also offers passkeys only to JavaScript, so your page needs a script of its own.
+
+So use a library, such as [WebAuthn4J](https://github.com/webauthn4j/webauthn4j), and log in the user whom it verified:
+
+1. While a user is logged in, a script on the page registers a passkey by `navigator.credentials.create()`, with a random challenge.
+   Ask for `residentKey: "required"`, so that the login page needs no email, and for `userVerification: "required"`, so that the device asks for a fingerprint, face or PIN.
+   Let the library verify the answer, and then store the public key and the credential ID with the user.
+2. On the login page, a script asks the browser to sign a new random challenge by `navigator.credentials.get()`, also with `userVerification: "required"`, and posts the answer.
+   Keep each challenge in the session, and let it work once.
+3. Let the library verify the answer against the challenge, the origin of your application and the stored public key, and require that the device verified the user.
+4. The credential ID tells which user it is: log that one in.
+
+```java
+@WebServlet("/login/passkey")
+public class PasskeyLoginServlet extends HttpServlet {
+
+    @Inject
+    private PasskeyService passkeyService; // Of your application: does step 3 and 4.
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        var user = passkeyService.verify(request); // An empty Optional when the answer is not valid.
+
+        if (user.isEmpty() || !authenticator.loginVerifiedUserAndRedirect(user.get(), false)) {
+            response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+        }
+    }
+}
+```
+
+This servlet redirects, so let the script post the answer by a form.
+When the script calls `fetch`, use `loginVerifiedUser`, which returns the `AuthenticationStatus` as `login` does.
+
+Such a passkey is two factors by itself: the device, and the fingerprint, face or PIN.
+That is why step 3 must require that the device verified the user.
+
+#### Required MFA and your own check
+
+This matters only when you also [require MFA](#require-mfa).
+
+A user who must have MFA, and has no authenticator app, normally sets one up at the next login, after the password.
+Until then, whoever has the password can do that with an app of their own.
+For most users, that ends once they set up the app.
+But a user who logs in by a passkey never needs an app, so for that user it would never end, and the passkey would protect nothing.
+
+Close that by `isMfaSetupAllowedAtLogin()` of your user entity: return `false` for a user who has a passkey.
+
+```java
+@OneToMany(mappedBy = "user", fetch = FetchType.EAGER)
+private Set<Passkey> passkeys; // Of your application.
+
+@Override
+public boolean isMfaSetupAllowedAtLogin() {
+    return passkeys.isEmpty();
+}
+```
+
+OmniSecurity calls it outside the transaction of your user service, so what it reads must be loaded already: that is why the collection is eager here.
+
+This is what a login by password, magic link or provider then does for a user who must have MFA:
+
+| The user has | `isMfaSetupAllowedAtLogin()` | Login by password, magic link or provider |
+|---|---|---|
+| an authenticator app | has no effect | asks for the code |
+| no app and no passkey | `true`, the default | asks to set up an app |
+| no app, but a passkey | `false` | fails, with a hint to use the passkey |
+
+The hint shows only when the password, magic link or login by a provider is valid, so it tells nothing to whoever does not know the password.
+`login` and `loginByMagicLink` of the `#{security}` bean show `mfaSetupRefusedMessage`, by default "You cannot log in this way. Use your other way to log in, such as a passkey."
+Without Faces, `login` and `loginByMagicLink` return `SEND_FAILURE`, and `isMfaSetupRefused()` of `SecurityAuthenticator` then returns `true`.
+After a login by a provider, a Faces page shows the same message, and without Faces, `consumeProviderStatus()` returns `MFA_SETUP_REFUSED`.
+With `magicLinkAutoLogin`, the page of the link must show the hint itself, see [Magic link](#magic-link).
+
+Do not let `isMfaRequired()` return `false` for a user who has a passkey: a login by password would then need no second step at all.
+
+When a user without an app loses the passkey, let an administrator check who it is, and delete the passkey: the user then sets up an app at the next login.
+To prevent that, let the user add an app on a page for logged-in users, see [Turn MFA on and off](#turn-mfa-on-and-off).
+The Faces example there hides it from a user who must have MFA, so leave out `not security.user.mfaRequired`.
+A user who must have MFA and has no app gets no remember me, also when you ask for it.
 
 ### Rate limits
 

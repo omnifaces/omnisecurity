@@ -84,7 +84,7 @@ public class Mfa {
 
     /**
      * Returns the given user of the first step of a login, unless its login needs a second step: then it starts a {@link PendingLogin}, and returns empty. It
-     * also returns empty when {@link PendingLogin#refuses(SecurityUser)} the user.
+     * also returns empty when {@link PendingLogin#refuses(SecurityUser)} the user, and marks the request, see {@link #isSetupRefused(HttpServletRequest)}.
      *
      * @param request The request which logs in.
      * @param user The user whom the first step verified, if any.
@@ -100,6 +100,7 @@ public class Mfa {
         var current = userStores.get().findByCallerName(user.get().getCallerName()).orElse(user.get());
 
         if (PendingLogin.refuses(current)) {
+            PendingLogin.markRefused(request);
             return Optional.empty();
         }
 
@@ -130,6 +131,16 @@ public class Mfa {
      */
     public boolean isSetupPending(HttpServletRequest request) {
         return PendingLogin.find(request).filter(PendingLogin::setup).isPresent();
+    }
+
+    /**
+     * Returns whether a login in the given request failed only because its user must have MFA, has none, and may not set it up at login.
+     *
+     * @param request The request.
+     * @return Whether a login in the given request failed only because of that.
+     */
+    public boolean isSetupRefused(HttpServletRequest request) {
+        return PendingLogin.isRefused(request);
     }
 
     /**

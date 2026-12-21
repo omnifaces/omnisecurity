@@ -503,7 +503,8 @@ public @interface SecurityConfig {
      * Returns whether opening a magic link logs in by itself: {@code true} or {@code false}, checked when the application starts unless it has {@code #{...}}.
      * When {@code true}, a GET of the {@link #magicLinkPage()} with a valid token logs in as {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}
      * does: a caller who is logged in already is logged out first; the session ID changes, and it redirects. With an invalid token, the page renders, and a
-     * caller who is logged in stays logged in, unless the same link is used up at the same time.
+     * caller who is logged in stays logged in, unless the same link is used up at the same time. The page also renders, with the link used up, when
+     * {@link SecurityAuthenticator#isMfaSetupRefused()}.
      * <p>
      * When {@code false}, the default, the page logs in by a button. Two risks of {@code true} are absent then: a mail scanner which follows the link uses up
      * the token before the user does, and one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker
@@ -621,6 +622,19 @@ public @interface SecurityConfig {
      * @return The message which the {@code security} bean shows when a code is refused.
      */
     String mfaFailedMessage() default "The code is wrong or expired.";
+
+    /**
+     * Returns the message which the {@code security} bean shows when a login by password, magic link or provider fails only because the user must have MFA, has
+     * none, and may not set it up at login, see {@link SecurityUser#isMfaSetupAllowedAtLogin()}. The default is
+     * {@code You cannot log in this way. Use your other way to log in, such as a passkey.} It shows only when the password, magic link or login by a provider
+     * is valid, so it tells nothing to a caller who does not know the password. Name the check of the application in it. With {@link #magicLinkAutoLogin()},
+     * the bean shows no message when the link is opened: let the page show a hint when {@link SecurityFacade#isMfaSetupRefused()}.
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.mfaSetupRefused}}.
+     *
+     * @return The message which the {@code security} bean shows when the user may not set up MFA at login.
+     */
+    String mfaSetupRefusedMessage() default "You cannot log in this way. Use your other way to log in, such as a passkey.";
 
     /**
      * Returns the key which encrypts the TOTP (time-based one-time password) secrets of MFA before the {@link SecurityUserStore} gets them: 32 random bytes as

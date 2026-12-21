@@ -34,6 +34,7 @@ record PendingLogin(String callerName, boolean rememberMe, boolean setup, String
 
     private static final String KEY = PendingLogin.class.getName();
     private static final String STARTED_KEY = KEY + ".STARTED";
+    private static final String REFUSED_KEY = KEY + ".REFUSED";
 
     /**
      * Keeps a login of the given user in the session of the given request, with a new session ID, and marks the request, see
@@ -56,6 +57,20 @@ record PendingLogin(String callerName, boolean rememberMe, boolean setup, String
     }
 
     /**
+     * Marks the given request: the first step of its login succeeded, but {@link #refuses(SecurityUser)} the user.
+     */
+    static void markRefused(HttpServletRequest request) {
+        request.setAttribute(REFUSED_KEY, Boolean.TRUE);
+    }
+
+    /**
+     * Returns whether the first step of a login in the given request succeeded, but {@link #refuses(SecurityUser)} the user.
+     */
+    static boolean isRefused(HttpServletRequest request) {
+        return request.getAttribute(REFUSED_KEY) != null;
+    }
+
+    /**
      * Returns the login which waits in the session of the given request, if any, unless it expired, or the caller is logged in.
      */
     static Optional<PendingLogin> find(HttpServletRequest request) {
@@ -72,7 +87,7 @@ record PendingLogin(String callerName, boolean rememberMe, boolean setup, String
     }
 
     /**
-     * Forgets the login which waits in the session of the given request, if any.
+     * Forgets the login which waits in the session of the given request, if any, and the marks of the request.
      */
     static void forget(HttpServletRequest request) {
         var session = request.getSession(false);
@@ -82,6 +97,7 @@ record PendingLogin(String callerName, boolean rememberMe, boolean setup, String
         }
 
         request.removeAttribute(STARTED_KEY);
+        request.removeAttribute(REFUSED_KEY);
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

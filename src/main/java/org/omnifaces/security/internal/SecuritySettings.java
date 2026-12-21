@@ -126,7 +126,8 @@ public final class SecuritySettings {
         Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkAutoLogin,
         List<ProviderSettings> providers, Expression providerLinkPage, Expression providerNotLinkedMessage, Expression providerLinkedMessage,
         Expression providerLinkFailedMessage,
-        Expression mfaPage, Expression mfaMaxAge, Expression mfaRateLimit, Expression mfaFailedMessage, Expression totpSecretKey, Expression totpIssuer
+        Expression mfaPage, Expression mfaMaxAge, Expression mfaRateLimit, Expression mfaFailedMessage, Expression mfaSetupRefusedMessage,
+        Expression totpSecretKey, Expression totpIssuer
     ) {
     }
 
@@ -252,6 +253,7 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.mfaMaxAge(), el),
             ExpressionResolver.parse(config.mfaRateLimit(), el),
             ExpressionResolver.parse(config.mfaFailedMessage(), el),
+            ExpressionResolver.parse(config.mfaSetupRefusedMessage(), el),
             ExpressionResolver.parse(config.totpSecretKey(), el),
             ExpressionResolver.parse(config.totpIssuer(), el)
         );
@@ -922,6 +924,15 @@ public final class SecuritySettings {
      */
     public String getMfaFailedMessage() {
         return message("mfaFailedMessage", expressions().mfaFailedMessage()::evaluate, DEFAULTS.mfaFailedMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#mfaSetupRefusedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#mfaSetupRefusedMessage()}.
+     */
+    public String getMfaSetupRefusedMessage() {
+        return message("mfaSetupRefusedMessage", expressions().mfaSetupRefusedMessage()::evaluate, DEFAULTS.mfaSetupRefusedMessage());
     }
 
     /**

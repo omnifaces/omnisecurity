@@ -182,8 +182,8 @@ public interface SecurityUser {
      * The risk of that setup is that whoever has the password of such a user can link an authenticator app of their own. For most users, that ends once they
      * set up MFA. It never ends for a user who does not, because the application verifies the user by itself, e.g. by a passkey, see
      * {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. So return {@code false} for such a user, e.g. {@code passkeys.isEmpty()}. A login
-     * by password, magic link or provider then fails, as by a wrong password, and only the check of the application logs the user in. Once logged in, the user
-     * can still turn MFA on by {@link SecurityAuthenticator#enableMfa(String, String)}.
+     * by password, magic link or provider then fails, which {@link SecurityAuthenticator#isMfaSetupRefused()} tells apart from a wrong password, and only the
+     * check of the application logs the user in. Once logged in, the user can still turn MFA on by {@link SecurityAuthenticator#enableMfa(String, String)}.
      * <p>
      * OmniSecurity calls it outside the transaction of the {@link SecurityUserStore}, so what it reads must be loaded already: with JPA, make such a collection
      * eager.

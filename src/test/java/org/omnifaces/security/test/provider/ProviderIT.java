@@ -57,6 +57,7 @@ public class ProviderIT extends OmniSecurityIT {
     private static final String NOT_LINKED = "This login is not linked to an account yet.";
     private static final String VERIFICATION_SENT = "a verification link is on its way";
     private static final String LINKED = "The login is linked to your account.";
+    private static final String SETUP_REFUSED = "You cannot log in this way. Use your other way to log in, such as a passkey.";
     private static final String LINK_FAILED = "The login could not be linked to your account.";
     private static final String WRONG_PASSWORD = "The current password is wrong.";
     private static final int MAX_PENDING = 5;
@@ -383,6 +384,19 @@ public class ProviderIT extends OmniSecurityIT {
         assertNotLoggedIn();
         assertNotEquals("", post("enable", Map.of("code", new AuthenticatorApp(post("setup", Map.of()).body()).nextCode())).body());
         assertLoggedIn(email);
+    }
+
+    @Test
+    void userWhoMayNotSetUpMfaIsRefusedAndToldSo() {
+        var email = signUp();
+        post("require", Map.of("email", email));
+        post("forbidsetup", Map.of("email", email));
+        newBrowser();
+        assertRefused(logIn(CUSTOM, email, email), SecurityProviderStatus.MFA_SETUP_REFUSED);
+        logIn(CUSTOM, email, email);
+        var body = get(LOGIN_PAGE).body();
+        assertTrue(body.contains(SETUP_REFUSED), body);
+        assertNotLoggedIn();
     }
 
     @Test

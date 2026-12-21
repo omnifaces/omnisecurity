@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.magiclink.TestUsers.ALICE;
 import static org.omnifaces.security.test.magiclink.TestUsers.BOB;
+import static org.omnifaces.security.test.magiclink.TestUsers.CAROL;
 import static org.omnifaces.security.test.magiclink.TestUsers.DAVE;
 import static org.omnifaces.security.test.magiclink.TestUsers.PASSWORD;
 
@@ -39,14 +40,15 @@ import org.omnifaces.security.test.magiclink.WhoAmIServlet;
 
 /**
  * A direct magic link: a GET of the link logs in, changes the session ID, and redirects to the page which needed login, else to the landing page, evaluated
- * after login. The link points to the login page by default. A used or unknown token renders the page without login. The name of the token parameter can differ
- * per tenant.
+ * after login. The link points to the login page by default. A used or unknown token renders the page without login, and so does the link of a user who may not
+ * set up MFA at login, which the page can tell apart. The name of the token parameter can differ per tenant.
  */
 public class MagicLinkAutoLoginIT extends OmniSecurityIT {
 
     private static final String LOGIN_PAGE = "login.xhtml";
     private static final String TOKEN_PARAMETER = TestConfig.TOKEN_PARAMETER + "=";
     private static final String ANONYMOUS = "anonymous";
+    private static final String SETUP_REFUSED = "setup refused";
     private static final String WHOAMI = "user/whoami";
 
     private static final String WEB_APP_END = "</web-app>";
@@ -200,6 +202,16 @@ public class MagicLinkAutoLoginIT extends OmniSecurityIT {
         assertEquals(AuthenticationStatus.SUCCESS.name(), post("login", Map.of("email", ALICE, "password", PASSWORD)).body());
         assertEquals(200, open(link).statusCode());
         assertEquals(ALICE + " " + true, get(WHOAMI).body());
+    }
+
+    @Test
+    void pageTellsThatSetupIsRefused() {
+        post("forbidsetup", Map.of("email", CAROL));
+        var link = post("link", Map.of("email", CAROL)).body();
+        var refused = open(link).body();
+        assertTrue(refused.contains(ANONYMOUS) && refused.contains(SETUP_REFUSED), refused);
+        var used = open(link).body();
+        assertTrue(used.contains(ANONYMOUS) && !used.contains(SETUP_REFUSED), used);
     }
 
     @Test

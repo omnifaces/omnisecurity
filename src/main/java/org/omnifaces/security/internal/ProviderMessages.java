@@ -92,6 +92,7 @@ final class ProviderMessages {
             case NOT_LINKED -> List.of(settings.getProviderNotLinkedMessage());
             case EMAIL_NOT_VERIFIED -> List.of(settings.getProviderNotLinkedMessage(), settings.getEmailNotVerifiedMessage());
             case EMAIL_VERIFICATION_SENT -> List.of(settings.getProviderNotLinkedMessage(), settings.getEmailVerificationSentMessage());
+            case MFA_SETUP_REFUSED -> List.of(settings.getMfaSetupRefusedMessage());
             case LINKED -> List.of(settings.getProviderLinkedMessage());
             case LINK_FAILED -> List.of(settings.getProviderLinkFailedMessage());
         };

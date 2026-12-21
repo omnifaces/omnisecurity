@@ -108,6 +108,7 @@ public class SecurityAuthenticator {
      * <p>
      * A user who has MFA, or must have it, is not logged in yet when the password matches: it returns {@link AuthenticationStatus#SEND_FAILURE}, and the login
      * waits in the session for its second step, for {@link SecurityConfig#mfaMaxAge()}. Check {@link #isMfaPending()} and {@link #isMfaSetupPending()} then.
+     * When the user may not set up MFA at login, no login waits, and {@link #isMfaSetupRefused()} tells so.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      * @param password The password as the user typed it, not hashed: it is verified against {@link SecurityUser#getPasswordHash()}.
@@ -687,6 +688,20 @@ public class SecurityAuthenticator {
      */
     public boolean isMfaSetupPending() {
         return mfa.isSetupPending(CurrentExchange.request());
+    }
+
+    /**
+     * Returns whether a login by password, magic link or provider in the current request failed only because its user must have MFA by
+     * {@link SecurityUser#isMfaRequired()}, has none, and may not set it up by {@link SecurityUser#isMfaSetupAllowedAtLogin()}. Tell the user then to log in by
+     * the check of the application, e.g. by a passkey, see {@link #loginVerifiedUser(SecurityUser, boolean)}. It is {@code true} only when the password, magic
+     * link or login by a provider was valid, so it tells nothing to a caller who does not know the password. After a login by a provider, the login page is
+     * another request: there, {@link #consumeProviderStatus()} returns {@link SecurityProviderStatus#MFA_SETUP_REFUSED}.
+     *
+     * @return Whether a login in the current request failed only because its user may not set up MFA at login.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public boolean isMfaSetupRefused() {
+        return mfa.isSetupRefused(CurrentExchange.request());
     }
 
     /**

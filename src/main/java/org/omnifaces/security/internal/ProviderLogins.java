@@ -221,7 +221,7 @@ public class ProviderLogins {
 
         return logins.redirectAfter(logins.login(new ProviderCredential(user.get()), pending.rememberMe()))
             ? Optional.empty()
-            : Optional.of(SecurityProviderStatus.LOGIN_FAILED);
+            : Optional.of(PendingLogin.isRefused(request) ? SecurityProviderStatus.MFA_SETUP_REFUSED : SecurityProviderStatus.LOGIN_FAILED);
     }
 
     /**

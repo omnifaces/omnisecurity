@@ -102,8 +102,9 @@ public class SecurityFacade {
      * first to the {@link SecurityConfig#providerLinkPage()} when {@link #getProviderLink()} has a login by a provider which waits to be linked. When the user
      * has MFA or must have it, it redirects to the {@link SecurityConfig#mfaPage()} for the second step. On failure, it adds the configured
      * {@link SecurityConfig#loginFailedMessage()} as a global error message, or the {@link SecurityConfig#emailNotVerifiedMessage()} when only the email is not
-     * verified, see {@link SecurityConfig#emailVerificationRequired()}, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
-     * When a mechanism of the application wrote the response already, it completes the Faces response.
+     * verified, see {@link SecurityConfig#emailVerificationRequired()}, or the {@link SecurityConfig#mfaSetupRefusedMessage()} when only the user may not set
+     * up MFA at login, see {@link SecurityUser#isMfaSetupAllowedAtLogin()}, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused
+     * it. When a mechanism of the application wrote the response already, it completes the Faces response.
      *
      * @param email The email.
      * @param password The password as the user typed it.
@@ -295,7 +296,7 @@ public class SecurityFacade {
     /**
      * Logs in by the token of a magic link, see {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}. On success, it redirects as
      * {@link #login(String, String)} does. On failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message, or the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     * {@link SecurityConfig#mfaSetupRefusedMessage()} or the {@link SecurityConfig#tooManyAttemptsMessage()} as {@link #login(String, String)} does.
      *
      * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @throws IOException When the redirect fails.
@@ -425,6 +426,18 @@ public class SecurityFacade {
      */
     public boolean isMfaSetupPending() {
         return authenticator.isMfaSetupPending();
+    }
+
+    /**
+     * Returns whether a login in the current request failed only because the user may not set up MFA at login, see
+     * {@link SecurityAuthenticator#isMfaSetupRefused()}. {@link #login(String, String)} and {@link #loginByMagicLink(String)} show the
+     * {@link SecurityConfig#mfaSetupRefusedMessage()} for it by themselves; with {@link SecurityConfig#magicLinkAutoLogin()}, the
+     * {@link SecurityConfig#magicLinkPage()} must show a hint for it.
+     *
+     * @return Whether a login in the current request failed only because the user may not set up MFA at login.
+     */
+    public boolean isMfaSetupRefused() {
+        return authenticator.isMfaSetupRefused();
     }
 
     /**
@@ -572,8 +585,8 @@ public class SecurityFacade {
         SecurityAuthenticator.redirectAfterLink();
     }
 
-    private static void addLoginFailedMessage() {
-        addFailureMessage(settings().getLoginFailedMessage());
+    private void addLoginFailedMessage() {
+        addFailureMessage(authenticator.isMfaSetupRefused() ? settings().getMfaSetupRefusedMessage() : settings().getLoginFailedMessage());
     }
 
     private static void addMfaFailedMessage() {
