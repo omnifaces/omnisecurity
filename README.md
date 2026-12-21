@@ -6,6 +6,7 @@ OmniSecurity builds on Jakarta Security and does not replace it.
 Your application keeps its own user entity and its own user service.
 It lets them implement at least two interfaces, and OmniSecurity does the rest of the login by password, by magic link or by a provider such as Google: the redirect to the login page, the return to the page which asked for login, and the hashing of passwords.
 So your application needs no `HttpAuthenticationMechanism` and no `IdentityStore` of its own.
+JPA is not required: your application stores the users and tokens by any persistence framework, such as JPA, Jakarta Data, MyBatis or plain JDBC.
 
 **Status: under development.**
 Nothing has been released yet.
@@ -59,7 +60,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | External login service | [`SecurityExternalLoginStore`](src/main/java/org/omnifaces/security/SecurityExternalLoginStore.java) | link logins by a provider to users, sign users up by one; only for login by a provider |
 | Provider user finder | [`SecurityOAuthUserFinder`](src/main/java/org/omnifaces/security/SecurityOAuthUserFinder.java) | fully optional: read the user info of a provider which is no plain JSON object |
 | Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | fully optional: count attempts in a store which every node of a cluster shares, else each node counts in memory |
-| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, email verification, password reset, magic links, login by a provider, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
+| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, forget remember me, email verification, password reset, magic links, login by a provider, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
 | Without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links, login by a provider, MFA; for servlets, REST and filters |
 
 ## Usage
@@ -103,14 +104,17 @@ Only `beanName` and `oauthCallbackPath` do not support EL on bean properties, ne
 For `beanName` that's because CDI needs the name before any bean exists.
 For `oauthCallbackPath` that's because the redirect URI must be the same in each request to the provider and in its registration there.
 
+OmniSecurity only calls the interfaces below, and never the database, so implement them by the persistence framework of your choice.
+Their javadocs use JPA as an example.
+
 Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended table and JPA entity.
-Let your user service implement [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) so OmniSecurity can find users, change their password hashes, and mark their emails verified; its javadoc shows the recommended JPA service.
+Let your user service implement [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) so OmniSecurity can find users, change their password hashes, and mark their emails verified; its javadoc shows the recommended JPA based implementation.
 
 Note: when using JPA, do not use `merge` to manage the user entity.
 The user which OmniSecurity passes to these methods may be stale: your application may have changed it beyond the control of OmniSecurity, and a password reset changes the password hash and marks the email verified, in the same instance, while they need to be updated separately.
 `merge` would write the stale state back, and undo those changes.
 Find the entity by its ID instead, and change only the asked column.
-In the token service, refer to the user by `getReference`; the javadoc of [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) shows the recommended JPA service.
+In the token service, refer to the user by `getReference`; the javadoc of [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) shows the recommended JPA based implementation.
 
 Protect pages the usual way, e.g. in `web.xml`.
 A request for a protected page then goes to the login page.
@@ -375,6 +379,9 @@ Words match also with look-alike characters, such as `0` for `o` or `@` for `a`.
 A password with a word may begin and end with together at most 5 characters other than letters, such as `2024!`.
 Each reason has its own message, which `tooShortMessage`, `tooLongMessage` and `message` change.
 A `null` password is valid, so add `@NotNull` when it is required.
+In Faces, an empty input gives an empty string, which `@NotNull` accepts, unless the context parameter `jakarta.faces.INTERPRET_EMPTY_STRING_SUBMITTED_VALUES_AS_NULL` is `true` in `web.xml`.
+`@SecurePassword` refuses an empty password as too short, so `@NotNull` is enough next to it.
+On any other required property, use `@NotBlank`: it refuses an empty string as well, with and without that parameter.
 NIST also asks to compare the password with a blocklist of breached passwords and dictionary words.
 The common words are a short list of base words, not such a blocklist: add a constraint of your own for that, e.g. a check against a breach service.
 
@@ -436,14 +443,15 @@ public class ApplicationConfig {
 ```
 
 Let your token entity implement [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java); its javadoc shows the recommended table and JPA entity.
-Let your token service implement [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java); its javadoc shows the recommended JPA service.
+Let your token service implement [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java); its javadoc shows the recommended JPA based implementation.
 
-To make every remember me of a user stop working, e.g. when the user asks to forget all devices, call `forgetRememberMe(user)` of `SecurityAuthenticator`.
+To make every remember me of a user stop working, e.g. when the user asks to forget all devices, call `forgetRememberMe(user)` of `SecurityAuthenticator`, or `forgetRememberMe()` of the `#{security}` bean for the logged-in user.
 A session which is logged in already stays logged in; to log out every session as well, change the password: with `@SecurityConfig(refreshLoginOnUserChange)`, `true` by default, that logs them out on their next request, see [Logged-in sessions](#logged-in-sessions).
 A password reset forgets every remember me by itself, and a password change by `changePassword` every one except the one of the current device.
 When your application changes the password hash by itself, call `forgetRememberMe(user)` as well: a session which is logged out because of the new password hash would else log in again by its remember me cookie.
 
-OmniSecurity does this by the `@RememberMe` of Jakarta Security, and provides its `RememberMeIdentityStore`: your application must not have its own.
+OmniSecurity does this by the `@RememberMe` of Jakarta Security, and provides its `RememberMeIdentityStore`.
+Your application must not have its own, else its deployment fails.
 The cookie is `JREMEMBERMEID`, `HttpOnly`, and `Secure` on a secure request.
 Behind a proxy which terminates TLS, configure the server to take the forwarded protocol, else the cookie goes out without `Secure`.
 Jakarta Security offers no `SameSite` for it, so the default of the browser applies.
@@ -456,6 +464,17 @@ Jakarta Security offers no `SameSite` for it, so the default of the browser appl
 <h:commandButton value="Login" action="#{security.login(loginForm.email, loginForm.password, loginForm.rememberMe)}">
     <f:ajax execute="@form" render=":messages" />
 </h:commandButton>
+```
+
+`forgetRememberMe` of the `#{security}` bean lets the logged-in user forget all devices, the current one included.
+It shows no message, and throws an exception when nobody is logged in.
+
+```xml
+<h:form>
+    <h:commandButton value="Forget all devices" action="#{security.forgetRememberMe}">
+        <f:ajax />
+    </h:commandButton>
+</h:form>
 ```
 
 </details>
@@ -562,10 +581,10 @@ It reports the violation on the password property.
 @SecurePassword.Context(words = { "email", "name" })
 public class SignUpForm {
 
-    @NotNull @Email
+    @NotBlank @Email
     private String email;
 
-    @NotNull
+    @NotBlank
     private String name;
 
     @NotNull @SecurePassword
@@ -1149,7 +1168,8 @@ The types are in the enum [`SecurityOAuthProviderType`](src/main/java/org/omnifa
             clientSecret = "${config:google.secret}"),
         @SecurityOAuthProvider(
             type = CUSTOM, name = "acme",
-            clientId = "${config:acme.id}", clientSecret = "${config:acme.secret}",
+            clientId = "${config:acme.id}",
+            clientSecret = "${config:acme.secret}",
             authorizationURL = "https://acme.example/authorize",
             tokenURL = "https://acme.example/token",
             userInfoURL = "https://acme.example/userinfo")
@@ -1177,7 +1197,7 @@ For any other user info, provide a CDI bean of [`SecurityOAuthUserFinder`](src/m
 #### Store the logins
 
 Provide a CDI bean of [`SecurityExternalLoginStore`](src/main/java/org/omnifaces/security/SecurityExternalLoginStore.java), which links a login by a provider to a user.
-Its javadoc has the table, the JPA entity and the JPA service.
+Its javadoc shows the recommended table, JPA entity and JPA based implementation.
 A user is found by the ID at the provider, never by the email, because an email can change or be given to another person.
 
 When nobody is linked to the login yet, this happens:
@@ -1435,7 +1455,7 @@ public class ProvidersResource {
 
 ### MFA
 
-A user can protect its login by a second step: a 6-digit code of an authenticator app, such as [Google Authenticator](https://support.google.com/accounts/answer/1066447), by TOTP, time-based one-time password (RFC 6238).
+A user can protect its login by a second step: a 6-digit code of an authenticator app, such as [Google Authenticator](https://support.google.com/accounts/answer/1066447), by TOTP, time-based one-time password ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)).
 A login by password, magic link or provider then asks for a code.
 Ten recovery codes stand in for the app when the phone is lost, each once.
 
@@ -1444,10 +1464,10 @@ Your application supports MFA once it has all of these; there is no single setti
 1. the columns of the secret and the last used time step in the user table, and `getTotpSecret` of your user entity;
 2. `createTotpSecret`, `updateTotpTimeStep` and `deleteTotpSecret` of your user service;
 3. a `SecurityTokenStore`, for the recovery codes;
-4. a key, by `@SecurityConfig(totpSecretKey)`;
+4. an application-wide key, by `@SecurityConfig(totpSecretKey)`;
 5. the page of `@SecurityConfig(mfaPage)`, which asks for the code, and a page where a user turns MFA on.
 
-Each user then [turns it on](#turn-mfa-on-and-off) for their own login, by scanning a QR code and entering the first code.
+Each user then has the option to [turn it on](#turn-mfa-on-and-off), by scanning a QR code and entering the first code.
 When you [require MFA](#require-mfa), a user must do so at the next login.
 When a part of 1 to 4 is missing, turning it on fails with an exception, and the login of the user stays without MFA; a user who must have MFA then cannot log in.
 Only a missing `deleteTotpSecret` shows later: when the user turns MFA off, or when turning it on fails halfway, which then leaves the secret stored.
@@ -1456,7 +1476,7 @@ Part 5 is not checked: without a page which asks for the code, a user with MFA c
 #### Store the secret
 
 Add the columns of the secret and the last used time step to your user table, and let your user entity implement `getTotpSecret`; the javadoc of [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) describes them.
-Let your user service implement `createTotpSecret`, `updateTotpTimeStep` and `deleteTotpSecret`; the javadoc of [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) shows the recommended JPA service.
+Let your user service implement `createTotpSecret`, `updateTotpTimeStep` and `deleteTotpSecret`; the javadoc of [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) shows the recommended JPA based implementation.
 `updateTotpTimeStep` makes a code work once, so it must compare and change the time step by one `UPDATE`.
 `createTotpSecret` must not replace a secret, also when two requests turn MFA on at the same time.
 The recovery codes need a `SecurityTokenStore`, as remember me does; it only gets their hashes.
@@ -1474,6 +1494,19 @@ MFA needs a key for that: 32 random bytes as Base64, e.g. of `openssl rand -base
 
 Keep the key out of the database and the source code, and make a backup of it.
 With another key, the stored secrets cannot be decrypted any more: a code of the authenticator app then fails with an exception, and only recovery codes work.
+
+When the key is lost or leaked, reset MFA for all users: clear their secrets and delete their recovery codes, together with the change of the key.
+With the recommended tables, and `users` and `login_token` as their names:
+
+```sql
+UPDATE users SET totp_secret = NULL;
+DELETE FROM login_token WHERE type = 'RECOVERY_CODE';
+```
+
+Do this while the application is down, so that no second-level cache keeps the old secrets.
+Each user who had MFA is then logged out, logs in without a code, and can turn MFA on again with a new QR code.
+Until then, the password alone is enough, also for an attacker who knows it, so tell your users.
+A user who must have MFA sets it up again at the next login.
 
 #### Ask for the code
 
@@ -1599,6 +1632,9 @@ On a page for logged-in users, let the user turn MFA on and off for their own lo
 The setup has a `uri` to scan and a `secret` to type.
 Show the `uri` as QR code: in Faces by `<o:qrCode>` of [OmniFaces](https://omnifaces.org) 5.6 or newer, elsewhere by its `QrCodes.toSvg`, or by any other library in the page or on the server.
 Never send it to a web service which draws QR codes, because it holds the secret.
+Do not keep the `uri` or the `secret` in the session either, also not by a `@SessionScoped` or `@ViewScoped` bean.
+OmniSecurity removes its own copy from the session once MFA is on, but yours would stay there, unencrypted.
+Whoever can read the sessions, e.g. where the server stores them on disk or shares them in a cluster, could then make valid codes.
 
 The recovery codes show once, in the response of the request which made them.
 That response, and each with the secret, gets `Cache-Control: no-store`.
@@ -1642,9 +1678,12 @@ Do not draw the QR code by `<p:barcode type="qr">` of PrimeFaces: it keeps the `
             </h:commandButton>
         </ui:fragment>
     </h:form>
-    <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
-        <code>#{recoveryCode}</code>
-    </ui:repeat>
+    <ui:fragment rendered="#{not empty security.recoveryCodes}">
+        <p>Store these recovery codes in a safe place. Each works once when you do not have your phone. They are not shown again.</p>
+        <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
+            <code>#{recoveryCode}</code><br />
+        </ui:repeat>
+    </ui:fragment>
 </h:panelGroup>
 <h:messages id="messages" />
 ```
@@ -1782,9 +1821,12 @@ The user is then logged in, and sees the recovery codes; the last button goes to
         </h:form>
     </c:if>
     <h:form rendered="#{not empty security.recoveryCodes or not empty security.user}">
-        <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
-            <code>#{recoveryCode}</code>
-        </ui:repeat>
+        <ui:fragment rendered="#{not empty security.recoveryCodes}">
+            <p>Store these recovery codes in a safe place. Each works once when you do not have your phone. They are not shown again.</p>
+            <ui:repeat value="#{security.recoveryCodes}" var="recoveryCode">
+                <code>#{recoveryCode}</code><br />
+            </ui:repeat>
+        </ui:fragment>
         <h:commandButton value="Continue" action="#{security.redirectAfterLogin}">
             <f:ajax execute="@form" render="@none" />
         </h:commandButton>

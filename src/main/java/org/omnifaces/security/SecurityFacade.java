@@ -52,6 +52,8 @@ import org.omnifaces.security.internal.UnverifiedLogin;
 @RequestScoped
 public class SecurityFacade {
 
+    private static final String FORGET_NOT_LOGGED_IN = "Forgetting remember me needs a logged-in user.";
+
     @Inject
     private SecurityAuthenticator authenticator;
 
@@ -166,6 +168,16 @@ public class SecurityFacade {
         else {
             addFailureMessage(settings().getPasswordChangeFailedMessage());
         }
+    }
+
+    /**
+     * Forgets every login with remember me of the logged-in user, on all devices, the current one included, see
+     * {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}. Each session which is logged in already stays logged in. It adds no message.
+     *
+     * @throws IllegalStateException When no user is logged in, or when the application has no {@link SecurityTokenStore}.
+     */
+    public void forgetRememberMe() {
+        authenticator.forgetRememberMe(authenticator.getUser().orElseThrow(() -> new IllegalStateException(FORGET_NOT_LOGGED_IN)));
     }
 
     /**

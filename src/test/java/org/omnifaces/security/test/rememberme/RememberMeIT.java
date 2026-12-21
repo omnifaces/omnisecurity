@@ -52,6 +52,7 @@ public class RememberMeIT extends OmniSecurityIT {
     private static final String WHOAMI = "user/whoami";
     private static final String ALICE_IN_ROLE = ALICE + " true";
     private static final String TOKENS = "tokens";
+    private static final String DEVICES_PAGE = "devices.xhtml";
     private static final long MAX_AGE_TOLERANCE_SECONDS = 60;
     private static final String PAST_GRACE = "PT1H";
     private static final int PARALLEL_REQUESTS = 5;
@@ -284,6 +285,29 @@ public class RememberMeIT extends OmniSecurityIT {
         assertEquals(0, tokens());
         assertNotLoggedInBy(firstToken);
         assertNotLoggedInBy(secondToken);
+    }
+
+    @Test
+    void facesForgetRememberMeDeletesTokensOfAllDevicesAndKeepsSession() {
+        login(true);
+        var firstToken = cookies().get(REMEMBER_ME_COOKIE);
+        newBrowser();
+        login(true);
+        var secondToken = cookies().get(REMEMBER_ME_COOKIE);
+        assertEquals(200, submit(DEVICES_PAGE, Map.of(), "forget").statusCode());
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+        assertEquals(0, tokens());
+        assertNotLoggedInBy(firstToken);
+        assertNotLoggedInBy(secondToken);
+    }
+
+    @Test
+    void facesForgetRememberMeNeedsLoggedInUser() {
+        login(true);
+        var tokens = tokens();
+        newBrowser();
+        assertEquals(500, submit(DEVICES_PAGE, Map.of(), "forget").statusCode());
+        assertEquals(tokens, tokens());
     }
 
     @Test
