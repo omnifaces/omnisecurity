@@ -35,10 +35,10 @@ import org.omnifaces.security.SecurityUser;
 /**
  * Keeps the login of the intercepted mechanism in the session, and logs in by it on every request of that session. With
  * {@link SecuritySettings#isRefreshLoginOnUserChange()}, it finds the user again: it logs in with the current groups, or logs out when the user is gone, has
- * another password hash or TOTP secret, has an email which is no longer verified while verification is required, or must have MFA and has none. It never
- * registers the session with the container, so that the groups come from the user and not from the memory of the container, and a refresh never makes the
- * container change the session ID of requests which are underway. It runs before {@code RememberMe}, so that a request of a logged-in session does not use the
- * remember me cookie. A logout ends the login of the session.
+ * another password hash or TOTP secret, has an email which is no longer verified while verification is required, or must have MFA and has none; that last
+ * reason does not apply to a user whom the application itself verified. It never registers the session with the container, so that the groups come from the
+ * user and not from the memory of the container, and a refresh never makes the container change the session ID of requests which are underway. It runs before
+ * {@code RememberMe}, so that a request of a logged-in session does not use the remember me cookie. A logout ends the login of the session.
  */
 @Interceptor
 @SessionLogin
@@ -54,7 +54,7 @@ class SessionLoginInterceptor implements Serializable {
     private static final String VALIDATE_REQUEST = "validateRequest";
     private static final String CLEAN_SUBJECT = "cleanSubject";
     private static final String KEY = SessionLoginInterceptor.class.getName();
-    private static final String STAMP_KEY = KEY + ".STAMP";
+    private static final String DECISION_KEY = KEY + ".DECISION";
     private static final String STAMP_FORMAT = "%s\n%s";
     private static final String NONE = "";
     private static final String USER_NOT_FOUND = "No user by caller name %s after login, so the login is not kept in the session."
@@ -62,8 +62,19 @@ class SessionLoginInterceptor implements Serializable {
 
     /**
      * The login which the session keeps.
+     *
+     * @param callerName The caller name of the user.
+     * @param groups The groups of the user at login.
+     * @param stamp The stamp of the user, see {@link #stampOf(SecurityUser)}.
+     * @param byApplication Whether the application itself verified the user, so that the login needs no MFA.
      */
-    record Login(String callerName, Set<String> groups, String stamp) implements Serializable {
+    record Login(String callerName, Set<String> groups, String stamp, boolean byApplication) implements Serializable {
+    }
+
+    /**
+     * What decided the login of a request, until the session keeps it: the stamp of the user, and whether the application itself verified the user.
+     */
+    private record Decision(String stamp, boolean byApplication) {
     }
 
     @Inject
@@ -118,9 +129,9 @@ class SessionLoginInterceptor implements Serializable {
             return;
         }
 
-        var stamp = request.getAttribute(STAMP_KEY) instanceof String decided ? decided : stampOf(user);
-        request.removeAttribute(STAMP_KEY);
-        request.getSession().setAttribute(KEY, new Login(callerName, Set.copyOf(user.getCallerGroups()), stamp));
+        var decision = request.getAttribute(DECISION_KEY) instanceof Decision decided ? decided : new Decision(stampOf(user), false);
+        request.removeAttribute(DECISION_KEY);
+        request.getSession().setAttribute(KEY, new Login(callerName, Set.copyOf(user.getCallerGroups()), decision.stamp(), decision.byApplication()));
     }
 
     /**
@@ -128,13 +139,22 @@ class SessionLoginInterceptor implements Serializable {
      * before the login is kept, the session is logged out on its next request.
      */
     static void stampBy(HttpServletRequest request, SecurityUser user) {
-        request.setAttribute(STAMP_KEY, stampOf(user));
+        request.setAttribute(DECISION_KEY, new Decision(stampOf(user), false));
+    }
+
+    /**
+     * Does what {@link #stampBy(HttpServletRequest, SecurityUser)} does for a user whom the application itself verified: the session then keeps the login also
+     * when the user must have MFA and has none.
+     */
+    static void stampByApplication(HttpServletRequest request, SecurityUser user) {
+        request.setAttribute(DECISION_KEY, new Decision(stampOf(user), true));
     }
 
     /**
      * Returns the groups to log in with by the given login of the session of the given request: those of the login, or with
      * {@link SecuritySettings#isRefreshLoginOnUserChange()} the current ones of its user. Returns {@code null} when it logs out, because its user is gone, has
-     * another password hash or TOTP secret, has an email which is no longer verified, or must have MFA and has none.
+     * another password hash or TOTP secret, has an email which is no longer verified, or must have MFA and has none unless the application itself verified the
+     * user.
      */
     private Set<String> restore(HttpServletRequest request, Login login) {
         if (!SecuritySettings.of(request.getServletContext()).isRefreshLoginOnUserChange()) {
@@ -143,7 +163,7 @@ class SessionLoginInterceptor implements Serializable {
 
         var user = userStores.get().findByCallerName(login.callerName()).orElse(null);
 
-        if (user == null || !isCurrent(request, user) || UnverifiedLogin.refuses(request, user) || PendingLogin.needsSetup(user)) {
+        if (user == null || !isCurrent(request, user) || UnverifiedLogin.refuses(request, user) || PendingLogin.needsSetup(user) && !login.byApplication()) {
             var session = request.getSession(false);
 
             if (session != null) {
@@ -164,7 +184,7 @@ class SessionLoginInterceptor implements Serializable {
         var session = request.getSession(false);
 
         if (session != null && session.getAttribute(KEY) instanceof Login login) {
-            session.setAttribute(KEY, new Login(login.callerName(), login.groups(), stampOf(passwordHash, totpSecret)));
+            session.setAttribute(KEY, new Login(login.callerName(), login.groups(), stampOf(passwordHash, totpSecret), login.byApplication()));
         }
 
         Sessions.changeIdIfAny(request);

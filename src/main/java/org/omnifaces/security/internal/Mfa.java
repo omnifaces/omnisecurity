@@ -83,7 +83,8 @@ public class Mfa {
     }
 
     /**
-     * Returns the given user of the first step of a login, unless its login needs a second step: then it starts a {@link PendingLogin}, and returns empty.
+     * Returns the given user of the first step of a login, unless its login needs a second step: then it starts a {@link PendingLogin}, and returns empty. It
+     * also returns empty when {@link PendingLogin#refuses(SecurityUser)} the user.
      *
      * @param request The request which logs in.
      * @param user The user whom the first step verified, if any.
@@ -97,6 +98,10 @@ public class Mfa {
 
         // Checking the password takes a while, and may replace its hash, so the user is decided on as stored now.
         var current = userStores.get().findByCallerName(user.get().getCallerName()).orElse(user.get());
+
+        if (PendingLogin.refuses(current)) {
+            return Optional.empty();
+        }
 
         if (PendingLogin.isNeeded(current)) {
             PendingLogin.start(request, current, rememberMe, SecuritySettings.of(request.getServletContext()).getMfaMaxAge());
@@ -162,7 +167,10 @@ public class Mfa {
      */
     private Optional<SecurityUser> findUser(HttpServletRequest request, PendingLogin pending) {
         var user = userStores.get().findByCallerName(pending.callerName())
-            .filter(found -> pending.stamp().equals(SessionLoginInterceptor.stampOf(found)) && !UnverifiedLogin.refuses(request, found));
+            .filter(
+                found -> pending.stamp().equals(SessionLoginInterceptor.stampOf(found)) && !UnverifiedLogin.refuses(request, found)
+                    && !PendingLogin.refuses(found)
+            );
 
         if (user.isEmpty()) {
             PendingLogin.forget(request);

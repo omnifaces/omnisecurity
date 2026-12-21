@@ -17,8 +17,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.omnifaces.security.SecurityUser;
 
 /**
- * Refuses a login of a user whose email is not verified, when {@link SecuritySettings#isEmailVerificationRequired()}: by password, by magic link, by a provider
- * and by remember me. Marks a request in which a password login failed only because of that: the password matched.
+ * Refuses a login of a user whose email is not verified, when {@link SecuritySettings#isEmailVerificationRequired()}: by password, by magic link, by a
+ * provider, by a check of the application and by remember me. Marks a request in which a password login failed only because of that: the password matched.
  */
 public final class UnverifiedLogin {
 

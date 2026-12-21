@@ -34,6 +34,9 @@ public class User implements SecurityUser {
     /** The group whose users must have MFA. */
     public static final String MFA_GROUP = "MFA";
 
+    /** The group whose users may not set up MFA at login. */
+    public static final String NO_MFA_SETUP_GROUP = "NO_MFA_SETUP";
+
     @Id
     @GeneratedValue
     private Long id;
@@ -105,6 +108,11 @@ public class User implements SecurityUser {
     @Override
     public boolean isMfaRequired() {
         return callerGroups.contains(MFA_GROUP);
+    }
+
+    @Override
+    public boolean isMfaSetupAllowedAtLogin() {
+        return !callerGroups.contains(NO_MFA_SETUP_GROUP);
     }
 
     @Override

@@ -31,6 +31,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
   - [Password reset](#password-reset)
   - [Magic link](#magic-link)
   - [Login by a provider](#login-by-a-provider)
+  - [Login by your own check](#login-by-your-own-check)
   - [MFA](#mfa)
   - [Rate limits](#rate-limits)
 - [Server configuration](#server-configuration)
@@ -49,7 +50,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | Application | Uses | Purpose |
 |---|---|---|
 | Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset, magic link, provider and MFA settings; optional |
-| User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash; for MFA also the secret, and whether it is required |
+| User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller name (unique; the email by default, override it, together with `SecurityUserStore#findByCallerName`, for a name which survives an email change), groups, email, whether the email is verified, password hash; for MFA also the secret, whether it is required, and whether it may be set up at login |
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified; for MFA also change the secret and the last used time step |
 | Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | fully optional: hash and verify passwords by another algorithm than the built-in PBKDF2 |
@@ -61,7 +62,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | Provider user finder | [`SecurityOAuthUserFinder`](src/main/java/org/omnifaces/security/SecurityOAuthUserFinder.java) | fully optional: read the user info of a provider which is no plain JSON object |
 | Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | fully optional: count attempts in a store which every node of a cluster shares, else each node counts in memory |
 | Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, forget remember me, email verification, password reset, magic links, login by a provider, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
-| Without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links, login by a provider, MFA; for servlets, REST and filters |
+| Without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | log in and out, change the password, remember me, email verification, password reset, magic links, login by a provider or by your own check, MFA; for servlets, REST and filters |
 
 ## Usage
 
@@ -414,6 +415,7 @@ The constraint runs as any other of Bean Validation:
 Every request of a logged-in session finds the user again by `findByCallerName` of your user service.
 So a change of the groups of a user applies from the next request of each of its sessions, on every device.
 And a session is logged out on its next request when its user is gone, has another password hash or MFA secret, has an email which is no longer verified while that is required, or must have MFA and has none.
+Only that last reason does not apply to a login by [your own check](#login-by-your-own-check).
 A password change or reset thus logs out the other sessions of the user.
 A change of the email logs out every session of the user, its own included, because the email is the caller name by default: override `getCallerName` of the user entity, and `findByCallerName`, to keep the sessions.
 This costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap.
@@ -683,7 +685,7 @@ On TomEE, the resource must be a CDI bean, e.g. `@RequestScoped`, else it valida
 
 ### Email verification
 
-A user whose email is not verified cannot log in, see `isEmailVerified()` of `SecurityUser`: not by password, not by magic link, and not by remember me.
+A user whose email is not verified cannot log in, see `isEmailVerified()` of `SecurityUser`: not by password, not by magic link, not by a provider, not by your own check, and not by remember me.
 Someone who signs up with the email of another person thus cannot log in, as long as that person does not verify the email.
 On the verification page, ask therefore only whoever signed up to verify, e.g. "Did you sign up? Then verify your email. Else ignore this link."
 Only when the password matches, the `#{security}` bean shows `emailNotVerifiedMessage` instead of `loginFailedMessage`, so the message tells nothing to whoever does not know the password.
@@ -1453,10 +1455,100 @@ public class ProvidersResource {
 
 </details>
 
+### Login by your own check
+
+Your application can verify a user by itself, e.g. by a passkey, a client certificate or an old single sign-on, and let OmniSecurity do the rest of the login.
+Pass the user to `loginVerifiedUser(user, rememberMe)` of the injected [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java), or to `loginVerifiedUserAndRedirect(user, rememberMe)`, which also returns to the page which asked for login.
+They change the session ID, support remember me, and refuse a user who is gone, or whose email is not verified while that is required.
+They ask for no second step: your check stands for the whole login, also for a user who has [MFA](#mfa).
+
+**These methods trust you: they log in whichever user you pass, and check no password and no code.**
+Call them only right after your own check, when it is as strong as the whole login must be, and with the user whom that check proved, never with one whom a request parameter names.
+That is why the `#{security}` bean does not have them: call them from a bean of your own.
+They count for no [rate limit](#rate-limits), so limit the attempts of your own check.
+
+#### Passkeys
+
+OmniSecurity does not verify passkeys itself.
+Use a library for that, such as [WebAuthn4J](https://github.com/webauthn4j/webauthn4j), and log in the user whom it verified:
+
+1. While a user is logged in, a script on the page registers a passkey by `navigator.credentials.create()`, with a random challenge.
+   Ask for `residentKey: "required"`, so that the login page needs no email, and for `userVerification: "required"`, so that the device asks for a fingerprint, face or PIN.
+   Let the library verify the answer, and then store the public key and the credential ID with the user.
+2. On the login page, a script asks the browser to sign a new random challenge by `navigator.credentials.get()`, also with `userVerification: "required"`, and posts the answer.
+   Keep each challenge in the session, and let it work once.
+3. Let the library verify the answer against the challenge, the origin of your application and the stored public key, and require that the device verified the user.
+4. The credential ID tells which user it is: log that one in.
+
+```java
+@WebServlet("/login/passkey")
+public class PasskeyLoginServlet extends HttpServlet {
+
+    @Inject
+    private PasskeyService passkeyService; // Of your application: does step 3 and 4.
+
+    @Inject
+    private SecurityAuthenticator authenticator;
+
+    @Override
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        var user = passkeyService.verify(request); // An empty Optional when the answer is not valid.
+
+        if (user.isEmpty() || !authenticator.loginVerifiedUserAndRedirect(user.get(), false)) {
+            response.sendError(HttpServletResponse.SC_UNAUTHORIZED);
+        }
+    }
+}
+```
+
+This servlet redirects, so let the script post the answer by a form.
+When the script calls `fetch`, use `loginVerifiedUser`, which returns the `AuthenticationStatus` as `login` does.
+
+Such a passkey is two factors by itself: the device, and the fingerprint, face or PIN.
+That is why step 3 must require that the device verified the user.
+
+#### Your own check and required MFA
+
+This matters only when you also [require MFA](#require-mfa).
+
+A user who must have MFA, and has no authenticator app, normally sets one up at the next login, after the password.
+Until then, whoever has the password can do that with an app of their own.
+For most users, that ends once they set up the app.
+But a user who logs in by a passkey never needs an app, so for that user it would never end, and the passkey would protect nothing.
+
+Close that by `isMfaSetupAllowedAtLogin()` of your user entity: return `false` for a user who has a passkey.
+
+```java
+@OneToMany(mappedBy = "user", fetch = FetchType.EAGER)
+private Set<Passkey> passkeys; // Of your application.
+
+@Override
+public boolean isMfaSetupAllowedAtLogin() {
+    return passkeys.isEmpty();
+}
+```
+
+OmniSecurity calls it outside the transaction of your user service, so what it reads must be loaded already: that is why the collection is eager here.
+
+This is what a login by password, magic link or provider then does for a user who must have MFA:
+
+| The user has | `isMfaSetupAllowedAtLogin()` | Login by password, magic link or provider |
+|---|---|---|
+| an authenticator app | has no effect | asks for the code |
+| no app and no passkey | `true`, the default | asks to set up an app |
+| no app, but a passkey | `false` | fails, as with a wrong password: the user must use the passkey |
+
+Do not let `isMfaRequired()` return `false` for a user who has a passkey: a login by password would then need no second step at all.
+
+When a user without an app loses the passkey, let an administrator check who it is, and delete the passkey: the user then sets up an app at the next login.
+To prevent that, let the user add an app on a page for logged-in users, see [Turn MFA on and off](#turn-mfa-on-and-off).
+The Faces example there hides it from a user who must have MFA, so leave out `not security.user.mfaRequired`.
+A user who must have MFA and has no app gets no remember me, also when you ask for it.
+
 ### MFA
 
 A user can protect its login by a second step: a 6-digit code of an authenticator app, such as [Google Authenticator](https://support.google.com/accounts/answer/1066447), by TOTP, time-based one-time password ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)).
-A login by password, magic link or provider then asks for a code.
+A login by password, magic link or provider then asks for a code; a login by [your own check](#login-by-your-own-check) does not.
 Ten recovery codes stand in for the app when the phone is lost, each once.
 
 Your application supports MFA once it has all of these; there is no single setting which enables it:
@@ -1641,11 +1733,11 @@ That response, and each with the secret, gets `Cache-Control: no-store`.
 A servlet or REST endpoint calls `getTotpSetup()`, `enableMfa` and `replaceRecoveryCodes` before it writes the response.
 Turning MFA on needs the current password, so that a stolen session cannot lock out the user; a user without a password leaves it empty.
 To move to another phone, the user turns MFA off and on again.
-A user who must have MFA is logged out by turning it off, and sets up the new phone at the next login.
+A user who must have MFA is logged out by turning it off, and sets up the new phone at the next login; a login by [your own check](#login-by-your-own-check) stays.
 
 Turning MFA on or off logs out the other sessions of the user, see [Logged-in sessions](#logged-in-sessions).
 Turning it on also forgets every other remember me.
-A login by remember me cookie asks for no code, because the cookie only comes with a login by code, or is the one of the device on which the user turned MFA on.
+A login by remember me cookie asks for no code, because the cookie only comes with a login by code or by [your own check](#login-by-your-own-check), or is the one of the device on which the user turned MFA on.
 NIST SP 800-63B-4 advises a full login at least every 24 hours for two factors, so leave remember me out when you want to follow that.
 A password reset leaves MFA on, and neither the reset nor the email verification logs in a user with MFA, whatever `@SecurityConfig(passwordResetAutoLogin)` and `@SecurityConfig(emailVerificationAutoLogin)` say.
 When a user lost both the phone and the recovery codes, let an administrator check who it is, and delete the secret.
@@ -1836,7 +1928,10 @@ The user is then logged in, and sees the recovery codes; the last button goes to
 ```
 
 Until then, whoever has the password of such a user can set up an authenticator app of their own.
-When MFA becomes required for a user who is logged in without it, its sessions end on their next request with `@SecurityConfig(refreshLoginOnUserChange)`, `true` by default, and its remember me stops working.
+For a user whom your application verifies by itself, e.g. by a passkey, prevent that by `isMfaSetupAllowedAtLogin()`, see [Your own check and required MFA](#your-own-check-and-required-mfa).
+When MFA becomes required for a user who has none, its remember me stops working.
+Its sessions end on their next request as well, unless `@SecurityConfig(refreshLoginOnUserChange)` is `false`.
+A session of a login by your own check stays.
 
 Without Faces, the `MfaServlet` of [Ask for the code](#ask-for-the-code) and the `MfaResource` of [Turn MFA on and off](#turn-mfa-on-and-off) offer this setup as well.
 
@@ -1868,7 +1963,7 @@ A refusal by the latter looks like a wrong password, and for a link nothing is s
 When a limit refuses an attempt, the `#{security}` bean shows `tooManyAttemptsMessage`.
 Without Faces, `login` and `loginByCode` return `SEND_FAILURE` as for a wrong password or code, `changePassword` and `disableMfa` return `false`, `enableMfa` and `replaceRecoveryCodes` return an empty list, and the `send...` methods return `false`.
 `isRateLimited()` of `SecurityAuthenticator` then returns `true`, e.g. to answer a REST client with status 429.
-The limit per email refuses only the password login: a login by remember me, by magic link or by a provider goes on, so whoever exhausts it cannot lock the user out.
+The limit per email refuses only the password login: a login by remember me, by magic link, by a provider or by your own check goes on, so whoever exhausts it cannot lock the user out.
 The links have a limit of their own, so the sending of links cannot block the password login, nor the other way round.
 
 The IP address of the client is `getRemoteAddr()` of the request.

@@ -94,6 +94,13 @@ record PendingLogin(String callerName, boolean rememberMe, boolean setup, String
     }
 
     /**
+     * Returns whether a login of the given user is refused after its first step: it must have MFA and has none, and may not set it up at login.
+     */
+    static boolean refuses(SecurityUser user) {
+        return needsSetup(user) && !user.isMfaSetupAllowedAtLogin();
+    }
+
+    /**
      * Returns whether the given user must have MFA, and has none.
      */
     static boolean needsSetup(SecurityUser user) {

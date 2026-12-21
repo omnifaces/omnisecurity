@@ -21,18 +21,24 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.omnifaces.security.SecurityAuthenticator;
+import org.omnifaces.security.test.app.UserService;
 
 /**
  * Logs in, sends a magic link, logs in by a magic link, changes the password, sends a password reset link, resets the password, or turns MFA on and off and
  * logs in by its code, by {@link SecurityAuthenticator}, and prints the outcome; or sets the {@link Limits#getClient()}.
  */
-@WebServlet({ "/login", "/send", "/use", "/changepassword", "/sendreset", "/reset", "/setup", "/enable", "/code", "/disable", "/provider", "/limits" })
+@WebServlet(
+    { "/login", "/send", "/use", "/changepassword", "/sendreset", "/reset", "/setup", "/enable", "/code", "/disable", "/provider", "/verified", "/limits" }
+)
 public class AccountServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
 
     @Inject
     private SecurityAuthenticator authenticator;
+
+    @Inject
+    private UserService userService;
 
     @Inject
     private Limits limits;
@@ -53,6 +59,8 @@ public class AccountServlet extends HttpServlet {
             case "/code" -> writer.print(authenticator.loginByCode(request.getParameter("code")).name());
             case "/disable" -> writer.print(authenticator.disableMfa(request.getParameter("code")));
             case "/provider" -> writer.print(authenticator.createProviderLoginURI("custom", false));
+            case "/verified" ->
+                writer.print(authenticator.loginVerifiedUser(userService.findByEmail(request.getParameter("email")).orElseThrow(), false).name());
             case "/limits" -> limits.setClient(request.getParameter("client"));
             default -> throw new IllegalArgumentException(request.getServletPath());
         }

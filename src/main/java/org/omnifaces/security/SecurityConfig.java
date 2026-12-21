@@ -135,13 +135,14 @@ public @interface SecurityConfig {
      * Returns whether every request of a logged-in session finds the user again, by {@link SecurityUserStore#findByCallerName(String)}: {@code true} or
      * {@code false}, checked when the application starts unless it has {@code #{...}}. When {@code true}, the default, a change of the groups of a user applies
      * from the next request of each of its sessions, and a session is logged out on its next request when its user is gone, has another password hash or MFA
-     * secret, has an email which is no longer verified while {@link #emailVerificationRequired()}, or must have MFA and has none. So a password change or reset
-     * logs out the other sessions of the user. That costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it
-     * cheap; in a cluster, use a cache which every node sees changed, else a session on another node sees a change only once its cache entry expires. The
-     * password hash changes also when a login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the user are then logged
-     * out as well. The caller name changes with the email by default, see {@link SecurityUser#getCallerName()}: every session of the user, its own included, is
-     * then logged out. When {@code false}, a session keeps the groups of its login until it is logged out or expires. A {@code #{...}} in it is evaluated on
-     * every request of a logged-in session.
+     * secret, has an email which is no longer verified while {@link #emailVerificationRequired()}, or must have MFA and has none; that last reason does not
+     * apply to a login by {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. So a password change or reset logs out the other sessions of
+     * the user. That costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap; in a cluster, use a cache
+     * which every node sees changed, else a session on another node sees a change only once its cache entry expires. The password hash changes also when a
+     * login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the user are then logged out as well. The caller name
+     * changes with the email by default, see {@link SecurityUser#getCallerName()}: every session of the user, its own included, is then logged out. When
+     * {@code false}, a session keeps the groups of its login until it is logged out or expires. A {@code #{...}} in it is evaluated on every request of a
+     * logged-in session.
      *
      * @return Whether every request of a logged-in session finds the user again.
      * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
@@ -195,10 +196,10 @@ public @interface SecurityConfig {
      * also by the email of the user it finds, so that every spelling which the {@link SecurityUserStore} finds for one user counts together; the latter refuses
      * as a wrong password does, so that it tells nothing about whether an email is registered. Unknown emails count as well; only a well-formed email gets a
      * counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox count together, e.g. {@code john+shop@example.com}
-     * as {@code john@example.com}; the user is still found by the exact email. It refuses only the password login: a login by remember me, by magic link or by
-     * a provider goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the {@link #tooManyAttemptsMessage()};
-     * {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password. A {@code #{...}} in it is evaluated
-     * on every attempt.
+     * as {@code john@example.com}; the user is still found by the exact email. It refuses only the password login: a login by remember me, by magic link, by a
+     * provider or by a check of the application goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the
+     * {@link #tooManyAttemptsMessage()}; {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password. A
+     * {@code #{...}} in it is evaluated on every attempt.
      *
      * @return The most password logins per email within a time window.
      */
@@ -286,10 +287,11 @@ public @interface SecurityConfig {
      * Returns whether a login needs a verified email, see {@link SecurityUser#isEmailVerified()}: {@code true} or {@code false}, checked when the application
      * starts unless it has {@code #{...}}. When {@code true}, the default, a user whose email is not verified cannot log in: a password login fails, also when
      * the password matches, and only then the {@code security} bean shows the {@link #emailNotVerifiedMessage()} instead of the {@link #loginFailedMessage()};
-     * such a user gets no magic link, and a login by magic link, by a provider or by remember me fails. Someone who signs up with the email of another person
-     * thus cannot log in, as long as that person does not verify the email. With {@link #refreshLoginOnUserChange()}, a logged-in session of a user whose email
-     * is no longer verified is logged out on its next request. When {@code false}, the application decides what a user whose email is not verified may do. A
-     * {@code #{...}} in it is evaluated on the thread which logs in, and on the thread which calls {@link SecurityAuthenticator#sendMagicLink(String)}.
+     * such a user gets no magic link, and a login by magic link, by a provider, by a check of the application or by remember me fails. Someone who signs up
+     * with the email of another person thus cannot log in, as long as that person does not verify the email. With {@link #refreshLoginOnUserChange()}, a
+     * logged-in session of a user whose email is no longer verified is logged out on its next request. When {@code false}, the application decides what a user
+     * whose email is not verified may do. A {@code #{...}} in it is evaluated on the thread which logs in, and on the thread which calls
+     * {@link SecurityAuthenticator#sendMagicLink(String)}.
      *
      * @return Whether a login needs a verified email.
      * @implNote This is a string instead of a boolean, so that it can hold an EL expression.

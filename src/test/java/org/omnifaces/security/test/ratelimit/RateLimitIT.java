@@ -59,6 +59,7 @@ public class RateLimitIT extends OmniSecurityIT {
     private static final String SENT_MESSAGE = "When the email is registered, a login link is on its way.";
     private static final String TOO_MANY_ATTEMPTS_MESSAGE = "Too many attempts. Try again later.";
     private static final String CLIENT_RATE_LIMIT = "3/PT1H";
+    private static final String ONE_ATTEMPT = "1/PT1H";
     private static final String NEW_PASSWORD = "new-secret";
     private static final String NO_RECOVERY_CODES = "";
 
@@ -127,6 +128,14 @@ public class RateLimitIT extends OmniSecurityIT {
 
         var body = facesLogin("stranger+other@example.com", WRONG_PASSWORD);
         assertTrue(body.contains(TOO_MANY_ATTEMPTS_MESSAGE), body);
+    }
+
+    @Test
+    void loginOfVerifiedUserCountsForNoLimit() {
+        post("limits", Map.of("client", ONE_ATTEMPT));
+        login(BEN, PASSWORD);
+        assertEquals(SEND_FAILURE, login(BEN, PASSWORD));
+        assertEquals(SUCCESS, post("verified", Map.of("email", BEN)).body());
     }
 
     @Test
@@ -201,7 +210,7 @@ public class RateLimitIT extends OmniSecurityIT {
     void clientLimitRefusesPasswordResetAndLeavesLinkUsable() {
         assertEquals("true", post("sendreset", Map.of("email", MIA)).body());
         var token = tokenOf(awaitMail(MIA));
-        post("limits", Map.of("client", "1/PT1H"));
+        post("limits", Map.of("client", ONE_ATTEMPT));
         assertEquals(SEND_FAILURE, login(MIA, WRONG_PASSWORD));
         assertEquals("false", reset(token));
 
@@ -270,7 +279,7 @@ public class RateLimitIT extends OmniSecurityIT {
      * Sets a client limit of one and uses it up by a link for an unknown email.
      */
     private void exhaustClientLimit() {
-        post("limits", Map.of("client", "1/PT1H"));
+        post("limits", Map.of("client", ONE_ATTEMPT));
         send("unknown@example.com");
     }
 

@@ -24,6 +24,8 @@ import jakarta.security.enterprise.credential.Credential;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.omnifaces.security.SecurityUser;
+
 /**
  * Logs the caller of the current request in by a credential, logs out, and redirects after login.
  */
@@ -32,6 +34,9 @@ public class Logins {
 
     @Inject
     private SecurityContext securityContext;
+
+    @Inject
+    private UserStores userStores;
 
     @Inject
     private RememberMeStore rememberMeStore;
@@ -88,6 +93,24 @@ public class Logins {
         Sessions.changeIdIfAny(request);
         PendingProviderLink.offer(request);
         return AuthenticationStatus.SUCCESS;
+    }
+
+    /**
+     * Logs in the given user, whom the application verified, as {@link #login(Credential, boolean)} does, with the user as stored now, and without second step.
+     * When the user is gone, or {@link UnverifiedLogin} refuses it, it leaves a login alone. A user who must have MFA and has none gets no remember me, because
+     * {@link RememberMeStore} refuses its cookie.
+     *
+     * @param user The user.
+     * @param rememberMe Whether the login lasts beyond the session.
+     * @return The status, never {@link AuthenticationStatus#NOT_DONE}.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public AuthenticationStatus loginVerifiedUser(SecurityUser user, boolean rememberMe) {
+        var request = CurrentExchange.request();
+        return userStores.get().findByCallerName(user.getCallerName())
+            .filter(stored -> !UnverifiedLogin.refuses(request, stored))
+            .map(stored -> login(new VerifiedUserCredential(stored), rememberMe && !PendingLogin.needsSetup(stored)))
+            .orElse(AuthenticationStatus.SEND_FAILURE);
     }
 
     /**

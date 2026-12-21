@@ -230,10 +230,10 @@ public class SecurityAuthenticator {
      * their next request.
      * <p>
      * It checks only that the new password is not empty: let the application check its strength, e.g. by {@link SecurePassword} on its form, before calling
-     * this. A user without a password, who logs in only by magic link or by a provider, gets {@code false}: let such a user set one by
-     * {@link #sendPasswordReset(String)}. When a store throws, the exception propagates. The store must commit the new password hash by itself, so do not call
-     * it within a transaction of the application: the current session gets the new password hash before the store commits it. It counts as a password login for
-     * {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#loginRateLimit()}; when one refuses it, the current password is not checked.
+     * this. A user without a password gets {@code false}: let such a user set one by {@link #sendPasswordReset(String)}. When a store throws, the exception
+     * propagates. The store must commit the new password hash by itself, so do not call it within a transaction of the application: the current session gets
+     * the new password hash before the store commits it. It counts as a password login for {@link SecurityConfig#clientRateLimit()} and
+     * {@link SecurityConfig#loginRateLimit()}; when one refuses it, the current password is not checked.
      *
      * @param currentPassword The current password as the user typed it, not hashed.
      * @param newPassword The new password as the user typed it, not hashed.
@@ -622,6 +622,51 @@ public class SecurityAuthenticator {
     }
 
     /**
+     * Logs in the given user, whom the application itself verified, e.g. by a passkey, as {@link #login(String, String, boolean)} does, but without second
+     * step: the application vouches for the whole login.
+     * <p>
+     * It checks nothing about the caller: whoever makes the application call it with a user is logged in as that user, also when that user has MFA. So call it
+     * only right after the application verified the caller, by a check which is as strong as the whole login must be, and with the user whom that check proved,
+     * never with one whom a request parameter names.
+     * <p>
+     * It finds the user again by {@link SecurityUserStore#findByCallerName(String)}. When the user is gone, or its email is not verified while
+     * {@link SecurityConfig#emailVerificationRequired()}, it leaves a login alone. It counts for no rate limit: limit the attempts of the check itself.
+     * <p>
+     * A user who must have MFA by {@link SecurityUser#isMfaRequired()} but has none is logged in as well, and stays so for the session, but gets no remember
+     * me, also when it is asked. For such a user, let {@link SecurityUser#isMfaSetupAllowedAtLogin()} return {@code false}: else whoever has its password can
+     * set up an authenticator app at login.
+     *
+     * @param user The user whom the application verified.
+     * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
+     * @return The status, as {@link #login(String, String, boolean)} returns it, but {@link AuthenticationStatus#SEND_FAILURE} only when the user is
+     * {@code null} or gone, when its email is not verified while that is required, or when no mechanism logged it in.
+     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, or when the current thread handles no
+     * request.
+     */
+    public AuthenticationStatus loginVerifiedUser(SecurityUser user, boolean rememberMe) {
+        if (rememberMe) {
+            tokenStores.require();
+        }
+
+        return user == null ? AuthenticationStatus.SEND_FAILURE : logins.loginVerifiedUser(user, rememberMe);
+    }
+
+    /**
+     * Logs in the given user, whom the application itself verified, as {@link #loginVerifiedUser(SecurityUser, boolean)} does, with the same warning, and
+     * redirects as {@link #loginAndRedirect(String, String, boolean)} does.
+     *
+     * @param user The user whom the application verified.
+     * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
+     * @return Whether the response is handled, as {@link #loginAndRedirect(String, String, boolean)} returns it.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, or when the current thread handles no
+     * request.
+     */
+    public boolean loginVerifiedUserAndRedirect(SecurityUser user, boolean rememberMe) throws IOException {
+        return logins.redirectAfter(loginVerifiedUser(user, rememberMe));
+    }
+
+    /**
      * Returns whether a login waits for a code in the current session: its user has MFA, and the password, magic link or login by a provider was valid. Ask for
      * a code then, and call {@link #loginByCode(String)}; {@link #logout()} forgets the login. Nobody is logged in yet.
      *
@@ -633,9 +678,9 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Returns whether a login waits for the setup of MFA in the current session: its user has none, but must have it, see {@link SecurityUser#isMfaRequired()},
-     * and the password, magic link or login by a provider was valid. Offer the setup then, see {@link #getTotpSetup()}; {@link #logout()} forgets the login.
-     * Nobody is logged in yet.
+     * Returns whether a login waits for the setup of MFA in the current session: its user has none, must have it by {@link SecurityUser#isMfaRequired()}, and
+     * may set it up by {@link SecurityUser#isMfaSetupAllowedAtLogin()}, and the password, magic link or login by a provider was valid. Offer the setup then,
+     * see {@link #getTotpSetup()}; {@link #logout()} forgets the login. Nobody is logged in yet.
      *
      * @return Whether a login waits for the setup of MFA in the current session.
      * @throws IllegalStateException When the current thread handles no request.
@@ -760,8 +805,9 @@ public class SecurityAuthenticator {
     /**
      * Turns MFA off for the logged-in user, when the given code is valid: deletes the secret and the recovery codes. The current session stays logged in, with
      * a new session ID; with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on their next request, and also
-     * the current one when {@link SecurityUser#isMfaRequired()}: the next login then asks for a new setup. It is also how a user moves to another phone: turn
-     * MFA off, and on again. It counts for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#mfaRateLimit()}.
+     * the current one when {@link SecurityUser#isMfaRequired()}. The next login then asks for a new setup, when
+     * {@link SecurityUser#isMfaSetupAllowedAtLogin()}. A current login by {@link #loginVerifiedUser(SecurityUser, boolean)} stays. It is also how a user moves
+     * to another phone: turn MFA off, and on again. It counts for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#mfaRateLimit()}.
      *
      * @param code The code of the authenticator app, or a recovery code, as the user typed it.
      * @return Whether MFA is turned off; {@code false} when it was not on, the code is not valid, or a rate limit refuses it.
