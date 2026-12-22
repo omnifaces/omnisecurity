@@ -78,9 +78,10 @@ public @interface SecurePassword {
     int min() default 8;
 
     /**
-     * Returns the most number of Unicode code points. NIST advises to permit at least 64.
+     * Returns the most number of Unicode code points. NIST advises to permit at least 64. A password of more than 4,096 {@code char}s before normalization is
+     * refused as too long, whatever this returns.
      *
-     * @return The most number of Unicode code points, at least 64. Defaults to {@code 64}.
+     * @return The most number of Unicode code points, at least 64 and at most 256. Defaults to {@code 64}.
      */
     int max() default 64;
 

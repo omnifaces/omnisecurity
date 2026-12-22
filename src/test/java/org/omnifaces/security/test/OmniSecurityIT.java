@@ -487,7 +487,7 @@ public abstract class OmniSecurityIT {
      */
     protected static void assertMagicLinkHeaders(HttpResponse<String> response) {
         var headers = response.headers();
-        assertEquals("no-referrer", headers.firstValue("Referrer-Policy").orElse(null), headers.map()::toString);
+        assertEquals("strict-origin", headers.firstValue("Referrer-Policy").orElse(null), headers.map()::toString);
         assertEquals("frame-ancestors 'none'", headers.firstValue("Content-Security-Policy").orElse(null), headers.map()::toString);
         assertEquals("DENY", headers.firstValue("X-Frame-Options").orElse(null), headers.map()::toString);
         assertTrue(

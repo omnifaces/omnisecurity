@@ -48,7 +48,8 @@ public class AccountServlet extends HttpServlet {
         DELETE,
         UNVERIFY,
         REQUIRE_MFA,
-        HAVE_MFA
+        HAVE_MFA,
+        RESET_PASSWORD
     }
 
     @Inject
@@ -98,6 +99,7 @@ public class AccountServlet extends HttpServlet {
             case UNVERIFY -> userService.markEmailUnverified(email);
             case REQUIRE_MFA -> userService.addGroup(email, User.MFA_GROUP);
             case HAVE_MFA -> userService.createTotpSecret(user, "secret", 1);
+            case RESET_PASSWORD -> userService.updatePasswordHash(user, passwords.hash("new " + PASSWORD));
             default -> {
             }
         }

@@ -20,7 +20,7 @@ import org.omnifaces.security.test.app.User;
 import org.omnifaces.security.test.app.UserService;
 
 /**
- * The user service of the test app, whose {@link #updatePasswordHash(User, String)} fails on demand.
+ * The user service of the test app, whose {@link #updatePasswordHash(User, String)} fails on demand, by itself or by its commit.
  */
 @Alternative
 @Priority(1)
@@ -30,9 +30,14 @@ public class FailingUserService extends UserService {
     public static final String FAILURE = "The user store is down.";
 
     private volatile boolean failing;
+    private volatile boolean uncommittable;
 
     public void setFailing(boolean failing) {
         this.failing = failing;
+    }
+
+    public void setUncommittable(boolean uncommittable) {
+        this.uncommittable = uncommittable;
     }
 
     @Override
@@ -42,6 +47,10 @@ public class FailingUserService extends UserService {
         }
 
         super.updatePasswordHash(user, passwordHash);
+
+        if (uncommittable) {
+            create(user.getEmail(), passwordHash); // The unique constraint refuses it when the transaction commits.
+        }
     }
 
 }

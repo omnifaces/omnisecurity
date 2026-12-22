@@ -161,6 +161,10 @@ public class SecurePasswordContextValidator implements ConstraintValidator<Secur
      * validation passes also when its {@link SecurePassword} refuses it: a password of a refused length is therefore not looked at.
      */
     private static boolean isGuessableBy(String value, PasswordProperty property, List<String> words) {
+        if (PasswordRules.isTooLong(value)) {
+            return false;
+        }
+
         var password = PasswordRules.normalize(value);
 
         if (!PasswordRules.isAllowedLength(password, property.constraint())) {

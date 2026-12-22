@@ -19,6 +19,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.AmbiguousResolutionException;
@@ -28,6 +29,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityRateLimiter;
+import org.omnifaces.security.SecurityUserStore;
 
 /**
  * Applies the rate limits of {@link SecurityConfig}: {@link SecurityConfig#clientRateLimit()} to every attempt, {@link SecurityConfig#loginRateLimit()} also to
@@ -54,6 +56,7 @@ public class RateLimits {
     private static final char ZONE_SEPARATOR = '%';
     private static final char BRACKET_START = '[';
     private static final String BRACKET_END = "]";
+    private static final Pattern ADDRESS_WITH_PORT = Pattern.compile("^(\\d{1,3}(?:\\.\\d{1,3}){3}|\\[[^\\]]*\\]):\\d{1,5}$");
     private static final int IPV6_NETWORK_PREFIX_BYTES = 7;
     private static final String IPV6_NETWORK_PREFIX_SUFFIX = "/" + IPV6_NETWORK_PREFIX_BYTES * Byte.SIZE;
     private static final byte[] NAT64_WELL_KNOWN_PREFIX = { 0, 0x64, (byte) 0xff, (byte) 0x9b, 0, 0, 0, 0, 0, 0, 0, 0 }; // RFC 6052: 64:ff9b::/96
@@ -166,7 +169,7 @@ public class RateLimits {
             return true;
         }
 
-        var normalized = UserStores.normalize(email);
+        var normalized = SecurityUserStore.normalizeEmail(email);
         return !isEmail(normalized) || allows(request, limit, prefix + Tokens.hash(withoutTag(normalized)));
     }
 
@@ -216,8 +219,13 @@ public class RateLimits {
     /**
      * Returns the client of the given remote address: an IPv6 address, without its zone ID, by its {@code /56} network prefix, which one client usually has as
      * a whole; an IPv4-mapped IPv6 address, or one in the NAT64 well-known prefix {@code 64:ff9b::/96}, by its embedded IPv4 address; anything else as it is.
+     * The port which some proxies append to an IPv4 address or to an IPv6 address in brackets does not count, as each connection has another one.
      */
     static String clientOf(String remoteAddr) {
+        return remoteAddr == null ? null : clientOfAddress(ADDRESS_WITH_PORT.matcher(remoteAddr).replaceFirst("$1"));
+    }
+
+    private static String clientOfAddress(String remoteAddr) {
         if (!isIPv6LiteralCandidate(remoteAddr)) {
             return remoteAddr;
         }
@@ -235,7 +243,7 @@ public class RateLimits {
      * Returns whether the given remote address can be parsed as an IPv6 literal: {@link InetAddress#getByName(String)} queries the name service otherwise.
      */
     private static boolean isIPv6LiteralCandidate(String remoteAddr) {
-        if (remoteAddr == null || remoteAddr.indexOf(IPV6_SEPARATOR) < 0) {
+        if (remoteAddr.indexOf(IPV6_SEPARATOR) < 0) {
             return false;
         }
 

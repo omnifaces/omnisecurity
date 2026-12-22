@@ -56,7 +56,11 @@ public class UserService implements SecurityUserStore<User> {
 
     @Override
     public void updatePasswordHash(User user, String passwordHash) {
-        entityManager.find(User.class, user.getId()).setPasswordHash(passwordHash);
+        isUpdated(
+            user, entityManager.createQuery("UPDATE User u SET u.passwordHash = :passwordHash WHERE u.id = :id")
+                .setParameter("passwordHash", passwordHash)
+                .setParameter("id", user.getId())
+        );
     }
 
     @Override

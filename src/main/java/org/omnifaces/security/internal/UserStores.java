@@ -12,7 +12,6 @@
  */
 package org.omnifaces.security.internal;
 
-import java.util.Locale;
 import java.util.Optional;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -49,25 +48,13 @@ public class UserStores {
     }
 
     /**
-     * Returns the user with the given email, see {@link #normalize(String)}.
+     * Returns the user with the given email, see {@link SecurityUserStore#normalizeEmail(String)}.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      * @return The user with the given email, if any.
      */
     public Optional<SecurityUser> findByEmail(String email) {
-        return get().findByEmail(normalize(email));
-    }
-
-    // Helpers ---------------------------------------------------------------------------------------------------------
-
-    /**
-     * Returns the given email trimmed and lower cased by {@link Locale#ROOT}, as {@link SecurityUserStore#findByEmail(String)} expects it.
-     *
-     * @param email The email, in any case and with any surrounding whitespace.
-     * @return The normalized email.
-     */
-    static String normalize(String email) {
-        return email.strip().toLowerCase(Locale.ROOT);
+        return get().findByEmail(SecurityUserStore.normalizeEmail(email));
     }
 
 }

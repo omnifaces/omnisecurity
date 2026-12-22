@@ -19,6 +19,8 @@
     xsi:schemaLocation="https://jakarta.ee/xml/ns/jakartaee https://jakarta.ee/xml/ns/jakartaee/web-app_6_1.xsd"
     version="6.1"
 >
+    <request-character-encoding>UTF-8</request-character-encoding>
+
     <data-source>
         <name>java:app/omnisecurity</name>
         <class-name>org.h2.jdbcx.JdbcDataSource</class-name>

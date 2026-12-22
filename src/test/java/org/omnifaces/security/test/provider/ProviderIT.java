@@ -206,6 +206,19 @@ public class ProviderIT extends OmniSecurityIT {
     }
 
     @Test
+    void loginWhichStartedBeforeLoginOfOtherUserDoesNotReplaceIt() {
+        var victim = create();
+        newBrowser();
+        var other = email();
+        var callback = mock.logIn(start(CUSTOM), claims(other, other, true));
+        login(victim);
+        assertFails(get(callback));
+        assertLoggedIn(victim);
+        assertEquals(TestConfig.LANDING_PAGE, redirectPath(logIn(CUSTOM, other, other)));
+        assertLoggedIn(other);
+    }
+
+    @Test
     void severalTabsCanLogIn() {
         var email = email();
         var callbacks = new String[MAX_PENDING + 1];
@@ -313,12 +326,26 @@ public class ProviderIT extends OmniSecurityIT {
         logIn(CUSTOM, email, email);
         assertLoggedIn(email);
         assertEquals(NONE, pendingLink());
+        assertEquals(TestConfig.LANDING_PAGE, redirectPath(login(email)));
+        assertEquals(NONE, pendingLink());
+        newBrowser();
+        logIn(CUSTOM, email, email);
         assertEquals(TestConfig.LANDING_PAGE, redirectPath(login(other)));
         assertEquals(NONE, pendingLink());
         assertEquals(LOGIN_PAGE, redirectPath(login(email)));
         assertEquals(CUSTOM + " " + email, pendingLink());
         post("logout", Map.of());
         assertEquals(TestConfig.LANDING_PAGE, redirectPath(login(email)));
+    }
+
+    @Test
+    void loginWithUnverifiedEmailIsNotOfferedToUserWithThatEmail() {
+        var email = create();
+        logInUnverified(email(), email);
+        assertEquals(TestConfig.LANDING_PAGE, redirectPath(login(email)));
+        assertEquals(NONE, pendingLink());
+        assertEquals(FALSE, post("confirm", Map.of()).body());
+        assertEquals("", linked());
     }
 
     @Test
@@ -515,7 +542,7 @@ public class ProviderIT extends OmniSecurityIT {
         logInUnverified(email, email);
         resetPassword(email);
         assertRefused(logInUnverified(email, email), SecurityProviderStatus.EMAIL_VERIFICATION_SENT);
-        assertEquals(LOGIN_PAGE, redirectPath(login(email)));
+        assertEquals(TestConfig.LANDING_PAGE, redirectPath(login(email)));
         assertEquals("", linked());
 
         var verified = signUp();

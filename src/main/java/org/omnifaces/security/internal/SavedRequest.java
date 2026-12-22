@@ -12,6 +12,8 @@
  */
 package org.omnifaces.security.internal;
 
+import static jakarta.servlet.RequestDispatcher.FORWARD_QUERY_STRING;
+import static jakarta.servlet.RequestDispatcher.FORWARD_REQUEST_URI;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.logging.Level.FINE;
 
@@ -42,6 +44,9 @@ public final class SavedRequest {
     private static final String DOT_DOT = "..";
     private static final String ROOT = "/";
     private static final Pattern SEGMENT_SEPARATOR = Pattern.compile("[/\\\\]");
+    private static final Pattern PATH_PARAMETERS = Pattern.compile(";[^/]*");
+    private static final String PLUS = "+";
+    private static final String ENCODED_PLUS = "%2B";
     private static final char SPACE = ' ';
     private static final char DELETE = 0x7f;
 
@@ -60,8 +65,8 @@ public final class SavedRequest {
     }
 
     /**
-     * Remembers the URL of the given request, when it is a GET request for a page. A browser which loads e.g. an image says so by the {@code Sec-Fetch-Dest}
-     * header.
+     * Remembers the URL of the given request, as the browser requested it also behind a forward, when it is a GET request for a page. A browser which loads
+     * e.g. an image says so by the {@code Sec-Fetch-Dest} header.
      *
      * @param request The request which needs login.
      */
@@ -69,8 +74,10 @@ public final class SavedRequest {
         var destination = request.getHeader(FETCH_DESTINATION);
 
         if (GET.equals(request.getMethod()) && (destination == null || DOCUMENT.equals(destination))) {
-            var query = request.getQueryString();
-            save(request, query == null ? request.getRequestURI() : request.getRequestURI() + "?" + query);
+            var forwarded = request.getAttribute(FORWARD_REQUEST_URI);
+            var path = forwarded == null ? request.getRequestURI() : forwarded.toString();
+            var query = forwarded == null ? request.getQueryString() : request.getAttribute(FORWARD_QUERY_STRING);
+            save(request, query == null ? path : path + "?" + query);
         }
     }
 
@@ -102,8 +109,7 @@ public final class SavedRequest {
      * @return The remembered URL, if any.
      */
     public static Optional<String> find(HttpServletRequest request) {
-        var session = request.getSession(false);
-        return session == null ? Optional.empty() : Optional.ofNullable((String) session.getAttribute(KEY));
+        return Sessions.find(request, KEY, String.class);
     }
 
     /**
@@ -128,7 +134,7 @@ public final class SavedRequest {
      */
     public static Optional<String> consume(HttpServletRequest request) {
         var url = find(request);
-        url.ifPresent(found -> request.getSession().removeAttribute(KEY));
+        Sessions.remove(request, KEY);
         return url.filter(found -> isWithinApplication(found, request.getContextPath()));
     }
 
@@ -195,6 +201,29 @@ public final class SavedRequest {
      */
     static String pathOf(HttpServletRequest request) {
         return request.getServletPath() + Objects.toString(request.getPathInfo(), "");
+    }
+
+    /**
+     * Returns the decoded path of the URL of the given request, relative to the context root, without {@code ;} parameters. It differs from
+     * {@link #pathOf(HttpServletRequest)} when the server serves a folder by its welcome file.
+     *
+     * @return The decoded path, or empty when the URL is not within the context path as is, or has a malformed percent-encoding.
+     */
+    static Optional<String> requestedPathOf(HttpServletRequest request) {
+        var url = request.getRequestURI();
+        var contextPath = request.getContextPath();
+
+        if (!url.startsWith(contextPath)) {
+            return Optional.empty();
+        }
+
+        try {
+            var path = PATH_PARAMETERS.matcher(url.substring(contextPath.length())).replaceAll("");
+            return Optional.of(URLDecoder.decode(path.replace(PLUS, ENCODED_PLUS), UTF_8));
+        }
+        catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     /**

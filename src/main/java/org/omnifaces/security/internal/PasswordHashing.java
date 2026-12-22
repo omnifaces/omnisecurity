@@ -78,6 +78,7 @@ public class PasswordHashing {
      *
      * @param password The password.
      * @return A new hash of the given password.
+     * @throws IllegalArgumentException When the given password {@link PasswordRules#isTooLong(CharSequence)}.
      */
     public String hash(String password) {
         return hasher.hash(PasswordRules.normalize(password));
@@ -90,14 +91,19 @@ public class PasswordHashing {
 
     /**
      * Verifies the given password against the given hash. Every call costs at least one verification at the current strength: a missing or unreadable hash is
-     * replaced by a dummy hash, and an outdated hash is followed by one against the dummy hash. So the response time does not tell whether an account exists.
-     * An outdated hash still adds the cost of its own format: replace outdated hashes in bulk, see {@link SecurityPasswordHasher}.
+     * replaced by a dummy hash, and an outdated hash is followed by one against the dummy hash. So the response time does not tell whether an account exists. A
+     * password which {@link PasswordRules#isTooLong(CharSequence)} matches no hash, and costs one verification of a dummy password. An outdated hash still adds
+     * the cost of its own format: replace outdated hashes in bulk, see {@link SecurityPasswordHasher}.
      *
      * @param password The password.
      * @param hash The hash, may be {@code null}.
      * @return The outcome.
      */
     Verification verify(String password, String hash) {
+        if (PasswordRules.isTooLong(password)) {
+            return afterDummyVerification(DUMMY_PASSWORD, Verification.MISMATCH);
+        }
+
         return verifyNormalized(PasswordRules.normalize(password), hash);
     }
 

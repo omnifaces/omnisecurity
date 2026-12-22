@@ -18,7 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityExternalLoginStore;
@@ -66,9 +68,61 @@ class ExternalLoginsTest {
     }
 
     @Test
+    void loginLinkedByOtherRequestIsUsedWhenStoreThrowsCheckedException() {
+        linkedByOtherRequest = alice;
+        assertTrue(externalLogins(new UncommittableStore()).link(alice, PROVIDER, SUBJECT));
+        linked = false;
+        assertSame(alice, externalLogins(new UncommittableStore()).createUser(PROVIDER, LOGIN).orElseThrow());
+    }
+
+    @Test
+    void checkedExceptionWithoutOtherRequestPropagates() {
+        assertThrows(TimeoutException.class, () -> externalLogins(new UncommittableStore()).link(alice, PROVIDER, SUBJECT));
+        assertThrows(TimeoutException.class, () -> externalLogins(new UncommittableStore()).createUser(PROVIDER, LOGIN));
+    }
+
+    @Test
     void createdUserWithoutLinkIsRejected() {
         forgetsLink = true;
         assertTrue(assertThrows(IllegalStateException.class, () -> externalLogins().createUser(PROVIDER, LOGIN)).getMessage().contains("must also link"));
+    }
+
+    /**
+     * Its transactions fail to commit by a checked exception.
+     */
+    private class UncommittableStore implements SecurityExternalLoginStore<SecurityUser> {
+
+        @Override
+        public Optional<SecurityUser> findByExternalLogin(String provider, String subject) {
+            return Optional.ofNullable(linked ? linkedByOtherRequest : null);
+        }
+
+        @Override
+        public List<String> findProviders(SecurityUser user) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<SecurityUser> createUser(String provider, SecurityOAuthUser login) {
+            failToCommit();
+            return Optional.empty();
+        }
+
+        @Override
+        public void linkExternalLogin(SecurityUser user, String provider, String subject) {
+            failToCommit();
+        }
+
+        @Override
+        public void unlinkExternalLogin(SecurityUser user, String provider) {
+            throw new UnsupportedOperationException();
+        }
+
+        private void failToCommit() {
+            linked = true;
+            Stubs.<RuntimeException>throwUndeclared(new TimeoutException());
+        }
+
     }
 
     @SuppressWarnings("unchecked")
@@ -85,6 +139,10 @@ class ExternalLoginsTest {
             }
             default -> throw new UnsupportedOperationException(method);
         });
+        return externalLogins(store);
+    }
+
+    private static ExternalLogins externalLogins(SecurityExternalLoginStore<SecurityUser> store) {
         return new ExternalLogins() {
 
             @Override

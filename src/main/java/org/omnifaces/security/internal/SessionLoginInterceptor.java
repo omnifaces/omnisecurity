@@ -58,10 +58,10 @@ class SessionLoginInterceptor implements Serializable {
     private static final String KEY = SessionLoginInterceptor.class.getName();
     private static final String DECISION_KEY = KEY + ".DECISION";
     private static final String BY_SESSION_KEY = KEY + ".BY_SESSION";
-    private static final String STAMP_FORMAT = "%s\n%s";
+    private static final String STAMP_FORMAT = "%s\n%s\n%s";
     private static final String NONE = "";
-    private static final String USER_NOT_FOUND = "No user by caller name %s after login, so the login is not kept in the session."
-        + " Override SecurityUser#getCallerName and SecurityUserStore#findByCallerName both or neither.";
+    static final String CALLER_NAME_HINT = "Override SecurityUser#getCallerName and SecurityUserStore#findByCallerName both or neither.";
+    private static final String USER_NOT_FOUND = "No user by caller name %s after login, so the login is not kept in the session. " + CALLER_NAME_HINT;
 
     /**
      * The login which the session keeps.
@@ -99,8 +99,12 @@ class SessionLoginInterceptor implements Serializable {
         var method = invocation.getMethod().getName();
 
         if (CLEAN_SUBJECT.equals(method)) {
-            forget(contextOf(invocation).getRequest());
-            return invocation.proceed();
+            try {
+                return invocation.proceed();
+            }
+            finally {
+                forget(contextOf(invocation).getRequest()); // Last: a parallel request without this login would rotate the remember me token.
+            }
         }
 
         if (!VALIDATE_REQUEST.equals(method)) {
@@ -111,9 +115,10 @@ class SessionLoginInterceptor implements Serializable {
         var request = context.getRequest();
 
         if (!context.getAuthParameters().isNewAuthentication()) {
+            Sessions.rememberEpoch(request);
             var login = find(request);
 
-            if (login != null) {
+            if (login != null && Sessions.isOwn(request)) { // In this order: a login by another request changes the epoch before it is kept.
                 var groups = restore(request, login);
 
                 if (groups != null) {
@@ -136,8 +141,8 @@ class SessionLoginInterceptor implements Serializable {
      * Keeps the login of the user with the given caller name in the session of the given request, with a new session ID.
      */
     private void keep(HttpServletRequest request, String callerName) {
-        Sessions.changeIdIfAny(request);
         var user = userStores.get().findByCallerName(callerName).orElse(null);
+        Sessions.createWithNewId(request);
 
         if (user == null) {
             logger.log(WARNING, () -> USER_NOT_FOUND.formatted(callerName));
@@ -184,9 +189,9 @@ class SessionLoginInterceptor implements Serializable {
 
     /**
      * Returns the groups to log in with by the given login of the session of the given request: those of the login, or with
-     * {@link SecuritySettings#isRefreshLoginOnUserChange()} the current ones of its user. Returns {@code null} when it logs out, because its user is gone, has
-     * another password hash or TOTP secret, has an email which is no longer verified, or must have MFA and has none unless the application itself verified the
-     * user.
+     * {@link SecuritySettings#isRefreshLoginOnUserChange()} the current ones of its user. Returns {@code null} when it logs out, because its user is gone, is
+     * another one by {@link SecurityUser#getStableId()}, has another password hash or TOTP secret, has an email which is no longer verified, or must have MFA
+     * and has none unless the application itself verified the user.
      */
     private Set<String> restore(HttpServletRequest request, Login login) {
         if (!SecuritySettings.of(request.getServletContext()).isRefreshLoginOnUserChange()) {
@@ -196,12 +201,7 @@ class SessionLoginInterceptor implements Serializable {
         var user = findCurrent(userStores.get(), request, login.callerName());
 
         if (user == null || UnverifiedLogin.refuses(request, user) || PendingLogin.needsSetup(user) && !login.byApplication()) {
-            var session = request.getSession(false);
-
-            if (session != null) {
-                session.invalidate();
-            }
-
+            Sessions.invalidateIfAny(request);
             return null;
         }
 
@@ -209,37 +209,45 @@ class SessionLoginInterceptor implements Serializable {
     }
 
     /**
-     * Returns whether the given logged-in user of the given request still is logged in by the login of its session: with
-     * {@link SecuritySettings#isRefreshLoginOnUserChange()}, its password and MFA did not change in another session since the request started. It is always
-     * {@code true} for a request which a mechanism of the application logged in, whose session keeps no login.
+     * Returns whether the given logged-in user of the given request still is logged in by the login of its session: the session was not logged out and got no
+     * new ID by another request since the request started, and with {@link SecuritySettings#isRefreshLoginOnUserChange()}, the password and MFA of the user did
+     * not change in another session. It is always {@code true} for a request which a mechanism of the application logged in, whose session keeps no login.
      */
     static boolean isCurrent(SecurityUserStore<SecurityUser> userStore, HttpServletRequest request, SecurityUser user) {
-        return request.getAttribute(BY_SESSION_KEY) == null || !SecuritySettings.of(request.getServletContext()).isRefreshLoginOnUserChange()
+        if (request.getAttribute(BY_SESSION_KEY) == null) {
+            return true;
+        }
+
+        if (!Sessions.isOwn(request) || find(request) == null) {
+            return false;
+        }
+
+        return !SecuritySettings.of(request.getServletContext()).isRefreshLoginOnUserChange()
             || findCurrent(userStore, request, user.getCallerName()) != null;
     }
 
     /**
-     * Lets the login of the session of the given request also accept the stamp of the given password hash and TOTP secret, which this request is about to
-     * store, so that a parallel request of the same session stays logged in between the store and {@link #restamp}. When the store fails, the login keeps
-     * accepting that stamp, which is harmless: the session is the one which made the change.
+     * Lets the login of the session of the given request also accept the stamp of the given user with the given password hash and TOTP secret, which this
+     * request is about to store, so that a parallel request of the same session stays logged in between the store and {@link #restamp}. When the store fails,
+     * the login keeps accepting that stamp, which is harmless: the session is the one which made the change.
      */
-    static void prepareStamp(HttpServletRequest request, String passwordHash, String totpSecret) {
-        var session = request.getSession(false);
+    static void prepareStamp(HttpServletRequest request, SecurityUser user, String passwordHash, String totpSecret) {
+        var login = find(request);
 
-        if (session != null && session.getAttribute(KEY) instanceof Login login) {
-            session.setAttribute(KEY, login.withStamps(login.stamp(), stampOf(passwordHash, totpSecret)));
+        if (login != null) {
+            Sessions.setIfAny(request, KEY, login.withStamps(login.stamp(), stampOf(user, passwordHash, totpSecret)));
         }
     }
 
     /**
-     * Gives the login of the session of the given request a new stamp of the given password hash and TOTP secret, e.g. after its own password change, and
-     * changes the session ID. Call {@link #prepareStamp} before the change.
+     * Gives the login of the session of the given request the stamp of the given user with the given password hash and TOTP secret, e.g. after its own password
+     * change, and changes the session ID. Call {@link #prepareStamp} before the change.
      */
-    static void restamp(HttpServletRequest request, String passwordHash, String totpSecret) {
-        var session = request.getSession(false);
+    static void restamp(HttpServletRequest request, SecurityUser user, String passwordHash, String totpSecret) {
+        var login = find(request);
 
-        if (session != null && session.getAttribute(KEY) instanceof Login login) {
-            session.setAttribute(KEY, login.withStamps(stampOf(passwordHash, totpSecret), null));
+        if (login != null) {
+            Sessions.setIfAny(request, KEY, login.withStamps(stampOf(user, passwordHash, totpSecret), null));
         }
 
         Sessions.changeIdIfAny(request);
@@ -249,11 +257,7 @@ class SessionLoginInterceptor implements Serializable {
      * Forgets the login of the session of the given request, on logout.
      */
     private static void forget(HttpServletRequest request) {
-        var session = request.getSession(false);
-
-        if (session != null) {
-            session.removeAttribute(KEY);
-        }
+        Sessions.remove(request, KEY);
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
@@ -263,8 +267,7 @@ class SessionLoginInterceptor implements Serializable {
     }
 
     private static Login find(HttpServletRequest request) {
-        var session = request.getSession(false);
-        return session != null && session.getAttribute(KEY) instanceof Login login ? login : null;
+        return Sessions.find(request, KEY, Login.class).orElse(null);
     }
 
     /**
@@ -289,14 +292,20 @@ class SessionLoginInterceptor implements Serializable {
     }
 
     /**
-     * Returns the stamp of the given user, which changes with its password hash and its TOTP secret.
+     * Returns the stamp of the given user, which changes with its password hash and its TOTP secret, and which no user with another
+     * {@link SecurityUser#getStableId()} has.
      */
     static String stampOf(SecurityUser user) {
-        return stampOf(user.getPasswordHash(), user.getTotpSecret());
+        return stampOf(user, user.getPasswordHash(), user.getTotpSecret());
     }
 
-    private static String stampOf(String passwordHash, String totpSecret) {
-        return Tokens.hash(String.format(STAMP_FORMAT, Objects.requireNonNullElse(passwordHash, NONE), Objects.requireNonNullElse(totpSecret, NONE)));
+    private static String stampOf(SecurityUser user, String passwordHash, String totpSecret) {
+        return Tokens.hash(
+            String.format(
+                STAMP_FORMAT, Objects.requireNonNullElse(user.getStableId(), NONE), Objects.requireNonNullElse(passwordHash, NONE),
+                Objects.requireNonNullElse(totpSecret, NONE)
+            )
+        );
     }
 
 }

@@ -33,6 +33,8 @@ public class TestUsers {
     public static final String LEGACY = "legacy@example.com";
     public static final String NO_PASSWORD = "nopassword@example.com";
     public static final String PASSWORD = "correct horse battery staple";
+    public static final String ACCENTED = "accented@example.com";
+    public static final String ACCENTED_PASSWORD = "caf\u00e9 \u043f\u0430\u0440\u043e\u043b\u044c \u20ac";
     public static final String LEGACY_ITERATIONS = "2048";
 
     void create(
@@ -43,6 +45,7 @@ public class TestUsers {
         userService.create(ALICE, passwords.hash(PASSWORD));
         userService.create(ADMIN, passwords.hash(PASSWORD), TestConfig.ADMIN_GROUP);
         userService.create(NO_PASSWORD, null);
+        userService.create(ACCENTED, passwords.hash(ACCENTED_PASSWORD));
         legacyPasswordHash.initialize(Map.of("Pbkdf2PasswordHash.Iterations", LEGACY_ITERATIONS));
         userService.create(LEGACY, legacyPasswordHash.generate(PASSWORD.toCharArray()));
     }

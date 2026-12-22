@@ -55,7 +55,9 @@ public enum LinkKind {
     /**
      * A password reset link, which sets a new password, and therefore goes to every user: it is also how a user whose email is not verified recovers. Its use
      * proves that the user controls the email, so it verifies the email too. It forgets every login with remember me and every link of the user, and unlinks
-     * every login by a provider: whoever linked it need not be the one who controls the email.
+     * every login by a provider: whoever linked it need not be the one who controls the email. The verification comes right before the new password: a session
+     * of somebody else could turn MFA on in between. So when the email of the user changes during its use, it forgets all of these as well, but keeps the
+     * password.
      */
     PASSWORD_RESET(
         SecurityTokenType.PASSWORD_RESET, false, "passwordResetPage", "passwordResetMaxAge", "passwordResetAutoLogin", Duration.ofMinutes(1), Duration.ofDays(1)
@@ -70,18 +72,17 @@ public enum LinkKind {
         boolean onVerify(Use use, SecurityUser user) {
             var passwordHash = use.passwordHash().get();
 
-            if (!use.userStore().markEmailVerified(user)) {
-                return false;
-            }
+            return PasswordChanger.changeAndForget(() -> {
+                if (!use.userStore().markEmailVerified(user)) {
+                    return false;
+                }
 
-            PasswordChanger.changeAndForget(() -> {
                 use.userStore().updatePasswordHash(user, passwordHash);
                 return true;
             }, () -> {
                 use.unlinkProviders().accept(user);
-                PasswordChanger.forgetLogins(use.tokenStore(), user);
+                PasswordChanger.forgetLogins(use.tokenStore(), user, true);
             });
-            return true;
         }
 
         @Override

@@ -58,14 +58,9 @@ public record ProviderOutcome(SecurityProviderStatus status, Instant expires) im
      * @return The status, if any.
      */
     public static Optional<SecurityProviderStatus> consume(HttpServletRequest request) {
-        var session = request.getSession(false);
-
-        if (session == null || !(session.getAttribute(KEY) instanceof ProviderOutcome outcome)) {
-            return Optional.empty();
-        }
-
-        session.removeAttribute(KEY);
-        return Optional.of(outcome).filter(found -> Instant.now().isBefore(found.expires())).map(ProviderOutcome::status);
+        var outcome = Sessions.find(request, KEY, ProviderOutcome.class);
+        Sessions.remove(request, KEY);
+        return outcome.filter(found -> Instant.now().isBefore(found.expires())).map(ProviderOutcome::status);
     }
 
 }

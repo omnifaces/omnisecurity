@@ -61,7 +61,7 @@ import java.util.Optional;
  *
  * <pre>
  * &#64;Entity
- * &#64;Table(uniqueConstraints = &#64;UniqueConstraint(columnNames = { "provider", "subject" }))
+ * &#64;Table(name = "external_login", uniqueConstraints = &#64;UniqueConstraint(columnNames = { "provider", "subject" }))
  * public class ExternalLogin {
  *
  *     &#64;Id

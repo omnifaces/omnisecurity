@@ -261,8 +261,48 @@ class SecuritySettingsTest {
     private static final class LocalHttpBaseURL {
     }
 
+    @SecurityConfig(baseURL = "https://example.com", passwordHashIterations = 599_999)
+    private static final class FewPasswordHashIterations {
+    }
+
     @SecurityConfig(baseURL = "example.com", loginPage = "#{pages.login}")
     private static final class InvalidBaseURLWithELPage {
+    }
+
+    @SecurityConfig(loginPage = "login.xhtml")
+    private static final class LoginPageWithoutSlash {
+    }
+
+    @SecurityConfig(loginPage = "")
+    private static final class EmptyLoginPage {
+    }
+
+    @SecurityConfig(landingPage = "")
+    private static final class EmptyLandingPage {
+    }
+
+    @SecurityConfig(logoutPage = "")
+    private static final class EmptyLogoutPage {
+    }
+
+    @SecurityConfig(landingPage = "//user/")
+    private static final class LandingPageWithTwoSlashes {
+    }
+
+    @SecurityConfig(logoutPage = "/\\bye")
+    private static final class LogoutPageWithBackslash {
+    }
+
+    @SecurityConfig(providerLinkPage = "link.xhtml")
+    private static final class ProviderLinkPageWithoutSlash {
+    }
+
+    @SecurityConfig(mfaPage = "mfa.xhtml")
+    private static final class MfaPageWithoutSlash {
+    }
+
+    @SecurityConfig(landingPage = "/user/#top", mfaPage = "#{pages.mfa}")
+    private static final class ValidPages {
     }
 
     @SecurityConfig(baseURL = "https://example.com", magicLinkPage = "login.xhtml")
@@ -625,6 +665,27 @@ class SecuritySettingsTest {
     }
 
     @Test
+    void pageWhichDoesNotStartWithOneSlashFailsAtStartup() {
+        var types = List.of(
+            LoginPageWithoutSlash.class, LandingPageWithTwoSlashes.class, LogoutPageWithBackslash.class, ProviderLinkPageWithoutSlash.class,
+            MfaPageWithoutSlash.class, EmptyLoginPage.class, EmptyLandingPage.class, EmptyLogoutPage.class
+        );
+
+        for (var type : types) {
+            var settings = register(servletContext(), type.getAnnotation(SecurityConfig.class));
+            var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+            assertTrue(exception.getMessage().contains("must be a path which starts with one slash"), exception.getMessage());
+            settings.unregister();
+        }
+    }
+
+    @Test
+    void pageWithFragmentOrELIsAcceptedAtStartup() {
+        var settings = register(servletContext(), ValidPages.class.getAnnotation(SecurityConfig.class));
+        assertDoesNotThrow(() -> settings.resolve());
+    }
+
+    @Test
     void rateLimitWithELIsNotCheckedAtStartup() {
         var settings = register(servletContext(), ELRateLimit.class.getAnnotation(SecurityConfig.class));
         assertDoesNotThrow(() -> settings.resolve());
@@ -880,6 +941,11 @@ class SecuritySettingsTest {
     @Test
     void baseURLLogsNoWarningAtStartup() {
         assertEquals(0, warningsOf(LocalHttpBaseURL.class, SecuritySettings::resolve));
+    }
+
+    @Test
+    void fewerPasswordHashIterationsThanDefaultLogWarningAtStartup() {
+        assertEquals(1, warningsOf(FewPasswordHashIterations.class, SecuritySettings::resolve));
     }
 
     @Test

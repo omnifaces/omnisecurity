@@ -16,6 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
+
 import org.junit.jupiter.api.Test;
 
 class RateLimitsTest {
@@ -41,6 +43,21 @@ class RateLimitsTest {
     void ipv4MappedAndNat64ClientIsEmbeddedIpv4Address() {
         assertEquals("203.0.113.7", RateLimits.clientOf("::ffff:203.0.113.7"));
         assertEquals("203.0.113.7", RateLimits.clientOf("64:ff9b::cb00:7107"));
+    }
+
+    @Test
+    void portOfClientIsIgnored() {
+        assertEquals("203.0.113.7", RateLimits.clientOf("203.0.113.7:50001"));
+        assertEquals(RateLimits.clientOf("2001:db8::1"), RateLimits.clientOf("[2001:db8::1]:50001"));
+        assertEquals(RateLimits.clientOf("fe80::1"), RateLimits.clientOf("[fe80::1%25eth0]:50001"));
+        assertEquals("[]", RateLimits.clientOf("[]:50001"));
+    }
+
+    @Test
+    void unknownClientIsKept() {
+        for (var remoteAddr : Arrays.asList(null, "", "unknown", "[")) {
+            assertEquals(remoteAddr, RateLimits.clientOf(remoteAddr));
+        }
     }
 
     @Test

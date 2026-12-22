@@ -44,16 +44,16 @@ public class User implements SecurityUser {
     @Column(nullable = false, unique = true, length = 254)
     private String email;
 
-    @Column(nullable = false)
+    @Column(name = "email_verified", nullable = false)
     private boolean emailVerified;
 
-    @Column(length = 255)
+    @Column(name = "password_hash", length = 255)
     private String passwordHash;
 
-    @Column(length = 255)
+    @Column(name = "totp_secret", length = 255)
     private String totpSecret;
 
-    @Column(nullable = false)
+    @Column(name = "totp_time_step", nullable = false)
     private long totpTimeStep;
 
     @ElementCollection(fetch = FetchType.EAGER)
@@ -71,6 +71,11 @@ public class User implements SecurityUser {
 
     public Long getId() {
         return id;
+    }
+
+    @Override
+    public String getStableId() {
+        return String.valueOf(id);
     }
 
     @Override

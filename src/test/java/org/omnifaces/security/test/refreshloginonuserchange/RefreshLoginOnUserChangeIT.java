@@ -18,11 +18,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.refreshloginonuserchange.AccountServlet.PASSWORD;
 import static org.omnifaces.security.test.refreshloginonuserchange.AccountServlet.REFUSED;
 
+import java.net.http.HttpResponse;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import jakarta.security.enterprise.AuthenticationStatus;
 
 import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
 
@@ -36,10 +47,19 @@ public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
     private static final String NOT_LOGGED_IN = "null false";
     private static final String NEW_PASSWORD = "other";
     private static final String CHANGE_PAGE = "change.xhtml";
+    private static final int ROUNDS = 10;
+    private static final int PARALLEL_REQUESTS = 4;
+
+    private final ExecutorService executor = Executors.newFixedThreadPool(PARALLEL_REQUESTS);
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
         return createWebArchiveWithApp(RefreshLoginOnUserChangeIT.class);
+    }
+
+    @AfterAll
+    void stopExecutor() {
+        executor.shutdown();
     }
 
     @Test
@@ -49,6 +69,42 @@ public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
         assertEquals(email + " false", whoami());
         post("addadmin", Map.of("email", email));
         assertEquals(email + " true", whoami());
+    }
+
+    @Test
+    void parallelLogoutsSucceed() {
+        assertParallelRequestsAnswer("", false, email -> post("logout", Map.of()));
+        assertEquals(NOT_LOGGED_IN, whoami());
+    }
+
+    @Test
+    void parallelLoginsWhileLoggedInSucceed() {
+        assertParallelRequestsAnswer(AuthenticationStatus.SUCCESS.name(), false, email -> post("login", Map.of("email", email, "password", PASSWORD)));
+    }
+
+    @Test
+    void parallelRequestsOfSessionWhoseUserChangedAreLoggedOut() {
+        assertParallelRequestsAnswer(NOT_LOGGED_IN, true, email -> get(WHOAMI));
+    }
+
+    private void assertParallelRequestsAnswer(String body, boolean changeUser, Function<String, HttpResponse<String>> request) {
+        var email = newUser();
+
+        for (var round = 0; round < ROUNDS; round++) {
+            newBrowser();
+            login(email, PASSWORD);
+
+            if (changeUser) {
+                post("sethash", Map.of("email", email, "password", PASSWORD));
+            }
+
+            var responses = Stream.generate(() -> CompletableFuture.supplyAsync(() -> request.apply(email), executor))
+                .limit(PARALLEL_REQUESTS).toList();
+            assertEquals(
+                Set.of("200 " + body),
+                responses.stream().map(CompletableFuture::join).map(response -> response.statusCode() + " " + response.body()).collect(Collectors.toSet())
+            );
+        }
     }
 
     @Test
@@ -133,12 +189,13 @@ public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
     }
 
     @Test
-    void passwordChangeKeepsRememberMeOfOwnDevice() {
+    void passwordChangeKeepsSessionAndForgetsRememberMeOfOwnDevice() {
         var email = newUser();
         assertEquals("SUCCESS", post("login", Map.of("email", email, "password", PASSWORD, "rememberMe", "true")).body());
         assertEquals("true", post("changepassword", Map.of("current", PASSWORD, "password", NEW_PASSWORD)).body());
-        expireSession();
         assertEquals(email + " false", whoami());
+        expireSession();
+        assertEquals(NOT_LOGGED_IN, whoami());
     }
 
     @Test

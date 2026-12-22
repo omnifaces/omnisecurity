@@ -25,9 +25,9 @@ public enum SecurityTokenType {
 
     /**
      * A remember me token which a login by its cookie replaced by a new one. It logs in for a minute more, for requests which were sent with it at the same
-     * time. Used after that, it is taken as stolen, and all remember me tokens of its user are deleted. That also happens when the response with the new token
-     * did not reach the browser, e.g. because the user navigated away. It stays until it expires, {@link SecurityConfig#rememberMeMaxAge()} after its rotation,
-     * for this detection: {@link SecurityTokenStore#deleteStale} must therefore delete it only by its expiry or by its type.
+     * time. Used after that, or by a logout, it is taken as stolen, and all remember me tokens of its user are deleted. That also happens when the response
+     * with the new token did not reach the browser, e.g. because the user navigated away. It stays until it expires, {@link SecurityConfig#rememberMeMaxAge()}
+     * after its rotation, for this detection: {@link SecurityTokenStore#deleteStale} must therefore delete it only by its expiry or by its type.
      */
     REMEMBER_ME_ROTATED,
 

@@ -22,6 +22,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.logging.Logger;
 
 import javax.crypto.SecretKey;
 
@@ -42,6 +43,9 @@ import org.omnifaces.security.SecurityUserStore;
 @ApplicationScoped
 public class Mfa {
 
+    private static final Logger logger = Logger.getLogger(Mfa.class.getName());
+
+    private static final String USER_NOT_FOUND = "No user by caller name %s, so its login is refused. " + SessionLoginInterceptor.CALLER_NAME_HINT;
     private static final String SETUP_KEY = Mfa.class.getName() + ".SETUP";
     private static final String WRONG_PASSWORD_KEY = Mfa.class.getName() + ".WRONG_PASSWORD";
     private static final String URI_FORMAT = "otpauth://totp/%1$s:%2$s?secret=%3$s&issuer=%1$s&algorithm=SHA1&digits=" + Totp.DIGITS + "&period="
@@ -60,18 +64,16 @@ public class Mfa {
     private TokenStores tokenStores;
 
     @Inject
-    private RememberMeStore rememberMeStore;
-
-    @Inject
     private PasswordChanger passwordChanger;
 
     @Inject
     private RateLimits rateLimits;
 
     /**
-     * The secret which the session offers to the user with the given caller name, until a code confirms it.
+     * The secret which the session offers to the user with the given caller name, until a code confirms it, or the password or the MFA of the user changes: the
+     * given stamp is that of the user, see {@link SessionLoginInterceptor#stampOf(SecurityUser)}.
      */
-    private record Setup(String callerName, String secret) implements Serializable {
+    private record Setup(String callerName, String stamp, String secret) implements Serializable {
 
         /**
          * Returns the type and the caller name, without the secret, so that a log of it does not leak the secret.
@@ -86,8 +88,8 @@ public class Mfa {
     /**
      * Returns the given user of the first step of a login, unless its login needs a second step: then it starts a {@link PendingLogin}, and returns empty. It
      * also returns empty when {@link PendingLogin#refuses(SecurityUser)} the user, and marks the request, see {@link #isSetupRefused(HttpServletRequest)}. It
-     * decides by the user as stored now, and returns empty when its password changed since the first step: that change ends every login before it. A user who
-     * must set up MFA while its email is not verified is refused as well, and marks the request, see {@link UnverifiedLogin}.
+     * decides by the user as stored now, and returns empty when it is gone, or when its password changed since the first step: that change ends every login
+     * before it. A user who must set up MFA while its email is not verified is refused as well, and marks the request, see {@link UnverifiedLogin}.
      *
      * @param request The request which logs in.
      * @param user The user whom the first step verified, if any.
@@ -100,7 +102,14 @@ public class Mfa {
         }
 
         var verified = user.get();
-        var current = userStores.get().findByCallerName(verified.getCallerName()).orElse(verified);
+        var found = userStores.get().findByCallerName(verified.getCallerName());
+
+        if (found.isEmpty()) {
+            logger.warning(() -> String.format(USER_NOT_FOUND, verified.getCallerName()));
+            return Optional.empty();
+        }
+
+        var current = found.get();
 
         if (!Objects.equals(current.getPasswordHash(), verified.getPasswordHash())) {
             return Optional.empty();
@@ -262,12 +271,16 @@ public class Mfa {
      * is missing or invalid, or when {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid.
      */
     public Optional<SecurityTotpSetup> getSetup(HttpServletRequest request, Optional<SecurityUser> loggedIn) {
+        if (loggedIn.isPresent() && !SessionLoginInterceptor.isCurrent(userStores.get(), request, loggedIn.get())) {
+            return Optional.empty();
+        }
+
         return findSetupUser(request, loggedIn).map(user -> {
             tokenStores.require(); // Nobody scans a secret with which MFA cannot be turned on.
             secretKey(request);
             var secret = findSecret(request, user).orElseGet(() -> {
                 var generated = Totp.generateSecret();
-                request.getSession().setAttribute(SETUP_KEY, new Setup(user.getCallerName(), generated));
+                request.getSession().setAttribute(SETUP_KEY, new Setup(user.getCallerName(), SessionLoginInterceptor.stampOf(user), generated));
                 return generated;
             });
             var issuer = encode(SecuritySettings.of(request.getServletContext()).getTotpIssuer(request));
@@ -297,9 +310,9 @@ public class Mfa {
      * Turns MFA on for the user who can set it up in the given request, when the given code confirms the secret of {@link #getSetup}. A logged-in user who has
      * a password must give it. It stores the secret encrypted, unless another request did so first, gives the login of the session the new stamp, so that only
      * the other sessions of the user are logged out, changes the session ID, stores new recovery codes, and forgets every login with remember me of the user,
-     * except the one of the given request. When a store throws after the secret is stored, or the user does not return it, it deletes the secret again, and the
-     * exception propagates. When the password of the user changed meanwhile, e.g. by a reset, it deletes the secret again as well, and returns empty: else
-     * whoever knew the old password would keep the login, and lock out the user.
+     * also the one of the given request, because its cookie may be copied. When a store throws after the secret is stored, or the user does not return it, it
+     * deletes the secret again, and the exception propagates. When the password of the user changed meanwhile, e.g. by a reset, it deletes the secret again as
+     * well, and returns empty: else whoever knew the old password would keep the login, and lock out the user.
      *
      * @param request The request.
      * @param loggedIn The logged-in user, if any.
@@ -334,16 +347,16 @@ public class Mfa {
         }
 
         var encrypted = TotpSecrets.encrypt(secretKey, secret.get());
-        SessionLoginInterceptor.prepareStamp(request, user.getPasswordHash(), encrypted);
+        SessionLoginInterceptor.prepareStamp(request, user, user.getPasswordHash(), encrypted);
 
-        rememberMeStore.forgetOthers(tokenStore, user); // Also below: see PasswordChanger#changeAndForget.
+        RememberMeStore.forget(tokenStore, user); // Also below: see PasswordChanger#changeAndForget.
 
         if (!storeSecret(userStores.get(), user, encrypted, confirmed.getAsLong())) {
             return Optional.empty();
         }
 
         try {
-            SessionLoginInterceptor.restamp(request, user.getPasswordHash(), encrypted);
+            SessionLoginInterceptor.restamp(request, user, user.getPasswordHash(), encrypted);
             var stored = findStored(userStores.get(), user, encrypted);
 
             if (!Objects.equals(stored.getPasswordHash(), user.getPasswordHash())) {
@@ -352,8 +365,8 @@ public class Mfa {
             }
 
             var recoveryCodes = storeRecoveryCodes(tokenStore, user);
-            rememberMeStore.forgetOthers(tokenStore, user);
-            request.getSession().removeAttribute(SETUP_KEY);
+            RememberMeStore.forget(tokenStore, user);
+            Sessions.remove(request, SETUP_KEY);
             return Optional.of(new Enabled(recoveryCodes, findLogin(request, loggedIn, stored)));
         }
         catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
@@ -388,9 +401,9 @@ public class Mfa {
      * Deletes the secret of the given user, and gives the login of the session of the given request the new stamp.
      */
     private void deleteSecret(HttpServletRequest request, SecurityUser user) {
-        SessionLoginInterceptor.prepareStamp(request, user.getPasswordHash(), null);
+        SessionLoginInterceptor.prepareStamp(request, user, user.getPasswordHash(), null);
         userStores.get().deleteTotpSecret(user);
-        SessionLoginInterceptor.restamp(request, user.getPasswordHash(), null);
+        SessionLoginInterceptor.restamp(request, user, user.getPasswordHash(), null);
     }
 
     /**
@@ -417,7 +430,8 @@ public class Mfa {
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
      * @param code The code, as the user typed it.
-     * @return Whether MFA is turned off; {@code false} when it was not on, a rate limit refuses it, or the code is not valid.
+     * @return Whether MFA is turned off; {@code false} when it was not on, a rate limit refuses it, the code is not valid, or the session was logged out or got
+     * a new ID since the request started.
      * @throws IllegalStateException When a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another
      * one than the secret was stored with.
      */
@@ -437,7 +451,8 @@ public class Mfa {
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
      * @param code The code, as the user typed it.
-     * @return The new recovery codes; empty when MFA is not on, a rate limit refuses it, or the code is not valid.
+     * @return The new recovery codes; empty when MFA is not on, a rate limit refuses it, the code is not valid, or the session was logged out or got a new ID
+     * since the request started.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, or when a code of an authenticator app is given while
      * {@link SecurityConfig#totpSecretKey()} is missing, invalid or another one than the secret was stored with.
      */
@@ -446,8 +461,13 @@ public class Mfa {
         return verifyLoggedIn(request, user, code) ? storeRecoveryCodes(tokenStore, user) : List.of();
     }
 
+    /**
+     * Returns whether the given code is valid for the given logged-in user, and its session was not logged out and got no new ID since the request started,
+     * e.g. by a password reset: a thief can hold back the body of a request until after that.
+     */
     private boolean verifyLoggedIn(HttpServletRequest request, SecurityUser user, String code) {
-        return user.getTotpSecret() != null && rateLimits.allowsClient(request) && verify(request, user, code);
+        return user.getTotpSecret() != null && SessionLoginInterceptor.isCurrent(userStores.get(), request, user) && rateLimits.allowsClient(request)
+            && verify(request, user, code);
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
@@ -504,14 +524,13 @@ public class Mfa {
     }
 
     /**
-     * Returns the secret which the session of the given request offers to the given user, if any. One which it offered to another user is never used: whoever
-     * had the session then may know it.
+     * Returns the secret which the session of the given request offers to the given user, if any. One which it offered to another user, or before the password
+     * changed, is never used: whoever had the session then may know it.
      */
     private static Optional<String> findSecret(HttpServletRequest request, SecurityUser user) {
-        var session = request.getSession(false);
-        return session != null && session.getAttribute(SETUP_KEY) instanceof Setup setup && setup.callerName().equals(user.getCallerName())
-            ? Optional.of(setup.secret())
-            : Optional.empty();
+        return Sessions.find(request, SETUP_KEY, Setup.class)
+            .filter(setup -> setup.callerName().equals(user.getCallerName()) && setup.stamp().equals(SessionLoginInterceptor.stampOf(user)))
+            .map(Setup::secret);
     }
 
     private static String encode(String value) {

@@ -72,6 +72,8 @@ public @interface SecurityConfig {
      * {@link SecurityAuthenticator#consumeContinueURL()} returns it. A Faces ajax request gets a partial response which redirects to the login page, and
      * returns to its page, by {@code Referer}, after login. {@link HttpServletRequest#authenticate} without login asks for login the same way; when it returns
      * {@code false}, the response is written already, so a Faces action must then call {@code FacesContext#responseComplete()}.
+     * <p>
+     * The deployment fails when it does not start with one slash, unless it has a {@code #{...}} expression.
      *
      * @return The path of the login page.
      */
@@ -86,6 +88,8 @@ public @interface SecurityConfig {
      * </pre>
      * <p>
      * Declare the role, by {@code <security-role>} in {@code web.xml} or by {@code @DeclareRoles}.
+     * <p>
+     * The deployment fails when it does not start with one slash, unless it has a {@code #{...}} expression.
      *
      * @return The path to redirect to after login.
      */
@@ -94,6 +98,8 @@ public @interface SecurityConfig {
     /**
      * Returns the path to redirect to after logout by the {@code security} bean or by {@link SecurityAuthenticator#logoutAndRedirect}, relative to the context
      * root. The default is {@code /}.
+     * <p>
+     * The deployment fails when it does not start with one slash, unless it has a {@code #{...}} expression.
      *
      * @return The path to redirect to after logout.
      */
@@ -125,7 +131,7 @@ public @interface SecurityConfig {
      * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default is
      * {@code 600000}, after OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login. It must be at
      * least 1,024, as Jakarta Security requires of {@code Pbkdf2PasswordHash}; this is checked when the application starts, also when the application has its
-     * own {@link SecurityPasswordHasher}.
+     * own {@link SecurityPasswordHasher}. Fewer than the default logs a warning when the application starts: use fewer only in tests.
      *
      * @return The iterations of the PBKDF2 hashes.
      */
@@ -134,18 +140,19 @@ public @interface SecurityConfig {
     /**
      * Returns whether every request of a logged-in session finds the user again, by {@link SecurityUserStore#findByCallerName(String)}: {@code true} or
      * {@code false}, checked when the application starts unless it has {@code #{...}}. When {@code true}, the default, a change of the groups of a user applies
-     * from the next request of each of its sessions, and a session is logged out on its next request when its user is gone, has another password hash or MFA
-     * secret, has an email which is no longer verified while {@link #emailVerificationRequired()}, or must have MFA and has none; that last reason does not
-     * apply to a login by {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. So a password change or reset logs out the other sessions of
-     * the user. That costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap; in a cluster, use a cache
-     * which every node sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password
-     * change until then. The password hash changes also when a login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the
-     * user are then logged out as well. The caller name changes with the email by default, see {@link SecurityUser#getCallerName()}: every session of the user,
-     * its own included, is then logged out. When {@code false}, a session keeps the groups of its login until it is logged out or expires. A {@code #{...}} in
-     * it is evaluated on every request of a logged-in session.
+     * from the next request of each of its sessions, and a session is logged out on its next request when its user is gone, is another one by
+     * {@link SecurityUser#getStableId()}, has another password hash or MFA secret, has an email which is no longer verified while
+     * {@link #emailVerificationRequired()}, or must have MFA and has none; that last reason does not apply to a login by
+     * {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. So a password change or reset logs out the other sessions of the user. That costs
+     * one lookup per request of a logged-in session, so keep the column of the caller name indexed; when the application caches the lookup, use a cache which
+     * every node sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password change
+     * until then. The password hash changes also when a login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the user
+     * are then logged out as well. The caller name changes with the email by default, see {@link SecurityUser#getCallerName()}: every session of the user, its
+     * own included, is then logged out. When {@code false}, a session keeps the groups of its login until it is logged out or expires, and checks none of
+     * these. A {@code #{...}} in it is evaluated on every request of a logged-in session.
      *
      * @return Whether every request of a logged-in session finds the user again.
-     * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
+     * @implNote This is a string instead of a boolean, so that it can hold an expression.
      */
     String refreshLoginOnUserChange() default "true";
 
@@ -172,12 +179,12 @@ public @interface SecurityConfig {
     /**
      * Returns the most attempts per client within a time window, as a number, a slash and a duration as {@link Duration#parse(CharSequence)} takes it, or
      * {@code 0} for no limit. The default is {@code 20/PT1M}, 20 per minute. It allows at most 1,000 attempts per window; for more, set it to {@code 0} and
-     * limit in front of the application. It counts every password login, also by {@link SecurityAuthenticator#changePassword(String, String)} and
-     * {@link SecurityAuthenticator#enableMfa(String, String)}, every code, every sending of a link, every use of a link, and every callback of a provider for a
-     * login which waits for it, together, by the IP address of the client, {@code HttpServletRequest#getRemoteAddr()}: an IPv6 address by its {@code /56}
-     * network prefix, which one client usually has as a whole, and an IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4
-     * address. It caps the work which one client causes: a password check costs a lot of CPU on purpose, see {@link #passwordHashIterations()}. Users behind
-     * one router share one IP address, so keep it generous.
+     * limit in front of the application. It counts every password login, also by {@link SecurityAuthenticator#changePassword(String, String)},
+     * {@link SecurityAuthenticator#enableMfa(String, String)} and {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, every code, every
+     * sending of a link, every use of a link, and every callback of a provider for a login which waits for it, together, by the IP address of the client,
+     * {@code HttpServletRequest#getRemoteAddr()}: an IPv6 address by its {@code /56} network prefix, which one client usually has as a whole, and an
+     * IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4 address. It caps the work which one client causes: a password
+     * check costs a lot of CPU on purpose, see {@link #passwordHashIterations()}. Users behind one router share one IP address, so keep it generous.
      * <p>
      * OmniSecurity never reads the {@code X-Forwarded-For} header itself: the client chooses it. Behind a reverse proxy, let the server take the IP address of
      * the client from that header, and let the proxy overwrite the header rather than append to it, else all clients share the address of the proxy, or a
@@ -190,16 +197,17 @@ public @interface SecurityConfig {
     String clientRateLimit() default "20/PT1M";
 
     /**
-     * Returns the most password logins per email within a time window, also by {@link SecurityAuthenticator#changePassword(String, String)} and
-     * {@link SecurityAuthenticator#enableMfa(String, String)}, in the format of {@link #clientRateLimit()}, or {@code 0} for no limit. The default is
-     * {@code 10/PT1M}, 10 per minute. It stops an attacker who tries many passwords for one account from many IP addresses. It counts by the given email, and
-     * also by the email of the user it finds, so that every spelling which the {@link SecurityUserStore} finds for one user counts together; the latter refuses
-     * as a wrong password does, so that it tells nothing about whether an email is registered. Unknown emails count as well; only a well-formed email gets a
-     * counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox count together, e.g. {@code john+shop@example.com}
-     * as {@code john@example.com}; the user is still found by the exact email. It refuses only the password login: a login by remember me, by magic link, by a
-     * provider or by a check of the application goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the
-     * {@link #tooManyAttemptsMessage()}; {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password. A
-     * {@code #{...}} in it is evaluated on every attempt.
+     * Returns the most password logins per email within a time window, also by {@link SecurityAuthenticator#changePassword(String, String)},
+     * {@link SecurityAuthenticator#enableMfa(String, String)} and {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, in the format of
+     * {@link #clientRateLimit()}, or {@code 0} for no limit. The default is {@code 10/PT1M}, 10 per minute. It stops an attacker who tries many passwords for
+     * one account from many IP addresses. It counts by the given email, and also by the email of the user it finds, so that every spelling which the
+     * {@link SecurityUserStore} finds for one user counts together; the latter refuses as a wrong password does, so that it tells nothing about whether an
+     * email is registered. Unknown emails count as well; only a well-formed email gets a counter. A {@code +tag} in the local part of an email does not count,
+     * so that the aliases of a mailbox count together, e.g. {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the exact
+     * email. It refuses only the password login: a login by remember me, by magic link, by a provider or by a check of the application goes on, so whoever
+     * exhausts it cannot lock the user out. The {@code security} bean shows the {@link #tooManyAttemptsMessage()};
+     * {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password. A {@code #{...}} in it is evaluated
+     * on every attempt.
      *
      * @return The most password logins per email within a time window.
      */
@@ -223,9 +231,9 @@ public @interface SecurityConfig {
      * without {@code #{...}} is checked when the application starts. A login with remember me, e.g. by
      * {@link SecurityAuthenticator#login(String, String, boolean)}, stores a token by the {@link SecurityTokenStore} of the application, and sets it as cookie.
      * When the session expired, the cookie logs in again, and replaces the token by a new one which lasts this long again, see
-     * {@link SecurityTokenType#REMEMBER_ME_ROTATED}. Logout deletes the token; its cookie is removed on logout or on its next use. A {@code #{...}} in it must
-     * give the same value for all requests of a user: the replaced token is recognized by its expiry, so requests which are sent with one cookie at the same
-     * time and see different values are taken as theft.
+     * {@link SecurityTokenType#REMEMBER_ME_ROTATED}. Logout deletes the token, or all those of the user when another request replaced it already; its cookie is
+     * removed on logout or on its next use. A {@code #{...}} in it must give the same value for all requests of a user: the replaced token is recognized by its
+     * expiry, so requests which are sent with one cookie at the same time and see different values are taken as theft.
      * <p>
      * OmniSecurity does this by {@code jakarta.security.enterprise.authentication.mechanism.http.RememberMe} of Jakarta Security. Its cookie is
      * {@code JREMEMBERMEID}, {@code HttpOnly}, and {@code Secure} on a secure request, as {@code HttpServletRequest#isSecure()} tells. Behind a proxy which
@@ -240,17 +248,53 @@ public @interface SecurityConfig {
     /**
      * Returns the absolute URL of the application, e.g. {@code https://example.com/app}, which the links of
      * {@link SecurityAuthenticator#sendEmailVerification(String)}, {@link SecurityAuthenticator#sendPasswordReset(String)} and
-     * {@link SecurityAuthenticator#sendMagicLink(String)}, and the redirect URIs of the {@link #oauthProviders()}, start with. There is none by default.
-     * OmniSecurity never takes it from the request, whose {@code Host} header the client chooses. A {@code #{...}} in it is evaluated on the thread which calls
-     * them, which may handle no request. It must be an absolute {@code http} or {@code https} URL without query, fragment or user info; trailing slashes are
-     * dropped. A value without {@code #{...}} is checked when the application starts. Without it, no link can be created. With it, the application must have a
-     * {@link SecurityTokenStore}, which is checked when the application starts, unless it has {@link #oauthProviders()} and no {@link SecurityMailer}. Use
-     * {@code https} in production: a magic link logs in, so it must not travel in clear text. An {@code http} URL on a host which is not local, such as
-     * {@code localhost} or a private network address, logs a warning.
+     * {@link SecurityAuthenticator#sendMagicLink(String)}, and the redirect URIs of the {@link #oauthProviders()}, start with, and whose origin
+     * {@link #refuseCrossSiteRequests()} allows. There is none by default. OmniSecurity never takes it from the request, whose {@code Host} header the client
+     * chooses. A {@code #{...}} in it is evaluated on the thread which calls them, which may handle no request. It must be an absolute {@code http} or
+     * {@code https} URL without query, fragment or user info; trailing slashes are dropped. A value without {@code #{...}} is checked when the application
+     * starts. Without it, no link can be created. With it, the application must have a {@link SecurityTokenStore}, which is checked when the application
+     * starts, unless it has {@link #oauthProviders()} and no {@link SecurityMailer}. Use {@code https} in production: a magic link logs in, so it must not
+     * travel in clear text. An {@code http} URL on a host which is not local, such as {@code localhost} or a private network address, logs a warning.
      *
      * @return The absolute URL of the application.
      */
     String baseURL() default "";
+
+    /**
+     * Returns whether to refuse a cross-site request: {@code true} or {@code false}, checked when the application starts unless it has {@code #{...}}. Another
+     * site can let the browser of a logged-in user send one, e.g. to log out or to unlink a provider (CSRF). Faces protects its forms by the view state, but
+     * only when that is saved at the server, and the view is not stateless; a servlet and a REST endpoint have no such protection.
+     * <p>
+     * When {@code true}, each request but {@code GET}, {@code HEAD}, {@code OPTIONS} and {@code TRACE} gets status 403, before any filter of the application
+     * runs, unless one of these applies:
+     * <ul>
+     * <li>Its {@code Sec-Fetch-Site} header is {@code same-origin} or {@code none}: the browser tells that it comes from the application itself, or from the
+     * user. This is also how it works at {@code localhost} during development, whatever the {@link #baseURL()} is.</li>
+     * <li>Its {@code Origin} header is the origin of the {@link #baseURL()}, or one of the {@link #additionalAllowedOrigins()}. This is how it works in an old
+     * browser, and over {@code http} on another host than {@code localhost}, where a browser sends no {@code Sec-Fetch-Site}.</li>
+     * <li>It has neither header: it comes from another client than a browser.</li>
+     * </ul>
+     * It needs the {@link #baseURL()}: without it, the deployment fails, also when this has {@code #{...}}. With it, the application must have a
+     * {@link SecurityTokenStore}, see there. It does not protect a {@code GET}, so never let one change anything. Some servers forward a refused {@code POST}
+     * as a {@code POST} to the error page of the application for status 403; the response is then empty, without that page.
+     *
+     * @return Whether to refuse a cross-site request.
+     * @implNote This is a string instead of a boolean, so that it can hold an expression.
+     */
+    String refuseCrossSiteRequests() default "false";
+
+    /**
+     * Returns the origins which {@link #refuseCrossSiteRequests()} allows <strong>on top of</strong> the one of the {@link #baseURL()}, e.g.
+     * {@code https://app.example.com} for a frontend of your own on another host. The origin of the {@link #baseURL()} is always allowed, so do not repeat it
+     * here. The default is none: only the {@link #baseURL()}.
+     * <p>
+     * Each must be an {@code http} or {@code https} URL of only a scheme, a host and optionally a port, which is checked when the application starts unless it
+     * has {@code #{...}}. A subdomain is another origin, and there are no wildcards. Whoever controls such an origin can act for each logged-in user, so name
+     * only your own. This does not let a script there read the response: for that, the application needs CORS headers as well.
+     *
+     * @return The origins which are allowed on top of the one of the {@link #baseURL()}.
+     */
+    String[] additionalAllowedOrigins() default {};
 
     /**
      * Returns the name of the request parameter with the token of a link: of an email verification link, see {@link #emailVerificationPage()}, of a password
@@ -294,7 +338,7 @@ public @interface SecurityConfig {
      * {@code #{...}} in it is evaluated on the thread which logs in, and on the thread which calls {@link SecurityAuthenticator#sendMagicLink(String)}.
      *
      * @return Whether a login needs a verified email.
-     * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
+     * @implNote This is a string instead of a boolean, so that it can hold an expression.
      */
     String emailVerificationRequired() default "true";
 
@@ -314,6 +358,8 @@ public @interface SecurityConfig {
      * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
      * slash, without fragment; a value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on every such
      * request, and also by {@link SecurityAuthenticator#sendEmailVerification(String)}, on the thread which calls it, which may handle no request.
+     * <p>
+     * It may be a folder with a welcome file, e.g. {@code /verify/}.
      *
      * @return The path of the page which an email verification link opens.
      */
@@ -379,7 +425,7 @@ public @interface SecurityConfig {
      * </ul>
      *
      * @return Whether verifying the email by a link also logs in.
-     * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
+     * @implNote This is a string instead of a boolean, so that it can hold an expression.
      */
     String emailVerificationAutoLogin() default "false";
 
@@ -400,6 +446,8 @@ public @interface SecurityConfig {
      * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
      * slash, without fragment; a value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on every such
      * request, and also by {@link SecurityAuthenticator#sendPasswordReset(String)}, on the thread which calls it, which may handle no request.
+     * <p>
+     * It may be a folder with a welcome file, e.g. {@code /reset/}.
      *
      * @return The path of the page which a password reset link opens.
      */
@@ -453,7 +501,7 @@ public @interface SecurityConfig {
      * With {@code false}, the user logs in by the login form with the new password, which also lets the browser offer to save it.
      *
      * @return Whether setting a new password by a link also logs in.
-     * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
+     * @implNote This is a string instead of a boolean, so that it can hold an expression.
      */
     String passwordResetAutoLogin() default "false";
 
@@ -470,12 +518,14 @@ public @interface SecurityConfig {
      * &lt;/h:form&gt;
      * </pre>
      * <p>
-     * Its response to a GET request with a token has {@code Referrer-Policy: no-referrer}, so the token does not leak to another site by {@code Referer}, and
+     * Its response to a GET request with a token has {@code Referrer-Policy: strict-origin}, so the token does not leak to another site by {@code Referer}, and
      * forbids any page, also of the application, to show it in a frame, by {@code Content-Security-Policy: frame-ancestors 'none'} and
      * {@code X-Frame-Options: DENY}, so the button cannot be clicked through a disguise, and has {@code Cache-Control: no-store}, so no cache keeps the token.
      * It must be a normalized path which starts with one slash, without fragment; a value without {@code #{...}} is checked when the application starts. A
      * {@code #{...}} in it is evaluated on every such request, and also by {@link SecurityAuthenticator#sendMagicLink(String)}, on the thread which calls it,
      * which may handle no request.
+     * <p>
+     * It may be a folder with a welcome file, e.g. {@code /magic/}.
      *
      * @return The path of the page which a magic link opens.
      */
@@ -509,10 +559,11 @@ public @interface SecurityConfig {
      * <p>
      * When {@code false}, the default, the page logs in by a button. Two risks of {@code true} are absent then: a mail scanner which follows the link uses up
      * the token before the user does, and one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker
-     * (login CSRF).
+     * (login CSRF). Do not give the session cookie {@code SameSite=Strict} when {@code true}: after a click on another site, such as webmail, the browser
+     * leaves the cookie out of the redirect, so the user looks logged out while the link is used up.
      *
      * @return Whether opening a magic link logs in by itself.
-     * @implNote This is a string instead of a boolean, so that it can hold an EL expression.
+     * @implNote This is a string instead of a boolean, so that it can hold an expression.
      */
     String magicLinkAutoLogin() default "false";
 
@@ -548,6 +599,8 @@ public @interface SecurityConfig {
      * Returns the page which asks the logged-in user whether to link a login by a provider, see {@link SecurityAuthenticator#getProviderLink()}, relative to
      * the context root. The redirect after login goes to it when a login waits for that. The default, empty, is the {@link #loginPage()}, which then does that
      * itself.
+     * <p>
+     * The deployment fails when it does not start with one slash, unless it has a {@code #{...}} expression.
      *
      * @return The page which asks whether to link a login by a provider.
      */
@@ -587,6 +640,8 @@ public @interface SecurityConfig {
     /**
      * Returns the page for the second step of a login, relative to the context root: it asks for the code when {@link SecurityFacade#isMfaPending()}, and
      * offers the setup of MFA when {@link SecurityFacade#isMfaSetupPending()}. The default, empty, is the {@link #loginPage()}, which then does that itself.
+     * <p>
+     * The deployment fails when it does not start with one slash, unless it has a {@code #{...}} expression.
      *
      * @return The page for the second step of a login.
      */

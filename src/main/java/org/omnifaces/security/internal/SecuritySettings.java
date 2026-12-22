@@ -19,8 +19,11 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -72,6 +75,8 @@ public final class SecuritySettings {
         + " of the application: %s";
     private static final int MIN_RATE_LIMIT_MAX_COUNTERS = 1_000;
     private static final int MIN_PASSWORD_HASH_ITERATIONS = 1_024;
+    private static final String FEW_PASSWORD_HASH_ITERATIONS = "@SecurityConfig(passwordHashIterations) is %d: a leaked password hash is easier to crack than"
+        + " with the default of %d. Use fewer only in tests.";
     private static final String INVALID_PASSWORD_HASH_ITERATIONS = "@SecurityConfig(passwordHashIterations) must be at least %d: %d";
     private static final String INVALID_MAX_COUNTERS = "@SecurityConfig(rateLimitMaxCounters) must be at least %d, as each client and email needs counters of"
         + " its own, and a new one is refused once they are all in use: %d";
@@ -82,6 +87,10 @@ public final class SecuritySettings {
         + EXAMPLE_BASE_URL + ": %s";
     private static final String PROVIDERS_NEED_BASE_URL = "@SecurityConfig(oauthProviders) needs baseURL, which the redirect URI of each provider starts with: the"
         + " absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
+    private static final String CROSS_SITE_NEEDS_BASE_URL = "@SecurityConfig(refuseCrossSiteRequests) needs baseURL, whose origin it allows: the absolute URL of the"
+        + " application, such as " + EXAMPLE_BASE_URL + ".";
+    private static final String INVALID_ORIGIN = "@SecurityConfig(additionalAllowedOrigins) must be http or https URLs of only a scheme, a host and optionally a"
+        + " port, such as https://app.example.com: %s";
     private static final String UNKNOWN_PROVIDER = "@SecurityConfig(oauthProviders) has no provider with name %s, only: %s";
     private static final String NO_BASE_URL = "@SecurityConfig(baseURL) is not set, so no email verification link, no password reset link and no magic link"
         + " can be created, and a user whose email is not verified cannot log in unless emailVerificationRequired is false. Set it to the absolute URL of the"
@@ -89,6 +98,8 @@ public final class SecuritySettings {
         + EXAMPLE_BASE_URL + ".";
     private static final String HTTP_BASE_URL = "@SecurityConfig(baseURL) is http on a host which is not local, so links go out without TLS: %s";
     private static final String INVALID_PAGE = "@SecurityConfig(%s) must be a normalized path which starts with one slash, without fragment: %s";
+    private static final String INVALID_PAGE_START = "@SecurityConfig(%s) must be a path which starts with one slash: %s";
+    private static final Pattern PAGE_START = Pattern.compile("/(?![/\\\\])");
     private static final String INVALID_TOKEN_PARAMETER = "@SecurityConfig(tokenParameter) must be a name of letters, digits, -, ., _ or ~: %s";
     private static final Pattern TOKEN_PARAMETER = Pattern.compile("[A-Za-z0-9._~-]+");
     private static final String INVALID_BOOLEAN = "@SecurityConfig(%s) must be true or false: %s";
@@ -100,6 +111,9 @@ public final class SecuritySettings {
     private static final String PATH_SEPARATOR = "/";
     private static final String HTTP = "http";
     private static final String HTTPS = "https";
+    private static final int HTTP_PORT = 80;
+    private static final int HTTPS_PORT = 443;
+    private static final int NO_PORT = -1;
     private static final String QUERY = "?";
     private static final String NEXT_PARAMETER = "&";
     private static final Map<ClassLoader, SecuritySettings> BY_CLASS_LOADER = new ConcurrentHashMap<>();
@@ -118,7 +132,7 @@ public final class SecuritySettings {
         Expression refreshLoginOnUserChange, Expression passwordChangedMessage, Expression passwordChangeFailedMessage,
         Expression clientRateLimit, Expression loginRateLimit,
         Expression rememberMeMaxAge,
-        Expression baseURL, Expression tokenParameter, Expression linkRateLimit,
+        Expression baseURL, Expression refuseCrossSiteRequests, List<Expression> additionalAllowedOrigins, Expression tokenParameter, Expression linkRateLimit,
         Expression emailVerificationRequired, Expression emailVerificationPage, Expression emailVerificationMaxAge, Expression emailVerificationSentMessage,
         Expression emailVerifiedMessage, Expression emailNotVerifiedMessage, Expression emailVerificationAutoLogin,
         Expression passwordResetPage, Expression passwordResetMaxAge, Expression passwordResetSentMessage, Expression passwordResetMessage,
@@ -226,6 +240,8 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.loginRateLimit(), el),
             ExpressionResolver.parse(config.rememberMeMaxAge(), el),
             ExpressionResolver.parse(config.baseURL(), el),
+            ExpressionResolver.parse(config.refuseCrossSiteRequests(), el),
+            Arrays.stream(config.additionalAllowedOrigins()).map(origin -> ExpressionResolver.parse(origin, el)).toList(),
             ExpressionResolver.parse(config.tokenParameter(), el),
             ExpressionResolver.parse(config.linkRateLimit(), el),
             ExpressionResolver.parse(config.emailVerificationRequired(), el),
@@ -301,12 +317,18 @@ public final class SecuritySettings {
      * by a listener of the application which runs earlier. The {@code #{...}} expressions are evaluated on every use.
      *
      * @throws IllegalStateException When a {@code ${...}} expression has no value, or when a bean of a {@code ${...}} expression uses these settings while they
-     * are resolved, or when a max age, a rate limit, the most rate limit counters, the password hash iterations, a true or false attribute, the
+     * are resolved, or when a page, a max age, a rate limit, the most rate limit counters, the password hash iterations, a true or false attribute, the
      * {@link SecurityConfig#tokenParameter()}, a non-empty {@link SecurityConfig#totpSecretKey()}, or a non-empty {@link SecurityConfig#baseURL()} with the
-     * pages of the links, without {@code #{...}}, is invalid, or when a provider is invalid, or configured without {@link SecurityConfig#baseURL()}.
+     * pages of the links, without {@code #{...}}, is invalid, or when {@link SecurityConfig#refuseCrossSiteRequests()} is configured without it, or when a
+     * provider is invalid, or configured without {@link SecurityConfig#baseURL()}.
      */
     void resolve() {
         var resolved = expressions();
+        checkPage("loginPage", resolved.loginPage());
+        checkPage("landingPage", resolved.landingPage());
+        checkPage("logoutPage", resolved.logoutPage());
+        checkOptionalPage("providerLinkPage", resolved.providerLinkPage());
+        checkOptionalPage("mfaPage", resolved.mfaPage());
 
         if (!resolved.refreshLoginOnUserChange().hasEL()) {
             isRefreshLoginOnUserChange();
@@ -324,7 +346,10 @@ public final class SecuritySettings {
             getLinkRateLimit();
         }
 
-        getPasswordHashIterations();
+        if (getPasswordHashIterations() < DEFAULTS.passwordHashIterations()) {
+            logger.warning(String.format(FEW_PASSWORD_HASH_ITERATIONS, getPasswordHashIterations(), DEFAULTS.passwordHashIterations()));
+        }
+
         getRateLimitMaxCounters();
 
         if (!resolved.rememberMeMaxAge().hasEL()) {
@@ -370,8 +395,35 @@ public final class SecuritySettings {
             isMagicLinkAutoLogin();
         }
 
+        checkCrossSiteRequests(resolved);
         checkProviders(resolved);
         checkMfa(resolved);
+    }
+
+    private static void checkOptionalPage(String attribute, Expression page) {
+        if (page.hasEL() || !page.evaluate().isEmpty()) {
+            checkPage(attribute, page);
+        }
+    }
+
+    private static void checkPage(String attribute, Expression page) {
+        if (page.hasEL()) {
+            return;
+        }
+
+        var path = page.evaluate();
+
+        if (!PAGE_START.matcher(path).lookingAt()) {
+            throw new IllegalStateException(String.format(INVALID_PAGE_START, attribute, path));
+        }
+    }
+
+    private void checkCrossSiteRequests(Expressions resolved) {
+        if ((resolved.refuseCrossSiteRequests().hasEL() || isRefuseCrossSiteRequests()) && !hasLinks()) {
+            throw new IllegalStateException(CROSS_SITE_NEEDS_BASE_URL);
+        }
+
+        resolved.additionalAllowedOrigins().stream().filter(origin -> !origin.hasEL()).forEach(origin -> parseOrigin(origin.evaluate()));
     }
 
     private void checkProviders(Expressions resolved) {
@@ -581,27 +633,36 @@ public final class SecuritySettings {
             throw new IllegalStateException(MISSING_BASE_URL);
         }
 
-        URI uri;
-
-        try {
-            uri = new URI(value);
-        }
-        catch (URISyntaxException e) {
-            throw new IllegalStateException(String.format(INVALID_BASE_URL, value), e);
-        }
-
-        if (
-            !(HTTPS.equalsIgnoreCase(uri.getScheme()) || HTTP.equalsIgnoreCase(uri.getScheme())) || uri.getHost() == null || uri.getRawQuery() != null
-                || uri.getRawFragment() != null || uri.getRawUserInfo() != null
-        ) {
-            throw new IllegalStateException(String.format(INVALID_BASE_URL, value));
-        }
+        var uri = parseURL(value, INVALID_BASE_URL);
 
         if (HTTP.equalsIgnoreCase(uri.getScheme()) && !LocalHosts.isLocal(uri.getHost()) && httpBaseURLLogged.compareAndSet(false, true)) {
             logger.warning(String.format(HTTP_BASE_URL, value));
         }
 
         return value.replaceFirst(TRAILING_SLASHES, "");
+    }
+
+    /**
+     * Returns whether to refuse a cross-site request, see {@link SecurityConfig#refuseCrossSiteRequests()}.
+     *
+     * @return Whether to refuse a cross-site request.
+     */
+    boolean isRefuseCrossSiteRequests() {
+        return parseBoolean("refuseCrossSiteRequests", expressions().refuseCrossSiteRequests().evaluate());
+    }
+
+    /**
+     * Returns the origins from which a request is no cross-site request, as a browser writes them in the {@code Origin} header: the one of the
+     * {@link SecurityConfig#baseURL()}, and the {@link SecurityConfig#additionalAllowedOrigins()}.
+     *
+     * @return The allowed origins.
+     * @throws IllegalStateException When {@link #getBaseURL()} throws, or an additional one is invalid.
+     */
+    Set<String> getAllowedOrigins() {
+        var origins = new HashSet<String>();
+        origins.add(originOf(URI.create(getBaseURL())));
+        expressions().additionalAllowedOrigins().forEach(origin -> origins.add(parseOrigin(origin.evaluate())));
+        return origins;
     }
 
     /**
@@ -683,7 +744,8 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns the decoded path of the page which a link of the given kind opens, as a request of it has it in its servlet path and path info.
+     * Returns the decoded path of the page which a link of the given kind opens, relative to the context root. A page which is a folder is requested by this
+     * path, with or without a slash at its end, while the servlet path has its welcome file.
      *
      * @param kind The kind of link.
      * @return The decoded path of the page which a link of the given kind opens.
@@ -1041,6 +1103,50 @@ public final class SecuritySettings {
         }
 
         return duration;
+    }
+
+    /**
+     * Returns the given absolute http or https URL without query, fragment or user info.
+     *
+     * @throws IllegalStateException When it is another one, with the given message, which has a placeholder for the value.
+     */
+    private static URI parseURL(String value, String message) {
+        URI uri;
+
+        try {
+            uri = new URI(value);
+        }
+        catch (URISyntaxException e) {
+            throw new IllegalStateException(String.format(message, value), e);
+        }
+
+        if (
+            !(HTTPS.equalsIgnoreCase(uri.getScheme()) || HTTP.equalsIgnoreCase(uri.getScheme())) || uri.getHost() == null || uri.getRawQuery() != null
+                || uri.getRawFragment() != null || uri.getRawUserInfo() != null
+        ) {
+            throw new IllegalStateException(String.format(message, value));
+        }
+
+        return uri;
+    }
+
+    private static String parseOrigin(String value) {
+        var uri = parseURL(value, INVALID_ORIGIN);
+
+        if (!uri.getRawPath().isEmpty()) {
+            throw new IllegalStateException(String.format(INVALID_ORIGIN, value));
+        }
+
+        return originOf(uri);
+    }
+
+    /**
+     * Returns the origin of the given URL as a browser writes it: in lower case, without the default port of the scheme.
+     */
+    private static String originOf(URI url) {
+        var defaultPort = HTTPS.equalsIgnoreCase(url.getScheme()) ? HTTPS_PORT : HTTP_PORT;
+        var port = url.getPort() == NO_PORT || url.getPort() == defaultPort ? "" : ":" + url.getPort();
+        return (url.getScheme() + "://" + url.getHost() + port).toLowerCase(Locale.ROOT);
     }
 
     private static boolean parseBoolean(String attribute, String value) {

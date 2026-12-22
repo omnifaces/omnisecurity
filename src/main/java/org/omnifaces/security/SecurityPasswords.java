@@ -16,6 +16,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
 import org.omnifaces.security.internal.PasswordHashing;
+import org.omnifaces.security.internal.PasswordRules;
 
 /**
  * Hashes passwords the way OmniSecurity verifies them on login: normalized to NFC, by the {@link SecurityPasswordHasher} of the application, else by PBKDF2
@@ -36,13 +37,16 @@ public class SecurityPasswords {
     /**
      * Returns a new hash of the given password. Use it to store a password, e.g. on sign-up: store the hash, so that {@link SecurityUser#getPasswordHash()}
      * returns it. A logged-in user changes the password by {@link SecurityAuthenticator#changePassword(String, String)}; when the application changes the hash
-     * by itself, it also calls {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}. Never pass the hash to
+     * by itself, it also calls {@link SecurityAuthenticator#revokeLogins(SecurityUser)}. Never pass the hash to
      * {@link SecurityAuthenticator#login(String, String)}: that takes the password as the user typed it.
      *
      * @param password The password as the user typed it.
      * @return A new hash of the given password.
+     * @throws IllegalArgumentException When the password is {@code null}, empty, or longer than 4,096 {@code char}s. {@link SecurePassword} refuses such a
+     * password, except {@code null}, which {@code NotNull} refuses.
      */
     public String hash(String password) {
+        PasswordRules.requireNew(password);
         return passwordHashing.hash(password);
     }
 

@@ -41,9 +41,17 @@ public final class PasswordRules {
     /** The lowest {@link SecurePassword#max()}: NIST advises to permit at least 64 characters. */
     public static final int LOWEST_MAX_LENGTH = 64;
 
+    /** The highest {@link SecurePassword#max()}: the time to look for runs and words grows with the cube of the length. */
+    public static final int HIGHEST_MAX_LENGTH = 256;
+
+    /** The most {@code char}s of a password: the time to normalize a longer one can grow with the square of its length. */
+    public static final int MAX_CHARS = 4096;
+
     /** The default message for a password which is made of runs and words. */
     public static final String GUESSABLE_MESSAGE = "This password is too easy to guess.";
 
+    private static final String MISSING = "The new password must not be null or empty.";
+    private static final String TOO_LONG = "The password must not be longer than " + MAX_CHARS + " chars.";
     private static final int MAX_AFFIX_LENGTH = 5;
     private static final int MIN_REPEATS = 2;
     private static final int MIN_RUN_LENGTH = 3;
@@ -146,12 +154,50 @@ public final class PasswordRules {
     }
 
     /**
+     * Returns whether the given password, not normalized, has more than {@link #MAX_CHARS}.
+     *
+     * @param password The password.
+     * @return Whether the given password is too long to normalize.
+     */
+    public static boolean isTooLong(CharSequence password) {
+        return password.length() > MAX_CHARS;
+    }
+
+    /**
+     * Refuses the given password when it is too long.
+     *
+     * @param password The password.
+     * @throws IllegalArgumentException When the given password {@link #isTooLong(CharSequence)}.
+     */
+    public static void requireNotTooLong(CharSequence password) {
+        if (isTooLong(password)) {
+            throw new IllegalArgumentException(TOO_LONG);
+        }
+    }
+
+    /**
+     * Refuses the given new password when it is {@code null}, empty or too long.
+     *
+     * @param password The new password.
+     * @throws IllegalArgumentException When the given new password is {@code null}, empty, or {@link #isTooLong(CharSequence)}.
+     */
+    public static void requireNew(CharSequence password) {
+        if (password == null || password.isEmpty()) {
+            throw new IllegalArgumentException(MISSING);
+        }
+
+        requireNotTooLong(password);
+    }
+
+    /**
      * Returns the given password normalized to NFC, as NIST advises before hashing, so that the same characters typed on another device give the same hash.
      *
      * @param password The password.
      * @return The given password normalized to NFC.
+     * @throws IllegalArgumentException When the given password {@link #isTooLong(CharSequence)}.
      */
     public static String normalize(String password) {
+        requireNotTooLong(password);
         return Normalizer.normalize(password, Normalizer.Form.NFC);
     }
 
@@ -244,18 +290,24 @@ public final class PasswordRules {
      * after the other, e.g. {@code qwerty123456} of a keyboard walk and a sequence. When it has a word, it may be preceded and followed by together at most 5
      * characters other than letters, e.g. {@code P@ssw0rd2024!} of the word {@code password} and an affix. A word matches also with look-alike characters, e.g.
      * {@code 0} for {@code o}, {@code 1}, {@code !} or {@code l} for {@code i}, {@code 2} for {@code z}, {@code 3} for {@code e}, {@code 4} or {@code @} for
-     * {@code a}, {@code 5} or {@code $} for {@code s}, {@code 6} or {@code 9} for {@code g}, {@code 7} for {@code t}, and {@code 8} for {@code b}.
+     * {@code a}, {@code 5} or {@code $} for {@code s}, {@code 6} or {@code 9} for {@code g}, {@code 7} for {@code t}, and {@code 8} for {@code b}. A word which
+     * {@link #isTooLong(CharSequence)} is ignored.
      *
      * @param password The password.
      * @param runs The kinds of runs to look for.
      * @param words The words to look for, e.g. from {@link #commonWordsOf(SecurePassword)}, {@link #wordsOf(String)} and {@link #wordsOfURL(String)}.
      * @return Whether the entire given password is made of runs of the given kinds and of the given words.
+     * @throws IllegalArgumentException When the given password {@link #isTooLong(CharSequence)}.
      */
     public static boolean isMadeOf(String password, Set<Run> runs, Collection<String> words) {
         var codePoints = fold(password).codePoints().toArray();
         var wordLookAlikes = new ArrayList<int[]>(words.size());
 
         for (var word : words) {
+            if (isTooLong(word)) {
+                continue;
+            }
+
             var lookAlikes = lookAlikesOf(fold(word).codePoints().toArray());
 
             if (lookAlikes.length > 0) {

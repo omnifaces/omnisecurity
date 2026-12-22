@@ -25,6 +25,8 @@ import jakarta.faces.event.PhaseEvent;
 import jakarta.faces.event.PhaseId;
 import jakarta.faces.event.PhaseListener;
 import jakarta.faces.lifecycle.LifecycleFactory;
+import jakarta.faces.webapp.FacesServlet;
+import jakarta.servlet.Registration;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -44,9 +46,14 @@ final class ProviderMessages {
 
     /**
      * Registers the phase listener which shows the messages. Call it after the context listeners ran: one of them starts Faces. It is registered by code and is
-     * a proxy, because a Faces descriptor or a class which implements a Faces type in this JAR can make the server start Faces in an application without it.
+     * a proxy, because a Faces descriptor or a class which implements a Faces type in this JAR can make the server start Faces in an application without it. In
+     * such an application it does nothing: looking for Faces there makes Mojarra log errors.
      */
     static void register(ServletContext context) {
+        if (!hasFacesServlet(context)) {
+            return;
+        }
+
         try {
             var lifecycles = (LifecycleFactory) FactoryFinder.getFactory(FactoryFinder.LIFECYCLE_FACTORY);
             lifecycles.getLifecycle(LifecycleFactory.DEFAULT_LIFECYCLE).addPhaseListener(createListener());
@@ -57,6 +64,13 @@ final class ProviderMessages {
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * Returns whether the given application has a {@link FacesServlet}.
+     */
+    static boolean hasFacesServlet(ServletContext context) {
+        return context.getServletRegistrations().values().stream().map(Registration::getClassName).anyMatch(FacesServlet.class.getName()::equals);
+    }
 
     private static PhaseListener createListener() {
         return (PhaseListener) Proxy.newProxyInstance(

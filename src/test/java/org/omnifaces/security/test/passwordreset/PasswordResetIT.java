@@ -29,6 +29,7 @@ import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.internal.LinkKind;
+import org.omnifaces.security.internal.PasswordRules;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 /**
@@ -129,10 +130,11 @@ public class PasswordResetIT extends OmniSecurityIT {
     }
 
     @Test
-    void emptyPasswordIsRefusedAndKeepsLinkUsable() {
+    void emptyOrTooLongPasswordIsRefusedAndKeepsLinkUsable() {
         var email = signUp(true);
         var token = tokenOf(createLink(LinkKind.PASSWORD_RESET, email));
         assertEquals(AccountServlet.REFUSED, reset(token, ""));
+        assertEquals(AccountServlet.REFUSED, reset(token, "x".repeat(PasswordRules.MAX_CHARS + 1)));
         assertEquals(SUCCESS, login(email, PASSWORD));
         assertEquals("true", reset(token, NEW_PASSWORD));
     }
@@ -273,12 +275,43 @@ public class PasswordResetIT extends OmniSecurityIT {
     }
 
     @Test
+    void revokedLinksAndRememberMeOfUserNoLongerWork() {
+        var email = signUp(true);
+        post("login", Map.of("email", email, "password", PASSWORD, "rememberMe", "true"));
+        var resetToken = tokenOf(createLink(LinkKind.PASSWORD_RESET, email));
+        var magicToken = tokenOf(createLink(LinkKind.MAGIC_LINK, email));
+        var unverified = signUp(false);
+        var verificationToken = tokenOf(createLink(LinkKind.EMAIL_VERIFICATION, unverified));
+        post("revoke", Map.of("email", email));
+        post("revoke", Map.of("email", unverified));
+        assertEquals(email, get(WHOAMI).body());
+        expireSession();
+        assertEquals(302, get(WHOAMI).statusCode());
+        assertEquals("false", reset(resetToken, NEW_PASSWORD));
+        assertNotEquals(SUCCESS, post("status", Map.of("token", magicToken)).body());
+        assertEquals("false", post("verifyemail", Map.of("token", verificationToken)).body());
+        assertEquals("false", verified(unverified));
+        assertEquals(SUCCESS, login(email, PASSWORD));
+    }
+
+    @Test
     void failingStoreLeavesLinkUsable() {
         var email = signUp(true);
         var token = tokenOf(createLink(LinkKind.PASSWORD_RESET, email));
         post("failstore", Map.of("failing", "true"));
         assertEquals(STORE_FAILURE, reset(token, NEW_PASSWORD));
         post("failstore", Map.of("failing", "false"));
+        assertEquals("true", reset(token, NEW_PASSWORD));
+        assertEquals(SUCCESS, login(email, NEW_PASSWORD));
+    }
+
+    @Test
+    void failingCommitLeavesLinkUsable() {
+        var email = signUp(true);
+        var token = tokenOf(createLink(LinkKind.PASSWORD_RESET, email));
+        post("failstore", Map.of("uncommittable", "true"));
+        assertNotEquals("true", reset(token, NEW_PASSWORD));
+        post("failstore", Map.of("uncommittable", "false"));
         assertEquals("true", reset(token, NEW_PASSWORD));
         assertEquals(SUCCESS, login(email, NEW_PASSWORD));
     }

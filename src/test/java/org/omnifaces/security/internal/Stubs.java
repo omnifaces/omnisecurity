@@ -64,4 +64,12 @@ final class Stubs {
         }
     }
 
+    /**
+     * Throws the given checked exception without declaring it, as an interceptor of an application can. Throw it by a class: a stub wraps it.
+     */
+    @SuppressWarnings("unchecked")
+    static <E extends Exception> void throwUndeclared(Exception exception) throws E {
+        throw (E) exception;
+    }
+
 }

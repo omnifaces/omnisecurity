@@ -15,6 +15,8 @@ package org.omnifaces.security.test.password;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.omnifaces.security.test.password.TestUsers.ACCENTED;
+import static org.omnifaces.security.test.password.TestUsers.ACCENTED_PASSWORD;
 import static org.omnifaces.security.test.password.TestUsers.ADMIN;
 import static org.omnifaces.security.test.password.TestUsers.ALICE;
 import static org.omnifaces.security.test.password.TestUsers.LEGACY;
@@ -288,8 +290,23 @@ public class PasswordLoginIT extends OmniSecurityIT {
     }
 
     @Test
+    void loginAfterAuthenticateBehindForwardReturnsToRequestedPage() {
+        assertEquals(TestConfig.LOGIN_PAGE, redirectPath(get("forward?id=1")));
+        assertEquals("/forward?id=1", redirectPath(login(ALICE, PASSWORD)));
+    }
+
+    @Test
     void authenticateWithoutLoginAnswers401ToScript() {
         assertEquals(401, fetch(AUTHENTICATE, ACCEPT, "*/*").statusCode());
+    }
+
+    @Test
+    void nonAsciiPasswordLogsInByFacesServletAndRest() {
+        assertEquals(TestConfig.LANDING_PAGE, redirectPath(login(ACCENTED, ACCENTED_PASSWORD)));
+        newBrowser();
+        assertEquals(TestConfig.LANDING_PAGE, redirectPath(loginAndRedirect(ACCENTED, ACCENTED_PASSWORD)));
+        newBrowser();
+        assertEquals(204, post(API_LOGIN, Map.of(EMAIL, ACCENTED, PASSWORD_FIELD, ACCENTED_PASSWORD)).statusCode());
     }
 
     @Test

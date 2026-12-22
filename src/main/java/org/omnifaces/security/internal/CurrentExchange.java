@@ -20,6 +20,7 @@ import java.util.Set;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.SessionTrackingMode;
 import jakarta.servlet.http.HttpFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -28,8 +29,9 @@ import jakarta.servlet.http.HttpServletResponse;
  * Keeps the request and response of the current thread, so that {@code SecurityAuthenticator} needs no parameters for them. {@link SecurityInitializer} maps it
  * on all dispatches twice: before the declared filters, so that a filter which handles the request itself, as some web frameworks do, finds an exchange; and
  * after them, so that a servlet and what it calls see the request and response as those filters wrapped them. A FORWARD or INCLUDE keeps an exchange which
- * passed the declared filters; a FORWARD by a declared filter, e.g. a URL rewrite filter, gets its own. Before the declared filters, it lets {@link LinkOpener}
- * handle a request which opens a link with a token, and {@link ProviderLogins} the callback of a provider, with the exchange set.
+ * passed the declared filters; a FORWARD by a declared filter, e.g. a URL rewrite filter, gets its own. Before the declared filters, it lets
+ * {@link CrossSiteRequests} refuse a cross-site request, {@link LinkOpener} handle a request which opens a link with a token, and {@link ProviderLogins} the
+ * callback of a provider, with the exchange set.
  */
 public final class CurrentExchange extends HttpFilter {
 
@@ -40,6 +42,9 @@ public final class CurrentExchange extends HttpFilter {
         + " resource or a Faces action; not from a request listener, an authentication mechanism which the container calls before the filter chain, or"
         + " another thread."
         + SecuritySettings.ABSOLUTE_ORDERING_HINT;
+
+    static final String URL_TRACKING = "OmniSecurity needs the session ID by cookie only, because a URL leaks it."
+        + " Do not call ServletContext#setSessionTrackingModes with SessionTrackingMode.URL.";
 
     private final boolean afterDeclaredFilters;
 
@@ -57,6 +62,10 @@ public final class CurrentExchange extends HttpFilter {
 
     @Override
     public void init() {
+        if (getServletContext().getEffectiveSessionTrackingModes().contains(SessionTrackingMode.URL)) {
+            throw new IllegalStateException(URL_TRACKING);
+        }
+
         if (afterDeclaredFilters && Expression.FACES_AVAILABLE && SecuritySettings.of(getServletContext()).hasProviders()) {
             ProviderMessages.register(getServletContext());
         }
@@ -71,10 +80,11 @@ public final class CurrentExchange extends HttpFilter {
             return;
         }
 
+        Sessions.rememberEpoch(request);
         CURRENT.set(new Exchange(request, response, afterDeclaredFilters));
 
         try {
-            if (afterDeclaredFilters || request.getDispatcherType() != DispatcherType.REQUEST || !isHandled(request, response)) {
+            if (afterDeclaredFilters || !isHandled(request, response)) {
                 chain.doFilter(request, response);
             }
         }
@@ -120,7 +130,11 @@ public final class CurrentExchange extends HttpFilter {
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     private static boolean isHandled(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        return ProviderLogins.open(request, response) || LinkOpener.open(request, response);
+        return switch (request.getDispatcherType()) {
+            case REQUEST -> CrossSiteRequests.refuse(request, response) || ProviderLogins.open(request, response) || LinkOpener.open(request, response);
+            case ERROR -> CrossSiteRequests.refuse(request, response);
+            default -> false;
+        };
     }
 
     private static Exchange current() {

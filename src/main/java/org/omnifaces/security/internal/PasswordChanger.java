@@ -38,9 +38,6 @@ public class PasswordChanger {
     private PasswordHashing passwordHashing;
 
     @Inject
-    private RememberMeStore rememberMeStore;
-
-    @Inject
     private RateLimits rateLimits;
 
     /**
@@ -59,7 +56,8 @@ public class PasswordChanger {
 
     /**
      * Returns whether the client may try, and the given password is the current one of the given logged-in user, if the user has one: so that a stolen session
-     * cannot change how the user logs in.
+     * cannot change how the user logs in. Neither can a session which was logged out since the request started, e.g. because the user turned MFA on: a thief
+     * can hold back the body of a request until after that.
      *
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
@@ -67,40 +65,41 @@ public class PasswordChanger {
      * @return Whether the rate limits let the attempt through, and the given password is the current one, if the user has one.
      */
     public boolean isConfirmed(HttpServletRequest request, SecurityUser user, String password) {
+        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user)) {
+            return false;
+        }
+
         return user.getPasswordHash() == null ? rateLimits.allowsClient(request) : password != null && isCurrent(request, user, password);
     }
 
     /**
      * Changes the password of the given user, who is logged in by the given request, when the given current password matches. It stores the hash of the new
      * password, gives the login of the session the new password hash, so that only the other sessions of the user are logged out, changes the session ID, and
-     * forgets every login with remember me of the user, except the one of the given request, and all its links, except an email verification link which it
-     * still needs. It counts as a password login for the rate limits, see {@link RateLimits#allowsClient(HttpServletRequest)} and
+     * forgets every login with remember me of the user, also the one of the given request, because its cookie may be copied, and all its links, except an email
+     * verification link which it still needs. It counts as a password login for the rate limits, see {@link RateLimits#allowsClient(HttpServletRequest)} and
      * {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}.
      *
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
      * @param currentPassword The current password.
      * @param newPassword The new password, not empty.
-     * @return Whether the password is changed; {@code false} when a rate limit refuses it, the current password does not match, or another request changed the
-     * password at the same time.
+     * @return Whether the password is changed; {@code false} when a rate limit refuses it, the current password does not match, another request changed the
+     * password at the same time, or the session was logged out or got a new ID since the request started.
      */
     public boolean change(HttpServletRequest request, SecurityUser user, String currentPassword, String newPassword) {
-        if (!isCurrent(request, user, currentPassword)) {
+        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user) || !isCurrent(request, user, currentPassword)) {
             return false;
         }
 
         var passwordHash = passwordHashing.hash(newPassword);
-        SessionLoginInterceptor.prepareStamp(request, passwordHash, user.getTotpSecret());
+        SessionLoginInterceptor.prepareStamp(request, user, passwordHash, user.getTotpSecret());
         var changed = changeAndForget(
             () -> userStores.get().replacePasswordHash(user, user.getPasswordHash(), passwordHash),
-            () -> tokenStores.find().ifPresent(tokenStore -> {
-                rememberMeStore.forgetOthers(tokenStore, user);
-                forgetLinks(tokenStore, user, user.isEmailVerified());
-            })
+            () -> tokenStores.find().ifPresent(tokenStore -> forgetLogins(tokenStore, user, user.isEmailVerified()))
         );
 
         if (changed) {
-            SessionLoginInterceptor.restamp(request, passwordHash, user.getTotpSecret());
+            SessionLoginInterceptor.restamp(request, user, passwordHash, user.getTotpSecret());
         }
 
         return changed;
@@ -123,14 +122,14 @@ public class PasswordChanger {
     }
 
     /**
-     * Forgets every login with remember me of the given user and all its links, after a link proved that the user controls the email, and its password changed.
+     * Forgets every login with remember me of the given user and all its links, except an email verification link when the email is not verified yet.
+     *
+     * @param tokenStore The token store.
+     * @param user The user.
+     * @param emailVerified Whether the user no longer needs an email verification link.
      */
-    static void forgetLogins(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
+    public static void forgetLogins(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, boolean emailVerified) {
         RememberMeStore.forget(tokenStore, user);
-        forgetLinks(tokenStore, user, true);
-    }
-
-    private static void forgetLinks(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, boolean emailVerified) {
         tokenStore.deleteStale(user, SecurityTokenType.MAGIC_LINK);
         tokenStore.deleteStale(user, SecurityTokenType.PASSWORD_RESET);
 

@@ -25,21 +25,22 @@ public enum SecurityProviderStatus {
     RATE_LIMITED,
 
     /**
-     * No user is linked to the login. When a user has the email of the login, and logs in in another way within 10 minutes in the same session, then
-     * {@link SecurityAuthenticator#getProviderLink()} offers to link it.
+     * No user is linked to the login. When a user has the email of the login, the provider verified that email, and the user logs in in another way within 10
+     * minutes in the same session, then {@link SecurityAuthenticator#getProviderLink()} offers to link it.
      */
     NOT_LINKED,
 
     /**
      * As {@link #EMAIL_VERIFICATION_SENT}, but nothing is mailed, because the application has no {@link SecurityMailer}. When the email is of another user,
-     * that user can link the login, as with {@link #NOT_LINKED}. It does not tell whether the email is registered.
+     * that user can link the login by {@link SecurityAuthenticator#linkProvider(String, String)}. It does not tell whether the email is registered.
      */
     EMAIL_NOT_VERIFIED,
 
     /**
      * The email is not verified yet, see {@link SecurityConfig#emailVerificationRequired()}, or the user must set up MFA, which needs a verified email. The
      * user of the login, also a new one, gets an email verification link. When the email is of another user, nothing is mailed, and that user can link the
-     * login, as with {@link #NOT_LINKED}. Show the same message for both, so that it does not tell whether the email is registered.
+     * login by {@link SecurityAuthenticator#linkProvider(String, String)}. Show the same message for both, so that it does not tell whether the email is
+     * registered.
      */
     EMAIL_VERIFICATION_SENT,
 

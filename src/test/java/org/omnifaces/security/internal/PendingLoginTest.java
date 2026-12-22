@@ -13,6 +13,7 @@
 package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -57,7 +58,17 @@ class PendingLoginTest {
         assertEquals(Optional.empty(), PendingLogin.find(request()));
     }
 
+    @Test
+    void doesNotWaitForRequestWhichStartedBeforeIt() {
+        var held = request();
+        Sessions.rememberEpoch(held);
+        PendingLogin.start(request(), user(), true, Duration.ofMinutes(1));
+        assertTrue(PendingLogin.find(request()).isPresent());
+        assertEquals(Optional.empty(), PendingLogin.find(held));
+    }
+
     private HttpServletRequest request() {
+        var requestAttributes = new HashMap<String, Object>();
         var session = Stubs.stub(HttpSession.class, (method, args) -> switch (method) {
             case "getAttribute" -> attributes.get(args[0]);
             case "setAttribute" -> attributes.put((String) args[0], args[1]);
@@ -66,8 +77,11 @@ class PendingLoginTest {
         });
         return Stubs.stub(HttpServletRequest.class, (method, args) -> switch (method) {
             case "getSession" -> session;
+            case "getRequestedSessionId" -> null;
             case "getRemoteUser" -> remoteUser;
-            case "changeSessionId", "setAttribute", "removeAttribute" -> null;
+            case "changeSessionId", "removeAttribute" -> null;
+            case "getAttribute" -> requestAttributes.get(args[0]);
+            case "setAttribute" -> requestAttributes.put((String) args[0], args[1]);
             default -> throw new UnsupportedOperationException(method);
         });
     }
@@ -75,7 +89,7 @@ class PendingLoginTest {
     private static SecurityUser user() {
         return Stubs.stub(SecurityUser.class, (method, args) -> switch (method) {
             case "getCallerName" -> ALICE;
-            case "getTotpSecret", "getPasswordHash" -> SECRET;
+            case "getStableId", "getTotpSecret", "getPasswordHash" -> SECRET;
             default -> throw new UnsupportedOperationException(method);
         });
     }

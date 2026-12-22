@@ -159,6 +159,15 @@ class SecurePasswordContextValidatorTest {
     }
 
     @Test
+    void hugePasswordAndWordsAreNotLookedAt() {
+        var huge = "a" + "\u0301\u0323".repeat(HUGE_LENGTH);
+        assertTimeoutPreemptively(TIMEOUT, () -> {
+            assertEquals(List.of(), violations(new FieldForm(EMAIL, NAME, huge)));
+            assertEquals(List.of(), violations(new FieldForm(huge, huge, "mild breeze over a harbor")));
+        });
+    }
+
+    @Test
     void passwordOtherThanWordsIsValid() {
         assertEquals(List.of(), violations(new FieldForm(EMAIL, NAME, "alice in wonderland")));
         assertEquals(List.of(), violations(new FieldForm(null, null, NAME)));

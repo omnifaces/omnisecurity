@@ -51,6 +51,7 @@ public class TokenLinks {
     private static final String AMBIGUOUS_MAILER = "Sending links needs one CDI bean which implements SecurityMailer, not more.";
     private static final String SEND_FAILED = "Sending a link failed: ";
     private static final char ENCODED = '%';
+    private static final String FOLDER_END = "/";
     private static final List<LinkKind> MAGIC_LINK_FIRST = Stream
         .concat(Stream.of(LinkKind.MAGIC_LINK), Arrays.stream(LinkKind.values()).filter(kind -> kind != LinkKind.MAGIC_LINK))
         .toList();
@@ -192,7 +193,7 @@ public class TokenLinks {
                     create(kind, settings, tokenStore, email, allowed.and(user -> allowsUser.test(user.getEmail())))
                         .ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri()));
                 }
-                catch (RuntimeException e) {
+                catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
                     logSendFailure(e);
                 }
                 finally {
@@ -277,8 +278,9 @@ public class TokenLinks {
     /**
      * Returns the link which the given request opens: a GET request of the page of a link kind with a token, in an application which
      * {@link SecuritySettings#hasLinks()}. When kinds have the same page, its kind is {@link LinkKind#MAGIC_LINK}, whose page may log in by itself, else the
-     * first of the others. It compares the decoded path, and reads the decoded parameter. It checks the method and the query string first, so that another
-     * request does not evaluate the pages, and only a request of such a page has its parameters parsed.
+     * first of the others. It compares the decoded path of the request, and also the requested one, for a page which is a folder with a welcome file, with or
+     * without a slash at its end; and it reads the decoded parameter. It checks the method and the query string first, so that another request does not
+     * evaluate the pages, and only a request of such a page has its parameters parsed.
      *
      * @param request The request.
      * @return The link which the given request opens, if any.
@@ -303,9 +305,12 @@ public class TokenLinks {
         }
 
         var path = SavedRequest.pathOf(request);
+        var requestedFolder = SavedRequest.requestedPathOf(request).map(TokenLinks::folderOf);
 
         for (var kind : MAGIC_LINK_FIRST) {
-            if (path.equals(settings.getLinkPath(kind))) {
+            var linkPath = settings.getLinkPath(kind);
+
+            if (path.equals(linkPath) || requestedFolder.filter(folderOf(linkPath)::equals).isPresent()) {
                 return Optional.ofNullable(request.getParameter(parameter)).map(token -> new Opened(kind, token));
             }
         }
@@ -337,7 +342,7 @@ public class TokenLinks {
         try {
             return kind.onVerify(use, user) ? Optional.of(user) : Optional.empty();
         }
-        catch (RuntimeException e) {
+        catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
             restore(tokenStore, user, hash, kind, found.get().getExpires(), e);
             throw e;
         }
@@ -356,17 +361,24 @@ public class TokenLinks {
     }
 
     /**
+     * Returns the given path with a slash at its end.
+     */
+    private static String folderOf(String path) {
+        return path.endsWith(FOLDER_END) ? path : path + FOLDER_END;
+    }
+
+    /**
      * Stores the given token again after its use failed by the given exception, so that the link stays usable. When that fails too, it adds the failure to the
      * given exception as suppressed.
      */
     private static void restore(
-        SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String hash, LinkKind kind, Instant expires, RuntimeException failure
+        SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String hash, LinkKind kind, Instant expires, Exception failure
     )
     {
         try {
             tokenStore.persist(user, hash, kind.tokenType(), expires);
         }
-        catch (RuntimeException e) {
+        catch (Exception e) {
             failure.addSuppressed(e);
         }
     }

@@ -45,6 +45,7 @@ import jakarta.inject.Inject;
 import org.omnifaces.security.SecurityOAuthProviderType;
 import org.omnifaces.security.SecurityOAuthUser;
 import org.omnifaces.security.SecurityOAuthUserFinder;
+import org.omnifaces.security.SecurityUserStore;
 
 /**
  * The OAuth 2.0 client: the authorization code flow (RFC 6749) with PKCE (RFC 7636). It uses the access token once, to find the user, and forgets it.
@@ -52,6 +53,7 @@ import org.omnifaces.security.SecurityOAuthUserFinder;
 @ApplicationScoped
 public class ProviderClient {
 
+    private static final char KELVIN_SIGN = '\u212A';
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
     private static final int MAX_RESPONSE_BYTES = 1 << 20;
@@ -167,7 +169,7 @@ public class ProviderClient {
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(BodyPublishers.ofString(encode(parameters)));
         var response = send(request);
-        var answer = ProviderJson.readObject(response.body()); // GitHub answers an error with status 200.
+        var answer = response.statusCode() == OK ? ProviderJson.readObject(response.body()) : readError(response.body()); // GitHub answers an error with 200.
         var accessToken = answer.get("access_token");
 
         if (response.statusCode() != OK || accessToken == null || !BEARER.equalsIgnoreCase(answer.getOrDefault("token_type", BEARER))) {
@@ -175,6 +177,18 @@ public class ProviderClient {
         }
 
         return accessToken;
+    }
+
+    /**
+     * Returns the given body of a response with an error status, or empty when it is no JSON object, e.g. the error page of a proxy.
+     */
+    private static Map<String, String> readError(byte[] body) {
+        try {
+            return ProviderJson.readObject(body);
+        }
+        catch (ProviderException e) {
+            return Map.of();
+        }
     }
 
     private SecurityOAuthUser requestUser(Provider provider, String accessToken) throws ProviderException {
@@ -268,16 +282,18 @@ public class ProviderClient {
     }
 
     /**
-     * Returns the given user with a normalized email, without an email which is not well-formed.
+     * Returns the given user with a normalized email, without an email which is not well-formed, or which has a {@link #KELVIN_SIGN}: the lower case of that is
+     * an ASCII {@code k}, so normalizing gives another email, which the provider did not verify.
      *
      * @throws ProviderException When the subject is missing or too long.
      */
-    private static SecurityOAuthUser normalize(SecurityOAuthUser user) throws ProviderException {
+    static SecurityOAuthUser normalize(SecurityOAuthUser user) throws ProviderException {
         if (user.subject() == null || user.subject().isBlank() || user.subject().length() > MAX_SUBJECT_LENGTH) {
             throw new ProviderException("the user info has no subject, or one of more than " + MAX_SUBJECT_LENGTH + " characters");
         }
 
-        var email = Optional.ofNullable(user.email()).map(UserStores::normalize).filter(RateLimits::isEmail);
+        var email = Optional.ofNullable(user.email()).filter(found -> found.indexOf(KELVIN_SIGN) < 0).map(SecurityUserStore::normalizeEmail)
+            .filter(RateLimits::isEmail);
         return new SecurityOAuthUser(user.subject(), email.orElse(null), email.isPresent() && user.emailVerified());
     }
 

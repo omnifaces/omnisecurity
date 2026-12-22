@@ -36,21 +36,21 @@ import java.time.Instant;
  * <td>{@code user_id}</td>
  * <td>type of the user ID</td>
  * <td>not null, foreign key to the user table of {@link SecurityUser} with {@code ON DELETE CASCADE}, indexed</td>
- * <td>{@link #getUser()}; {@link SecurityTokenStore#deleteStale} deletes by it</td>
+ * <td>{@link #getUser()}; {@link SecurityTokenStore#deleteStale} and {@link SecurityTokenStore#deleteOthers} delete by it</td>
  * </tr>
  * <tr>
  * <td>{@code hash}</td>
  * <td>{@code VARCHAR(44)}</td>
  * <td>not null, unique</td>
- * <td>Base64 of the SHA-256 of the token, always 44 characters; {@link SecurityTokenStore#find}, {@link SecurityTokenStore#update} and
- * {@link SecurityTokenStore#delete} look up by it</td>
+ * <td>Base64 of the SHA-256 of the token, always 44 characters; {@link SecurityTokenStore#find}, {@link SecurityTokenStore#update},
+ * {@link SecurityTokenStore#delete} and {@link SecurityTokenStore#deleteOthers} look up by it</td>
  * </tr>
  * <tr>
  * <td>{@code type}</td>
  * <td>{@code VARCHAR(32)}</td>
  * <td>not null</td>
- * <td>name of the {@link SecurityTokenType}; {@link SecurityTokenStore#find}, {@link SecurityTokenStore#update} and {@link SecurityTokenStore#deleteStale} look
- * up by it</td>
+ * <td>name of the {@link SecurityTokenType}; {@link SecurityTokenStore#find}, {@link SecurityTokenStore#update}, {@link SecurityTokenStore#deleteStale} and
+ * {@link SecurityTokenStore#deleteOthers} look up by it</td>
  * </tr>
  * <tr>
  * <td>{@code expires}</td>
@@ -66,6 +66,7 @@ import java.time.Instant;
  *
  * <pre>
  * &#64;Entity
+ * &#64;Table(name = "login_token")
  * public class LoginToken implements SecurityToken&lt;User&gt; {
  *
  *     &#64;Id

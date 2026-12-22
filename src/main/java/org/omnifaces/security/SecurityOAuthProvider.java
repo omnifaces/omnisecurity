@@ -118,7 +118,8 @@ public @interface SecurityOAuthProvider {
     String subjectClaim() default "";
 
     /**
-     * Returns the name of the claim with the email of the user. The default is {@code email}.
+     * Returns the name of the claim with the email of the user. The default is {@code email}. {@link SecurityOAuthProviderType#GITHUB} ignores it: OmniSecurity
+     * then asks GitHub for the primary email.
      *
      * @return The name of the claim with the email of the user.
      */
@@ -128,6 +129,7 @@ public @interface SecurityOAuthProvider {
      * Returns the name of the claim which tells whether the provider verified that the user controls the email. The default is {@code email_verified}. Without
      * this claim, the email counts as not verified. It does so for {@link SecurityOAuthProviderType#MICROSOFT} and {@link SecurityOAuthProviderType#FACEBOOK},
      * which do not tell. Name a claim only when the provider documents that it means this: a new user with a verified email logs in at once.
+     * {@link SecurityOAuthProviderType#GITHUB} ignores it: GitHub tells it with the primary email.
      *
      * @return The name of the claim which tells whether the email is verified.
      */

@@ -71,8 +71,14 @@ public class ExternalLogins {
         try {
             created = get().createUser(provider, login);
         }
-        catch (RuntimeException e) {
-            return Optional.of(find(provider, login.subject()).orElseThrow(() -> e));
+        catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
+            var other = find(provider, login.subject());
+
+            if (other.isEmpty()) {
+                throw e;
+            }
+
+            return other;
         }
 
         return created.map(
@@ -96,8 +102,12 @@ public class ExternalLogins {
                 get().linkExternalLogin(user, provider, subject);
                 return true;
             }
-            catch (RuntimeException e) {
-                linked = Optional.of(find(provider, subject).orElseThrow(() -> e));
+            catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
+                linked = find(provider, subject);
+
+                if (linked.isEmpty()) {
+                    throw e;
+                }
             }
         }
 

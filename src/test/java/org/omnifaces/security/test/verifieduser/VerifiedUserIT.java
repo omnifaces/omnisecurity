@@ -103,6 +103,11 @@ public class VerifiedUserIT extends OmniSecurityIT {
     }
 
     @Test
+    void userWhosePasswordIsResetAfterItsCheckIsRefused() {
+        assertRefused(Change.RESET_PASSWORD);
+    }
+
+    @Test
     void nobodyIsRefused() {
         assertEquals(SEND_FAILURE, post("loginnobody", Map.of()).body());
         assertNotLoggedIn();

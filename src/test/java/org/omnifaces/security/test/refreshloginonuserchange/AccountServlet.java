@@ -29,7 +29,9 @@ import org.omnifaces.security.test.app.UserService;
  * Creates and changes the user of the {@code email} parameter as the application would, logs in or changes the password by {@link SecurityAuthenticator}, and
  * logs out by {@link HttpServletRequest#logout()} alone. Prints the outcome.
  */
-@WebServlet({ "/create", "/login", "/addadmin", "/removeadmin", "/sethash", "/unverify", "/delete", "/changepassword", "/refresh", "/requestlogout" })
+@WebServlet(
+    { "/create", "/login", "/addadmin", "/removeadmin", "/sethash", "/unverify", "/delete", "/changepassword", "/refresh", "/requestlogout", "/logout" }
+)
 public class AccountServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
@@ -66,6 +68,7 @@ public class AccountServlet extends HttpServlet {
             case "/delete" -> userService.delete(email);
             case "/changepassword" -> writer.print(changePassword(request.getParameter("current"), request.getParameter("password")));
             case "/refresh" -> refresh.setOn(Boolean.parseBoolean(request.getParameter("on")));
+            case "/logout" -> authenticator.logout();
             case "/requestlogout" -> logout(request);
             default -> throw new IllegalArgumentException(request.getServletPath());
         }

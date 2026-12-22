@@ -12,11 +12,14 @@
  */
 package org.omnifaces.security.internal;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.List;
 
 import jakarta.validation.ConstraintDeclarationException;
@@ -57,6 +60,12 @@ class SecurePasswordValidatorTest {
     @SecurePassword(min = 100, max = 64)
     private String maxBelowMin;
 
+    @SecurePassword(max = 256)
+    private String highestMax;
+
+    @SecurePassword(max = 257)
+    private String maxTooHigh;
+
     @Test
     void nullIsValid() {
         assertTrue(validator("defaults").isValid(null, new Violations().context));
@@ -72,6 +81,11 @@ class SecurePasswordValidatorTest {
     void defaultMaxIs64CodePoints() {
         assertEquals(List.of(), violations("defaults", text(64)));
         assertEquals(List.of(TOO_LONG), violations("defaults", text(65)));
+    }
+
+    @Test
+    void hugePasswordIsTooLong() {
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> assertEquals(List.of(TOO_LONG), violations("defaults", "a" + "\u0301\u0323".repeat(150_000))));
     }
 
     @Test
@@ -121,6 +135,12 @@ class SecurePasswordValidatorTest {
         assertThrows(ConstraintDeclarationException.class, () -> validator("minTooLow"));
         assertThrows(ConstraintDeclarationException.class, () -> validator("maxTooLow"));
         assertThrows(ConstraintDeclarationException.class, () -> validator("maxBelowMin"));
+    }
+
+    @Test
+    void maxIsAtMost256() {
+        assertDoesNotThrow(() -> validator("highestMax"));
+        assertThrows(ConstraintDeclarationException.class, () -> validator("maxTooHigh"));
     }
 
     @Test

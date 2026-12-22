@@ -12,10 +12,19 @@
  */
 package org.omnifaces.security.internal;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityOAuthProviderType;
+import org.omnifaces.security.SecurityOAuthUser;
+
+import com.sun.net.httpserver.HttpServer;
 
 class ProviderClientTest {
 
@@ -47,6 +56,39 @@ class ProviderClientTest {
         assertEquals("invalid_grant", ProviderClient.errorCode("invalid_grant"));
         assertEquals("(none or unreadable)", ProviderClient.errorCode("x\ny"));
         assertEquals("(none or unreadable)", ProviderClient.errorCode(null));
+    }
+
+    @Test
+    void errorPageOfTokenRequestIsReportedByStatus() throws IOException {
+        assertEquals("the token request got status 503 and error (none or unreadable)", tokenRequestFailure(503, "<html></html>"));
+        assertEquals("the token request got status 401 and error (none or unreadable)", tokenRequestFailure(401, ""));
+    }
+
+    @Test
+    void emailWhoseLowerCaseIsAnotherEmailIsDropped() throws ProviderException {
+        assertEquals(new SecurityOAuthUser("1", "mike@example.com", true), ProviderClient.normalize(new SecurityOAuthUser("1", "Mike@example.com", true)));
+        assertEquals(new SecurityOAuthUser("1", null, false), ProviderClient.normalize(new SecurityOAuthUser("1", "mi\u212Ae@example.com", true)));
+    }
+
+    private static String tokenRequestFailure(int status, String body) throws IOException {
+        var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            var bytes = body.getBytes(UTF_8);
+            exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+
+        try {
+            var url = "http://" + server.getAddress().getHostString() + ":" + server.getAddress().getPort() + "/token";
+            var provider = new Provider(SecurityOAuthProviderType.CUSTOM, "acme", "id", "secret", "openid", "", url, "", "sub", "email", "");
+            return assertThrows(ProviderException.class, () -> new ProviderClient().findUser(provider, REDIRECT_URI, "code", VERIFIER)).getMessage();
+        }
+        finally {
+            server.stop(0);
+        }
     }
 
     private static String authorizationURI(String url) {

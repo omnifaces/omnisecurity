@@ -1,0 +1,230 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security.internal;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.omnifaces.security.internal.Stubs.stub;
+
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.omnifaces.security.SecurityConfig;
+
+/**
+ * A request which changes something is refused when a browser sends it for another site than the origin of the {@code baseURL}, or an additional one.
+ */
+class CrossSiteRequestsTest {
+
+    private static final String SITE = "Sec-Fetch-Site";
+    private static final String ORIGIN = "Origin";
+    private static final String BASE_ORIGIN = "https://example.com";
+    private static final String ADDITIONAL_ORIGIN = "https://app.example.com:8443";
+    private static final String FOREIGN_ORIGIN = "https://evil.example";
+
+    private final Map<String, Object> application = new HashMap<>();
+    private final ServletContext context = stub(ServletContext.class, (method, args) -> switch (method) {
+        case "getAttribute" -> application.get(args[0]);
+        case "setAttribute" -> application.put((String) args[0], args[1]);
+        default -> throw new UnsupportedOperationException(method);
+    });
+    private SecuritySettings settings;
+    private DispatcherType dispatcherType = DispatcherType.REQUEST;
+    private int status;
+    private boolean errorPage;
+
+    @SecurityConfig(baseURL = "https://EXAMPLE.com:443/app", refuseCrossSiteRequests = "true", additionalAllowedOrigins = "https://App.example.com:8443")
+    private static class Refusing {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com")
+    private static class Default {
+    }
+
+    @SecurityConfig(refuseCrossSiteRequests = "true")
+    private static class WithoutBaseURL {
+    }
+
+    @SecurityConfig(refuseCrossSiteRequests = "#{config.refuse}")
+    private static class ELWithoutBaseURL {
+    }
+
+    @SecurityConfig(additionalAllowedOrigins = "https://app.example.com")
+    private static class NotRefusingWithoutBaseURL {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", refuseCrossSiteRequests = "yes")
+    private static class InvalidBoolean {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", additionalAllowedOrigins = { "https://app.example.com", "https://app.example.com/path" })
+    private static class OriginWithPath {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", additionalAllowedOrigins = "https://*.example.com")
+    private static class OriginWithWildcard {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", additionalAllowedOrigins = "app.example.com")
+    private static class OriginWithoutScheme {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", additionalAllowedOrigins = "")
+    private static class EmptyOrigin {
+    }
+
+    @AfterEach
+    void tearDown() {
+        settings.unregister();
+    }
+
+    @Test
+    void requestOfApplicationItselfIsAllowed() throws IOException {
+        configure(Refusing.class);
+        assertAllowed("POST", Map.of(SITE, "same-origin", ORIGIN, "http://localhost:8080"));
+        assertAllowed("POST", Map.of(SITE, "same-origin", ORIGIN, "null"));
+        assertAllowed("POST", Map.of(SITE, "none"));
+        assertAllowed("POST", Map.of(ORIGIN, BASE_ORIGIN));
+    }
+
+    @Test
+    void requestOfAdditionalOriginIsAllowed() throws IOException {
+        configure(Refusing.class);
+        assertAllowed("POST", Map.of(SITE, "same-site", ORIGIN, ADDITIONAL_ORIGIN));
+        assertAllowed("DELETE", Map.of(ORIGIN, ADDITIONAL_ORIGIN));
+    }
+
+    @Test
+    void requestOfOtherSiteIsRefused() throws IOException {
+        configure(Refusing.class);
+
+        for (var method : List.of("POST", "PUT", "PATCH", "DELETE", "post", "OTHER")) {
+            assertRefused(method, Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+        }
+
+        assertRefused("POST", Map.of(ORIGIN, FOREIGN_ORIGIN));
+        assertRefused("POST", Map.of(ORIGIN, "null"));
+        assertRefused("POST", Map.of(ORIGIN, "http://example.com"));
+        assertRefused("POST", Map.of(SITE, "cross-site"));
+        assertRefused("POST", Map.of(SITE, "same-site", ORIGIN, "https://other.example.com"));
+    }
+
+    @Test
+    void requestOfOtherSiteDoesNotReachErrorPageEither() throws IOException {
+        configure(Refusing.class);
+        assertRefused("POST", Map.of(ORIGIN, FOREIGN_ORIGIN));
+        assertTrue(errorPage);
+        dispatcherType = DispatcherType.ERROR;
+        assertRefused("POST", Map.of(ORIGIN, FOREIGN_ORIGIN));
+        assertFalse(errorPage);
+        assertAllowed("GET", Map.of(ORIGIN, FOREIGN_ORIGIN));
+        assertAllowed("POST", Map.of(ORIGIN, BASE_ORIGIN));
+    }
+
+    @Test
+    void requestOfOtherClientThanBrowserIsAllowed() throws IOException {
+        configure(Refusing.class);
+        assertAllowed("POST", Map.of());
+    }
+
+    @Test
+    void safeMethodIsAllowed() throws IOException {
+        configure(Refusing.class);
+
+        for (var method : List.of("GET", "HEAD", "OPTIONS", "TRACE")) {
+            assertAllowed(method, Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+        }
+    }
+
+    @Test
+    void nothingIsRefusedByDefault() throws IOException {
+        configure(Default.class);
+        assertAllowed("POST", Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+    }
+
+    @Test
+    void needsBaseURL() {
+        assertInvalid(WithoutBaseURL.class, "refuseCrossSiteRequests");
+        assertInvalid(ELWithoutBaseURL.class, "refuseCrossSiteRequests");
+        configure(NotRefusingWithoutBaseURL.class);
+    }
+
+    @Test
+    void invalidSettingFailsAtStartup() {
+        assertInvalid(InvalidBoolean.class, "refuseCrossSiteRequests");
+
+        for (var type : List.of(OriginWithPath.class, OriginWithWildcard.class, OriginWithoutScheme.class, EmptyOrigin.class)) {
+            assertInvalid(type, "additionalAllowedOrigins");
+        }
+    }
+
+    // Helpers ---------------------------------------------------------------------------------------------------------
+
+    private void configure(Class<?> type) {
+        register(type);
+        assertDoesNotThrow(() -> settings.resolve());
+    }
+
+    private void register(Class<?> type) {
+        if (settings != null) {
+            settings.unregister();
+        }
+
+        settings = SecuritySettings.register(context, type.getAnnotation(SecurityConfig.class));
+    }
+
+    private void assertInvalid(Class<?> type, String attribute) {
+        register(type);
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve(), type.getSimpleName());
+        assertTrue(exception.getMessage().contains(attribute), exception.getMessage());
+    }
+
+    private void assertAllowed(String method, Map<String, String> headers) throws IOException {
+        assertFalse(refuse(method, headers), () -> method + headers);
+        assertEquals(0, status);
+    }
+
+    private void assertRefused(String method, Map<String, String> headers) throws IOException {
+        assertTrue(refuse(method, headers), () -> method + headers);
+        assertEquals(HttpServletResponse.SC_FORBIDDEN, status);
+    }
+
+    private boolean refuse(String httpMethod, Map<String, String> headers) throws IOException {
+        status = 0;
+        var request = stub(HttpServletRequest.class, (method, args) -> switch (method) {
+            case "getMethod" -> httpMethod;
+            case "getHeader" -> headers.get(args[0]);
+            case "getServletContext" -> context;
+            case "getDispatcherType" -> dispatcherType;
+            default -> throw new UnsupportedOperationException(method);
+        });
+        return CrossSiteRequests.refuse(request, stub(HttpServletResponse.class, (method, args) -> {
+            status = (int) args[0];
+            errorPage = "sendError".equals(method);
+            return null;
+        }));
+    }
+
+}

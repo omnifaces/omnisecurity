@@ -28,14 +28,23 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import java.util.logging.StreamHandler;
 
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Instance;
+import jakarta.enterprise.inject.spi.Bean;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.SecurityMailer;
 import org.omnifaces.security.SecurityToken;
 import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityTokenType;
@@ -120,6 +129,67 @@ class TokenLinksTest {
     }
 
     @Test
+    void checkedExceptionOfStoreLeavesTokenUsable() {
+        for (var kind : List.of(LinkKind.EMAIL_VERIFICATION, LinkKind.PASSWORD_RESET)) {
+            assertThrows(TimeoutException.class, () -> TokenLinks.verify(use(store(true), new UncommittableUserStore()), kind, TOKEN));
+            assertEquals("persist " + Tokens.hash(TOKEN) + " " + kind.tokenType() + " " + EXPIRES, calls.get(calls.size() - 1));
+        }
+    }
+
+    @Test
+    void checkedExceptionOfStoreInBackgroundIsLogged() {
+        var links = new TokenLinks();
+        var tokenStores = new TokenStores();
+        var userStores = new UserStores();
+        Stubs.inject(tokenStores, "tokenStore", new FirstUse<>(() -> Optional.of(store(true))));
+        Stubs.inject(userStores, "userStore", new FirstUse<>(UncommittableUserStore::new));
+        Stubs.inject(links, "tokenStores", tokenStores);
+        Stubs.inject(links, "userStores", userStores);
+        Stubs.inject(links, "mailers", mailers());
+        Stubs.inject(links, "rateLimits", new RateLimits() {
+
+            @Override
+            boolean allowsLinkSend(Optional<SecuritySettings.RateLimit> limit, String email) {
+                return true;
+            }
+
+            @Override
+            Predicate<String> linkSendOfUser(Optional<SecuritySettings.RateLimit> limit) {
+                return email -> true;
+            }
+
+        });
+        Stubs.inject(links, "executor", new BackgroundExecutor() {
+
+            @Override
+            public void execute(Runnable task) {
+                task.run();
+            }
+
+        });
+        var messages = new ArrayList<String>();
+        var handler = new StreamHandler() {
+
+            @Override
+            public synchronized void publish(LogRecord record) {
+                messages.add(record.getMessage());
+            }
+
+        };
+        var logger = Logger.getLogger(TokenLinks.class.getName());
+        logger.addHandler(handler);
+
+        try {
+            withSettings(context -> assertTrue(links.send(LinkKind.PASSWORD_RESET, EMAIL)));
+        }
+        finally {
+            logger.removeHandler(handler);
+        }
+
+        assertEquals(List.of("Sending a link failed: " + TimeoutException.class.getName()), messages);
+    }
+
+    @Test
     void failingStoreLeavesPasswordResetTokenUsable() {
         failingDeleteStale = true;
         assertThrows(IllegalStateException.class, () -> TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN));
@@ -146,11 +216,11 @@ class TokenLinksTest {
         assertSame(user, TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN).orElseThrow());
         assertEquals(
             List.of(
-                "find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET, "delete " + Tokens.hash(TOKEN), "hash", "markEmailVerified",
-                "unlinkProviders", "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
+                "find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET, "delete " + Tokens.hash(TOKEN), "hash", "unlinkProviders",
+                "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
                 "deleteStale " + SecurityTokenType.PASSWORD_RESET,
-                "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION, "updatePasswordHash " + HASH, "unlinkProviders",
+                "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION, "markEmailVerified", "updatePasswordHash " + HASH, "unlinkProviders",
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
                 "deleteStale " + SecurityTokenType.PASSWORD_RESET,
@@ -169,7 +239,7 @@ class TokenLinksTest {
     }
 
     @Test
-    void linkWhoseEmailChangesDuringItsUseGivesNoUserAndChangesNothingElse() {
+    void linkWhoseEmailChangesDuringItsUseGivesNoUserAndKeepsPassword() {
         marksEmailVerified = false;
 
         for (var kind : List.of(LinkKind.EMAIL_VERIFICATION, LinkKind.PASSWORD_RESET)) {
@@ -241,6 +311,16 @@ class TokenLinksTest {
     }
 
     @Test
+    void folderWhoseWelcomeFileIsServedIsLinkPage() {
+        withSettings(FolderPages.class, context -> {
+            assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/", "/index.xhtml", "token=x", "x")));
+            assertEquals(Optional.of(LinkKind.PASSWORD_RESET), kindOf(request(context, "GET", "/reset/", "/reset/index.xhtml", "token=x", "x")));
+            assertEquals(Optional.of(LinkKind.EMAIL_VERIFICATION), kindOf(request(context, "GET", "/verify/", "/verify/index.xhtml", "token=x", "x")));
+            assertFalse(kindOf(request(context, "GET", "/other/", "/other/index.xhtml", "token=x", "x")).isPresent());
+        });
+    }
+
+    @Test
     void encodedPageIsComparedDecoded() {
         withSettings(
             EncodedPage.class,
@@ -295,7 +375,7 @@ class TokenLinksTest {
         });
 
         assertEquals(List.of("no-store"), headers.get("Cache-Control"));
-        assertEquals(List.of("no-referrer"), headers.get("Referrer-Policy"));
+        assertEquals(List.of("strict-origin"), headers.get("Referrer-Policy"));
     }
 
     @Test
@@ -321,6 +401,23 @@ class TokenLinksTest {
 
         assertEquals(List.of("script-src 'self'", "frame-ancestors 'none'"), headers.get("Content-Security-Policy"));
         assertEquals(List.of("no-store"), headers.get("Cache-Control"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Instance<SecurityMailer<?>> mailers() {
+        Bean<SecurityMailer<?>> bean = stub(Bean.class, (method, args) -> switch (method) {
+            case "getScope" -> ApplicationScoped.class;
+            default -> throw new UnsupportedOperationException(method);
+        });
+        Instance.Handle<SecurityMailer<?>> handle = stub(Instance.Handle.class, (method, args) -> switch (method) {
+            case "getBean" -> bean;
+            default -> throw new UnsupportedOperationException(method);
+        });
+        return stub(Instance.class, (method, args) -> switch (method) {
+            case "isUnsatisfied", "isAmbiguous" -> false;
+            case "getHandle" -> handle;
+            default -> throw new UnsupportedOperationException(method);
+        });
     }
 
     @SuppressWarnings("unchecked")
@@ -405,6 +502,10 @@ class TokenLinksTest {
     private static final class NoBaseURL {
     }
 
+    @SecurityConfig(baseURL = "https://example.com", loginPage = "/", passwordResetPage = "/reset/", emailVerificationPage = "/verify")
+    private static final class FolderPages {
+    }
+
     @SecurityConfig(baseURL = "https://example.com/app", magicLinkPage = "/log%20in.xhtml")
     private static final class EncodedPage {
     }
@@ -435,10 +536,19 @@ class TokenLinksTest {
     }
 
     private static HttpServletRequest request(ServletContext context, String method, String servletPath, String query, String token) {
+        return request(context, method, servletPath.replace(" ", "%20"), servletPath, query, token);
+    }
+
+    private static HttpServletRequest request(
+        ServletContext context, String method, String requestURI, String servletPath, String query, String token
+    )
+    {
         return stub(HttpServletRequest.class, (name, args) -> switch (name) {
             case "getMethod" -> method;
             case "getQueryString" -> query;
             case "getServletContext" -> context;
+            case "getContextPath" -> "";
+            case "getRequestURI" -> requestURI;
             case "getServletPath" -> servletPath;
             case "getPathInfo" -> null;
             case "getParameter" -> URLDecoder.decode(query, UTF_8).contains(args[0] + "=") ? token : null;

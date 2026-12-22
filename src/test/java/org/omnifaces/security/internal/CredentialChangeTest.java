@@ -12,8 +12,10 @@
  */
 package org.omnifaces.security.internal;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -22,6 +24,7 @@ import static org.omnifaces.security.internal.Stubs.stub;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
@@ -34,13 +37,16 @@ import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.security.enterprise.CallerPrincipal;
 import jakarta.security.enterprise.credential.Credential;
 import jakarta.security.enterprise.credential.RememberMeCredential;
+import jakarta.security.enterprise.identitystore.CredentialValidationResult;
 import jakarta.servlet.ServletContext;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.omnifaces.security.SecurityAuthenticator;
 import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityExternalLoginStore;
 import org.omnifaces.security.SecurityOAuthUser;
@@ -62,6 +68,7 @@ class CredentialChangeTest {
     private static final String OLD = "old";
     private static final String NEW = "new";
     private static final String TOKEN = "token";
+    private static final String OWN_TOKEN = "own";
     private static final String PROVIDER = "acme";
     private static final String SUBJECT = "1";
     private static final String OUTDATED = "outdated:";
@@ -79,6 +86,7 @@ class CredentialChangeTest {
     private final PasswordHashing passwordHashing = new PasswordHashing();
     private final RateLimits rateLimits = new RateLimits();
     private SecuritySettings settings;
+    private Cookie rememberMeCookie;
     private boolean linked;
     private boolean loggedOut;
     private Runnable duringLink = () -> {
@@ -99,22 +107,41 @@ class CredentialChangeTest {
         default -> throw new UnsupportedOperationException(method);
     });
 
-    private final HttpServletRequest request = stub(HttpServletRequest.class, (method, args) -> switch (method) {
-        case "getServletContext" -> context;
-        case "getRemoteAddr" -> "203.0.113.7";
-        case "getSession" -> session;
-        case "getCookies", "changeSessionId", "getRemoteUser" -> null;
-        case "getAttribute" -> attributes.get(args[0]);
-        case "setAttribute" -> attributes.put((String) args[0], args[1]);
-        case "removeAttribute" -> attributes.remove(args[0]);
-        default -> throw new UnsupportedOperationException(method);
-    });
+    private final HttpServletRequest request = request(attributes);
+
+    private HttpServletRequest request(Map<String, Object> attributes) {
+        return stub(HttpServletRequest.class, (method, args) -> switch (method) {
+            case "getServletContext" -> context;
+            case "getRemoteAddr" -> "203.0.113.7";
+            case "getSession" -> session;
+            case "getRequestedSessionId" -> null;
+            case "getCookies" -> rememberMeCookie == null ? null : new Cookie[] { rememberMeCookie };
+            case "changeSessionId", "getRemoteUser" -> null;
+            case "getAttribute" -> attributes.get(args[0]);
+            case "setAttribute" -> attributes.put((String) args[0], args[1]);
+            case "removeAttribute" -> attributes.remove(args[0]);
+            default -> throw new UnsupportedOperationException(method);
+        });
+    }
 
     @SecurityConfig(totpSecretKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", totpIssuer = "test")
     private static class Config {
     }
 
-    private record User(String email, String passwordHash, boolean emailVerified, String totpSecret) implements SecurityUser {
+    @SecurityConfig(refreshLoginOnUserChange = "false")
+    private static class ConfigWithoutRefresh {
+    }
+
+    private record User(String email, String passwordHash, boolean emailVerified, String totpSecret, String stableId) implements SecurityUser {
+
+        User(String email, String passwordHash, boolean emailVerified, String totpSecret) {
+            this(email, passwordHash, emailVerified, totpSecret, "1");
+        }
+
+        @Override
+        public String getStableId() {
+            return stableId;
+        }
 
         @Override
         public Set<String> getCallerGroups() {
@@ -149,6 +176,7 @@ class CredentialChangeTest {
     private static class Users implements SecurityUserStore<SecurityUser> {
 
         private User user;
+        private boolean hidden;
         private Runnable afterChange = () -> {
         };
 
@@ -158,7 +186,7 @@ class CredentialChangeTest {
 
         @Override
         public Optional<SecurityUser> findByEmail(String email) {
-            return "alice@example.com".equals(email) ? Optional.of(user) : Optional.empty();
+            return "alice@example.com".equals(email) && !hidden ? Optional.of(user) : Optional.empty();
         }
 
         @Override
@@ -180,7 +208,12 @@ class CredentialChangeTest {
 
         @Override
         public boolean markEmailVerified(SecurityUser changed) {
-            return changed.getEmail().equals(user.email());
+            if (!changed.getEmail().equals(user.email())) {
+                return false;
+            }
+
+            user = new User(user.email(), user.passwordHash(), true, user.totpSecret());
+            return true;
         }
 
         @Override
@@ -213,6 +246,13 @@ class CredentialChangeTest {
 
         private final Map<String, StoredToken> byHash = new HashMap<>();
         private Supplier<SecurityUser> currentUser;
+        private boolean roundsUp;
+        private Runnable afterDeleteOthers = () -> {
+        };
+        private Runnable afterDeleteRotated = () -> {
+        };
+        private Runnable beforeDelete = () -> {
+        };
 
         @Override
         public void persist(SecurityUser user, String hash, SecurityTokenType type, Instant expires) {
@@ -222,22 +262,45 @@ class CredentialChangeTest {
         @Override
         public Optional<StoredToken> find(String hash, SecurityTokenType type) {
             return Optional.ofNullable(byHash.get(hash)).filter(token -> token.type() == type)
+                .filter(token -> token.getExpires().isAfter(Instant.now()))
                 .map(token -> new StoredToken(currentUser.get(), type, token.getExpires()));
         }
 
         @Override
         public boolean update(String hash, SecurityTokenType type, Instant expires) {
-            return byHash.computeIfPresent(hash, (key, token) -> new StoredToken(token.getUser(), type, expires)) != null;
+            var token = byHash.get(hash);
+
+            if (token == null || token.type() == type) {
+                return false;
+            }
+
+            var stored = roundsUp ? expires.truncatedTo(ChronoUnit.SECONDS).plusSeconds(1) : expires;
+            byHash.put(hash, new StoredToken(token.getUser(), type, stored));
+            return true;
         }
 
         @Override
         public boolean delete(String hash) {
+            beforeDelete.run();
             return byHash.remove(hash) != null;
         }
 
         @Override
         public void deleteStale(SecurityUser user, SecurityTokenType type) {
             byHash.values().removeIf(token -> token.type() == type);
+
+            if (type == SecurityTokenType.REMEMBER_ME_ROTATED) {
+                afterDeleteRotated.run();
+            }
+        }
+
+        @Override
+        public void deleteOthers(SecurityUser user, SecurityTokenType type, String hash) {
+            byHash.entrySet().removeIf(entry -> entry.getValue().type() == type && !entry.getKey().equals(hash));
+            var action = afterDeleteOthers;
+            afterDeleteOthers = () -> {
+            };
+            action.run();
         }
 
         Set<SecurityTokenType> types() {
@@ -274,8 +337,7 @@ class CredentialChangeTest {
 
     @BeforeEach
     void setUp() {
-        settings = SecuritySettings.register(context, Config.class.getAnnotation(SecurityConfig.class));
-        settings.resolve();
+        configure(Config.class);
         tokens.currentUser = () -> users.user;
         passwordHashing.init(new Hasher());
         users.user = new User(EMAIL, CURRENT + OLD, true, null);
@@ -498,7 +560,295 @@ class CredentialChangeTest {
         assertNull(findCurrent(users));
     }
 
+    @Test
+    void sessionDoesNotGoOnAsOtherUserWithSameCallerNameAndNoPassword() {
+        users.user = new User(EMAIL, null, true, null, "1");
+        logInSession();
+        assertNotNull(findCurrent(users));
+        users.user = new User(EMAIL, null, true, null, "2");
+        assertNull(findCurrent(users));
+    }
+
+    @Test
+    void ownRememberMeTokenSurvivesUnlinkingOfProvider() {
+        logInSessionWithRememberMe();
+        externalLogins().unlink(users.user, PROVIDER);
+        assertTrue(validate(TOKEN).isPresent());
+    }
+
+    @Test
+    void ownRememberMeTokenEndsWithOwnPasswordChange() {
+        logInSessionWithRememberMe();
+        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertEquals(Set.of(), tokens.types());
+        assertNotNull(findCurrent(users));
+    }
+
+    @Test
+    void ownRememberMeTokenEndsWithOwnMfaSetup() {
+        logInSessionWithRememberMe();
+        enableMfa(OLD);
+        assertEquals(Set.of(SecurityTokenType.RECOVERY_CODE), tokens.types());
+        assertNotNull(findCurrent(users));
+    }
+
+    @Test
+    void passwordChangeReplacesOfferedMfaSecret() {
+        logInSession();
+        var offered = mfa().getSetup(request, Optional.of(users.user)).orElseThrow().getSecret();
+        assertEquals(offered, mfa().getSetup(request, Optional.of(users.user)).orElseThrow().getSecret());
+        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertNotEquals(offered, mfa().getSetup(request, Optional.of(users.user)).orElseThrow().getSecret());
+    }
+
+    @Test
+    void passwordResetReplacesOfferedMfaSecret() {
+        var offered = mfa().getSetup(request, Optional.of(users.user)).orElseThrow().getSecret();
+        assertTrue(resetByLink(() -> CURRENT + NEW));
+        assertNotEquals(offered, mfa().getSetup(request, Optional.of(users.user)).orElseThrow().getSecret());
+    }
+
+    @Test
+    void requestWhichStartedBeforeResetNeitherTurnsMfaOffNorReplacesRecoveryCodes() {
+        logInSession();
+        var recoveryCodes = enableMfa(OLD);
+        assertTrue(resetByLink(() -> CURRENT + NEW));
+        var hashes = Set.copyOf(tokens.byHash.keySet());
+        assertFalse(mfa().disable(request, users.user, recoveryCodes.get(0)));
+        assertEquals(List.of(), mfa().replaceRecoveryCodes(request, users.user, recoveryCodes.get(0)));
+        assertNotNull(users.user.totpSecret());
+        assertNull(findCurrent(users));
+        assertEquals(hashes, tokens.byHash.keySet());
+    }
+
+    @Test
+    void requestWhichStartedBeforeMfaWasTurnedOnElsewhereDoesNotChangePassword() {
+        logInSession();
+        users.setTotpSecret("secret");
+        assertFalse(changer().change(request, users.user, OLD, "thief"));
+        assertEquals(CURRENT + OLD, users.user.passwordHash());
+        assertNull(findCurrent(users));
+    }
+
+    @Test
+    void requestWhichStartedBeforeMfaWasTurnedOffElsewhereGetsNoSetup() {
+        users.user = new User(EMAIL, null, true, "secret");
+        logInSession();
+        users.setTotpSecret(null);
+        assertTrue(mfa().getSetup(request, Optional.of(users.user)).isEmpty());
+    }
+
+    @Test
+    void requestWhichStartedBeforeSessionGotNewIdNeitherSetsUpMfaNorChangesPassword() {
+        users.user = new User(EMAIL, null, true, null);
+        logInSession();
+        Sessions.rememberEpoch(request);
+        var user = Optional.<SecurityUser>of(users.user);
+        var secret = mfa().getSetup(request, user).orElseThrow().getSecret();
+        Sessions.changeIdIfAny(request(new HashMap<>()));
+        assertTrue(mfa().getSetup(request, user).isEmpty());
+        assertTrue(mfa().enable(request, user, null, codeOf(secret)).isEmpty());
+        assertNull(users.user.totpSecret());
+        users.reset(CURRENT + OLD);
+        logInSession();
+        assertFalse(changer().change(request, users.user, OLD, NEW));
+    }
+
+    @Test
+    void requestWhoseSessionWasLoggedOutMeanwhileChangesNothingWithoutRefreshEither() {
+        settings.unregister();
+        configure(ConfigWithoutRefresh.class);
+        logInSession();
+        sessionAttributes.clear();
+        assertFalse(changer().change(request, users.user, OLD, NEW));
+        assertEquals(CURRENT + OLD, users.user.passwordHash());
+    }
+
+    @Test
+    void linkMadeDuringResetIsUndoneWithoutRefreshToo() {
+        settings.unregister();
+        configure(ConfigWithoutRefresh.class);
+        logInSession();
+        duringLink = () -> users.reset(CURRENT + NEW);
+        assertFalse(providerLogins().linkWhileLoggedIn(request, users.user, PROVIDER, SUBJECT));
+        assertFalse(linked);
+    }
+
+    @Test
+    void linkStartedBeforeResetIsNotOfUserAfterIt() {
+        var pending = PendingAuthorization.ofLink(PROVIDER, users.user, "/");
+        assertTrue(pending.isStartedBy(users.user));
+        users.reset(CURRENT + NEW);
+        assertFalse(pending.isStartedBy(users.user));
+    }
+
+    @Test
+    void loginOfUserWhomApplicationHidesDuringItIsRefused() {
+        var verified = login(OLD);
+        assertTrue(verified.isPresent());
+        users.hidden = true;
+        assertTrue(mfa().holdBack(request, verified, false).isEmpty());
+    }
+
+    @Test
+    void revokingLoginsDeletesRememberMeAndLinksButNoRecoveryCodes() {
+        enableMfa(OLD);
+        persistLinks();
+        useOwnRememberMeCookie();
+        authenticator(Optional.of(tokens)).revokeLogins(users.user);
+        assertEquals(Set.of(SecurityTokenType.RECOVERY_CODE), tokens.types());
+    }
+
+    @Test
+    void revokingLoginsWithoutTokenStoreDoesNothing() {
+        assertDoesNotThrow(() -> authenticator(Optional.empty()).revokeLogins(users.user));
+    }
+
+    @Test
+    void sessionOfUnverifiedUserCannotTurnMfaOnDuringReset() {
+        users.user = new User(EMAIL, null, false, null);
+        tokens.afterDeleteRotated = () -> {
+            var user = Optional.<SecurityUser>of(users.user);
+            mfa().getSetup(request, user).ifPresent(setup -> assertTrue(mfa().enable(request, user, null, codeOf(setup.getSecret())).isEmpty()));
+        };
+        assertTrue(resetByLink(() -> CURRENT + NEW));
+        assertTrue(users.user.emailVerified());
+        assertNull(users.user.totpSecret());
+    }
+
+    @Test
+    void logoutDeletesOnlyOwnRememberMeToken() {
+        useOwnRememberMeCookie();
+        tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        rememberMeStore.removeLoginToken(OWN_TOKEN);
+        assertEquals(Set.of(Tokens.hash(TOKEN)), tokens.byHash.keySet());
+    }
+
+    @Test
+    void parallelRequestDuringLogoutDoesNotRotateItsRememberMeToken() {
+        useOwnRememberMeCookie();
+        tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        tokens.beforeDelete = () -> rememberMeStore.validate(new RememberMeCredential(OWN_TOKEN));
+        rememberMeStore.removeLoginToken(OWN_TOKEN);
+        assertTrue(RememberMeStore.getRotating(request).isEmpty());
+        assertEquals(Set.of(Tokens.hash(TOKEN)), tokens.byHash.keySet());
+    }
+
+    @Test
+    void tokenEndedByLogoutIsNotTakenAsStolenWhenDatabaseRoundsItsExpiry() {
+        useOwnRememberMeCookie();
+        tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        tokens.roundsUp = true;
+        tokens.beforeDelete = () -> assertTrue(validate(OWN_TOKEN).isEmpty());
+        rememberMeStore.removeLoginToken(OWN_TOKEN);
+        assertEquals(Set.of(Tokens.hash(TOKEN)), tokens.byHash.keySet());
+    }
+
+    @Test
+    void rememberMeTokenStoredDuringMfaSetupIsDeleted() {
+        users.afterChange = () -> tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        enableMfa(OLD);
+        assertEquals(Set.of(SecurityTokenType.RECOVERY_CODE), tokens.types());
+    }
+
+    @Test
+    void logoutWithTokenWhichOtherRequestRotatedDeletesAllRememberMeTokens() {
+        tokens.persist(users.user, Tokens.hash(OWN_TOKEN), SecurityTokenType.REMEMBER_ME_ROTATED, Instant.now().plus(MAX_AGE));
+        tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        rememberMeStore.removeLoginToken(OWN_TOKEN);
+        assertEquals(Set.of(), tokens.types());
+    }
+
+    @Test
+    void logoutInRequestWhichRotatedDeletesOnlyOwnRememberMeTokens() {
+        useOwnRememberMeCookie();
+        rotate();
+        generate();
+        rememberMeStore.removeLoginToken(TOKEN);
+        assertEquals(Set.of(Tokens.hash(OWN_TOKEN)), tokens.byHash.keySet());
+    }
+
+    @Test
+    void rememberMeCookieOfUserWhomApplicationHidesIsInvalidAndItsTokenDeleted() {
+        tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        users.hidden = true;
+        assertEquals(CredentialValidationResult.Status.INVALID, rememberMeStore.validate(new RememberMeCredential(TOKEN)).getStatus());
+        assertTrue(RememberMeStore.getRotating(request).isEmpty());
+        assertEquals(Set.of(), tokens.types());
+    }
+
+    @Test
+    void unlinkingDeletesRememberMeTokensOfOtherDevices() {
+        tokens.persist(users.user, "other", SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        tokens.persist(users.user, "rotated", SecurityTokenType.REMEMBER_ME_ROTATED, Instant.now().plus(MAX_AGE));
+        logInSessionWithRememberMe();
+        externalLogins().unlink(users.user, PROVIDER);
+        assertEquals(Set.of(Tokens.hash(TOKEN)), tokens.byHash.keySet());
+    }
+
+    @Test
+    void resetWhileUnlinkingDeletesOwnRememberMeToken() {
+        logInSessionWithRememberMe();
+        tokens.afterDeleteOthers = () -> assertTrue(resetByLink(() -> CURRENT + NEW));
+        externalLogins().unlink(users.user, PROVIDER);
+        assertEquals(Set.of(), tokens.types());
+    }
+
+    @Test
+    void resetDuringOwnPasswordChangeIsNotUndone() {
+        logInSessionWithRememberMe();
+        users.afterChange = () -> {
+            users.afterChange = () -> {
+            };
+            assertTrue(resetByLink(() -> CURRENT + NEW));
+        };
+        assertTrue(changer().change(request, users.user, OLD, "thief"));
+        assertEquals(CURRENT + NEW, users.user.passwordHash());
+        assertEquals(Set.of(), tokens.types());
+    }
+
+    @Test
+    void forgettingAllDevicesWhileUnlinkingDeletesOwnRememberMeToken() {
+        logInSessionWithRememberMe();
+        tokens.afterDeleteOthers = () -> rememberMeStore.forget(users.user);
+        externalLogins().unlink(users.user, PROVIDER);
+        assertEquals(Set.of(), tokens.types());
+    }
+
+    @Test
+    void rememberMeTokenOfOtherDeviceStoredAfterUnlinkingIsDeleted() {
+        rotate();
+        useOwnRememberMeCookie();
+        externalLogins().unlink(users.user, PROVIDER);
+        assertTrue(validate(generate()).isEmpty());
+        assertTrue(validate(OWN_TOKEN).isPresent());
+    }
+
+    @Test
+    void rememberMeTokenOfOtherDeviceStoredWhileUnlinkingIsDeleted() {
+        rotate();
+        useOwnRememberMeCookie();
+        tokens.afterDeleteOthers = this::generate;
+        externalLogins().unlink(users.user, PROVIDER);
+        assertEquals(Set.of(Tokens.hash(OWN_TOKEN)), tokens.byHash.keySet());
+    }
+
+    @Test
+    void rememberMeTokenOfOtherDeviceIsNotRotatedOnceUnlinkingDeletedRotatedTokens() {
+        tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        useOwnRememberMeCookie();
+        tokens.afterDeleteRotated = () -> rememberMeStore.validate(new RememberMeCredential(TOKEN));
+        externalLogins().unlink(users.user, PROVIDER);
+        assertTrue(RememberMeStore.getRotating(request).isEmpty());
+        assertEquals(Set.of(Tokens.hash(OWN_TOKEN)), tokens.byHash.keySet());
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
+
+    private void configure(Class<?> config) {
+        settings = SecuritySettings.register(context, config.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+    }
 
     private Optional<SecurityUser> login(String password) {
         var verifier = new PasswordVerifier();
@@ -508,12 +858,19 @@ class CredentialChangeTest {
         return verifier.verify(request, EMAIL, password);
     }
 
+    private static SecurityAuthenticator authenticator(Optional<SecurityTokenStore<SecurityUser>> tokenStore) {
+        var tokenStores = new TokenStores();
+        Stubs.inject(tokenStores, "tokenStore", new FirstUse<>(() -> tokenStore));
+        var authenticator = new SecurityAuthenticator();
+        Stubs.inject(authenticator, "tokenStores", tokenStores);
+        return authenticator;
+    }
+
     private PasswordChanger changer() {
         var changer = new PasswordChanger();
         Stubs.inject(changer, "userStores", userStores);
         Stubs.inject(changer, "tokenStores", tokenStores);
         Stubs.inject(changer, "passwordHashing", passwordHashing);
-        Stubs.inject(changer, "rememberMeStore", rememberMeStore);
         Stubs.inject(changer, "rateLimits", rateLimits);
         return changer;
     }
@@ -522,7 +879,6 @@ class CredentialChangeTest {
         var mfa = new Mfa();
         Stubs.inject(mfa, "userStores", userStores);
         Stubs.inject(mfa, "tokenStores", tokenStores);
-        Stubs.inject(mfa, "rememberMeStore", rememberMeStore);
         Stubs.inject(mfa, "passwordChanger", changer());
         Stubs.inject(mfa, "rateLimits", rateLimits);
         return mfa;
@@ -539,7 +895,7 @@ class CredentialChangeTest {
     }
 
     @SuppressWarnings("unchecked")
-    private ProviderLogins providerLogins() {
+    private ExternalLogins externalLogins() {
         SecurityExternalLoginStore<SecurityUser> store = stub(SecurityExternalLoginStore.class, (method, args) -> switch (method) {
             case "findByExternalLogin" -> linked ? Optional.of(users.user) : Optional.empty();
             case "linkExternalLogin" -> {
@@ -557,8 +913,12 @@ class CredentialChangeTest {
         Stubs.inject(externalLogins, "store", new FirstUse<>(() -> Optional.of(store)));
         Stubs.inject(externalLogins, "tokenStores", tokenStores);
         Stubs.inject(externalLogins, "rememberMeStore", rememberMeStore);
+        return externalLogins;
+    }
+
+    private ProviderLogins providerLogins() {
         var providerLogins = new ProviderLogins();
-        Stubs.inject(providerLogins, "externalLogins", externalLogins);
+        Stubs.inject(providerLogins, "externalLogins", externalLogins());
         Stubs.inject(providerLogins, "userStores", userStores);
         return providerLogins;
     }
@@ -584,12 +944,20 @@ class CredentialChangeTest {
             }
 
         });
-        return providerLogins.login(request, PendingAuthorization.ofLogin(PROVIDER, true), new SecurityOAuthUser(SUBJECT, EMAIL, true));
+        return providerLogins.login(request, PendingAuthorization.ofLogin(request, PROVIDER, true), new SecurityOAuthUser(SUBJECT, EMAIL, true));
     }
 
     private boolean resetByLink(Supplier<String> passwordHash) {
         return LinkKind.PASSWORD_RESET.onVerify(new LinkKind.Use(users, tokens, passwordHash, user -> {
         }), users.user);
+    }
+
+    /**
+     * Gives the request a remember me cookie of its own, next to {@link #TOKEN} of another device.
+     */
+    private void useOwnRememberMeCookie() {
+        tokens.persist(users.user, Tokens.hash(OWN_TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        rememberMeCookie = new Cookie("JREMEMBERMEID", OWN_TOKEN);
     }
 
     private void rotate() {
@@ -618,6 +986,13 @@ class CredentialChangeTest {
         sessionAttributes.put(
             SessionLoginInterceptor.class.getName(), new SessionLoginInterceptor.Login(users.user.getCallerName(), Set.of(), stamp, null, false)
         );
+    }
+
+    private void logInSessionWithRememberMe() {
+        logInSession();
+        var hash = Tokens.hash(TOKEN);
+        tokens.persist(users.user, hash, SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        rememberMeCookie = new Cookie("JREMEMBERMEID", TOKEN);
     }
 
     private SecurityUser findCurrent(SecurityUserStore<SecurityUser> store) {

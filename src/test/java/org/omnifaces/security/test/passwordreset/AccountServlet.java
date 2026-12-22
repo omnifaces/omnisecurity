@@ -31,7 +31,7 @@ import org.omnifaces.security.test.app.UserService;
 /**
  * Signs up, creates links as the {@code send} methods do without mailing them, uses them, logs in, and sets whether links log in.
  */
-@WebServlet({ "/signup", "/changeemail", "/link", "/reset", "/verifyemail", "/status", "/login", "/verified", "/linklogin", "/failstore" })
+@WebServlet({ "/signup", "/changeemail", "/link", "/reset", "/verifyemail", "/status", "/login", "/verified", "/linklogin", "/failstore", "/revoke" })
 public class AccountServlet extends HttpServlet {
 
     public static final String REFUSED = "refused";
@@ -76,7 +76,11 @@ public class AccountServlet extends HttpServlet {
             case "/reset" -> writer.print(reset(token, password));
             case "/verifyemail" -> writer.print(authenticator.verifyEmail(token));
             case "/status" -> writer.print(authenticator.loginByMagicLink(token).name());
-            case "/failstore" -> failingUserService.setFailing(Boolean.parseBoolean(request.getParameter("failing")));
+            case "/failstore" -> {
+                failingUserService.setFailing(Boolean.parseBoolean(request.getParameter("failing")));
+                failingUserService.setUncommittable(Boolean.parseBoolean(request.getParameter("uncommittable")));
+            }
+            case "/revoke" -> authenticator.revokeLogins(userService.findByEmail(email).orElseThrow());
             case "/linklogin" -> {
                 linkLogin.setPasswordReset(Boolean.parseBoolean(request.getParameter("passwordReset")));
                 linkLogin.setEmailVerification(Boolean.parseBoolean(request.getParameter("emailVerification")));

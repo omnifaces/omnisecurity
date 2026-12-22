@@ -13,8 +13,11 @@
 package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.function.Consumer;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -31,6 +34,8 @@ class PasswordHashingTest {
     private static final String PASSWORD = "secret";
     private static final String CURRENT = "current:";
     private static final String OUTDATED = "outdated:";
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final String HUGE = "a" + "\u0301\u0323".repeat(150_000);
 
     private int verifications;
     private PasswordHashing hashing;
@@ -117,6 +122,28 @@ class PasswordHashingTest {
         var decomposed = "cafe\u0301";
         assertEquals(CURRENT + composed, hashing.hash(decomposed));
         assertEquals(Verification.MATCH, hashing.verify(decomposed, CURRENT + composed));
+    }
+
+    @Test
+    void tooLongPasswordMatchesNothingAtTheCostOfOneVerification() {
+        assertTimeoutPreemptively(TIMEOUT, () -> {
+            for (var hash : new String[] { CURRENT + HUGE, OUTDATED + HUGE, null }) {
+                verifications = 0;
+                assertEquals(Verification.MISMATCH, hashing.verify(HUGE, hash));
+                assertEquals(1, verifications);
+            }
+        });
+    }
+
+    @Test
+    void tooLongPasswordIsNotHashed() {
+        assertTimeoutPreemptively(TIMEOUT, () -> assertThrows(IllegalArgumentException.class, () -> hashing.hash(HUGE)));
+    }
+
+    @Test
+    void longestAllowedPasswordMatches() {
+        var longest = "x".repeat(PasswordRules.MAX_CHARS);
+        assertEquals(Verification.MATCH, hashing.verify(longest, hashing.hash(longest)));
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

@@ -12,14 +12,25 @@
  */
 package org.omnifaces.security.internal;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
+import jakarta.servlet.FilterConfig;
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.SessionTrackingMode;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 
 import org.junit.jupiter.api.Test;
 
@@ -29,12 +40,31 @@ class CurrentExchangeTest {
     private final CurrentExchange after = new CurrentExchange(true);
 
     @Test
+    void sessionIdInURLIsRefused() {
+        assertDoesNotThrow(() -> before.init(configWith(SessionTrackingMode.COOKIE)));
+        var exception = assertThrows(IllegalStateException.class, () -> before.init(configWith(SessionTrackingMode.COOKIE, SessionTrackingMode.URL)));
+        assertEquals(CurrentExchange.URL_TRACKING, exception.getMessage());
+    }
+
+    @Test
     void exchangeIsCurrentWithinFilterChain() throws Exception {
         var request = request(DispatcherType.REQUEST);
         var response = stub(HttpServletResponse.class);
         after.doFilter(request, response, chain(() -> {
             assertSame(request, CurrentExchange.request());
             assertSame(response, CurrentExchange.response());
+        }));
+    }
+
+    @Test
+    void requestWhichStartedBeforeLoginByAnotherRequestDoesNotOwnSession() throws Exception {
+        var sessionAttributes = new HashMap<String, Object>();
+        var held = requestIn(sessionAttributes);
+        var login = requestIn(sessionAttributes);
+        before.doFilter(held, stub(HttpServletResponse.class), chain(() -> {
+            assertTrue(Sessions.isOwn(held));
+            Sessions.changeIdIfAny(login);
+            assertFalse(Sessions.isOwn(held));
         }));
     }
 
@@ -160,15 +190,49 @@ class CurrentExchangeTest {
         return stub(HttpServletRequest.class, dispatcherType);
     }
 
+    private static FilterConfig configWith(SessionTrackingMode... modes) {
+        var context = Stubs.stub(ServletContext.class, (method, args) -> switch (method) {
+            case "getEffectiveSessionTrackingModes" -> Set.of(modes);
+            default -> throw new UnsupportedOperationException(method);
+        });
+        return Stubs.stub(FilterConfig.class, (method, args) -> context);
+    }
+
+    private static HttpServletRequest requestIn(Map<String, Object> sessionAttributes) {
+        var request = request(DispatcherType.REQUEST);
+        var session = Stubs.stub(HttpSession.class, (method, args) -> switch (method) {
+            case "getAttribute" -> sessionAttributes.get(args[0]);
+            case "setAttribute" -> sessionAttributes.put((String) args[0], args[1]);
+            default -> throw new UnsupportedOperationException(method);
+        });
+        return Stubs.stub(HttpServletRequest.class, (method, args) -> switch (method) {
+            case "getSession" -> session;
+            case "changeSessionId" -> "new";
+            case "getRequestedSessionId" -> null;
+            case "getDispatcherType" -> request.getDispatcherType();
+            case "getMethod" -> request.getMethod();
+            case "getQueryString" -> request.getQueryString();
+            case "getAttribute" -> request.getAttribute((String) args[0]);
+            case "setAttribute" -> {
+                request.setAttribute((String) args[0], args[1]);
+                yield null;
+            }
+            default -> throw new UnsupportedOperationException(method);
+        });
+    }
+
     private static <T> T stub(Class<T> type) {
         return stub(type, null);
     }
 
     private static <T> T stub(Class<T> type, DispatcherType dispatcherType) {
+        var attributes = new HashMap<String, Object>();
         return Stubs.stub(type, (method, args) -> switch (method) {
             case "getDispatcherType" -> dispatcherType;
-            case "getMethod" -> "POST";
-            case "getQueryString" -> null;
+            case "getMethod" -> "OPTIONS";
+            case "getQueryString", "getSession", "getRequestedSessionId" -> null;
+            case "getAttribute" -> attributes.get(args[0]);
+            case "setAttribute" -> attributes.put((String) args[0], args[1]);
             default -> throw new UnsupportedOperationException(method);
         });
     }

@@ -22,6 +22,7 @@ import javax.crypto.spec.PBEKeySpec;
 
 import jakarta.inject.Inject;
 import jakarta.security.enterprise.AuthenticationStatus;
+import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,7 +40,7 @@ import org.omnifaces.security.test.app.UserService;
  */
 @WebServlet(
     { "/create", "/require", "/forbidsetup", "/sethash", "/unverify", "/createlink", "/login", "/link", "/verify", "/reset", "/code", "/pending", "/setup",
-        "/latesetup", "/enable", "/disable", "/recoverycodes", "/changepassword", "/logout" }
+        "/latesetup", "/enable", "/disable", "/recoverycodes", "/changepassword", "/authenticate", "/logout" }
 )
 public class AccountServlet extends HttpServlet {
 
@@ -69,7 +70,7 @@ public class AccountServlet extends HttpServlet {
     private TokenLinks tokenLinks;
 
     @Override
-    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException, ServletException {
         var email = request.getParameter("email");
         var password = request.getParameter("password");
         var token = request.getParameter("token");
@@ -98,6 +99,11 @@ public class AccountServlet extends HttpServlet {
             case "/disable" -> writer.print(authenticator.disableMfa(code));
             case "/recoverycodes" -> writer.print(print(authenticator.replaceRecoveryCodes(code)));
             case "/changepassword" -> writer.print(authenticator.changePassword(password, request.getParameter("newPassword")));
+            case "/authenticate" -> {
+                if (request.authenticate(response)) {
+                    writer.print(request.getRemoteUser());
+                }
+            }
             case "/logout" -> authenticator.logout();
             default -> throw new IllegalArgumentException(request.getServletPath());
         }

@@ -78,19 +78,20 @@ public class ProviderLogins {
      * @throws IllegalArgumentException When no such provider is configured.
      */
     public URI start(HttpServletRequest request, String provider, boolean rememberMe) {
-        return start(request, PendingAuthorization.ofLogin(provider, rememberMe));
+        return start(request, PendingAuthorization.ofLogin(request, provider, rememberMe));
     }
 
     /**
      * Starts the linking of a login by the given provider to the logged-in user, and returns the URI where the user logs in at the provider.
      *
      * @param request The request of the logged-in user. The callback returns to the page of its {@code Referer}.
+     * @param user The logged-in user.
      * @param provider The name of the provider.
      * @return The URI to redirect to.
      * @throws IllegalArgumentException When no such provider is configured.
      */
-    public URI startLink(HttpServletRequest request, String provider) {
-        return start(request, PendingAuthorization.ofLink(provider, request.getRemoteUser(), SavedRequest.returnURL(request)));
+    public URI startLink(HttpServletRequest request, SecurityUser user, String provider) {
+        return start(request, PendingAuthorization.ofLink(provider, user, SavedRequest.returnURL(request)));
     }
 
     private static URI start(HttpServletRequest request, PendingAuthorization pending) {
@@ -138,20 +139,25 @@ public class ProviderLogins {
     }
 
     /**
-     * Links the login with the given subject by the given provider to the given logged-in user, and returns whether it is linked now. A change of the password
-     * in another session, e.g. by a reset, ends the session, also while the callback waits for the provider: a link which it makes during that is undone.
+     * Links the login with the given subject by the given provider to the given logged-in user, and returns whether it is linked now. A link which it makes
+     * while the password or the MFA of the user changes, e.g. by a reset, is undone.
      */
     boolean linkWhileLoggedIn(HttpServletRequest request, SecurityUser user, String provider, String subject) {
         if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user) || !externalLogins.link(user, provider, subject)) {
             return false;
         }
 
-        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user)) {
+        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user) || !isUnchanged(user)) {
             externalLogins.unlink(user, provider);
             return false;
         }
 
         return true;
+    }
+
+    private boolean isUnchanged(SecurityUser user) {
+        var stamp = SessionLoginInterceptor.stampOf(user);
+        return userStores.get().findByCallerName(user.getCallerName()).map(SessionLoginInterceptor::stampOf).filter(stamp::equals).isPresent();
     }
 
     /**
@@ -196,7 +202,7 @@ public class ProviderLogins {
         catch (ProviderException e) {
             logFailure(pending.provider(), e.getMessage(), e);
         }
-        catch (RuntimeException e) {
+        catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
             logFailure(pending.provider(), e.getClass().getName(), e);
         }
 
@@ -209,10 +215,11 @@ public class ProviderLogins {
     private boolean link(HttpServletRequest request, PendingAuthorization pending, SecurityOAuthUser login) {
         try {
             return pending.linkTo().equals(request.getRemoteUser()) && userStores.get().findByCallerName(pending.linkTo())
+                .filter(pending::isStartedBy)
                 .filter(user -> linkWhileLoggedIn(request, user, pending.provider(), login.subject()))
                 .isPresent();
         }
-        catch (RuntimeException e) {
+        catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
             logFailure(pending.provider(), e.getClass().getName(), e);
             return false;
         }
@@ -220,20 +227,25 @@ public class ProviderLogins {
 
     /**
      * Logs in the user of the given login, and returns why it did not, or empty when the response is handled. When the login is unlinked meanwhile, it logs out
-     * again, which also deletes the remember me token of the login.
+     * again, which also deletes the remember me token of the login. It keeps a login which another user made after the authorization started.
      */
     Optional<SecurityProviderStatus> login(HttpServletRequest request, PendingAuthorization pending, SecurityOAuthUser login) throws IOException {
         Optional<SecurityUser> user;
 
         try {
             var linked = externalLogins.find(pending.provider(), login.subject());
+
+            if (replacesLaterLogin(request, pending, linked)) {
+                return Optional.of(SecurityProviderStatus.LOGIN_FAILED);
+            }
+
             user = linked.isPresent() ? linked : findNewUser(request, pending.provider(), login);
 
             if (user.isEmpty() || UnverifiedLogin.refuses(request, user.get())) {
                 return Optional.of(refuse(request, login, user));
             }
         }
-        catch (RuntimeException e) {
+        catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
             logFailure(pending.provider(), e.getClass().getName(), e);
             return Optional.of(SecurityProviderStatus.LOGIN_FAILED);
         }
@@ -257,8 +269,18 @@ public class ProviderLogins {
     }
 
     /**
-     * Returns a new user for the given login, which is linked to no user yet, when the application lets it sign up. When a user has its email already, the
-     * login waits until that user logs in in another way, see {@link PendingProviderLink}.
+     * Returns whether the given authorization would replace a login which another user, than the given one to whom its login is linked, made in the session
+     * after it started. Whoever knew the ID of the session before that login could have started it, to let that user work in an account which is not theirs.
+     */
+    private static boolean replacesLaterLogin(HttpServletRequest request, PendingAuthorization pending, Optional<SecurityUser> linked) {
+        var callerName = request.getRemoteUser();
+        return callerName != null && !pending.isStartedInEpochOf(request) && linked.filter(user -> user.getCallerName().equals(callerName)).isEmpty();
+    }
+
+    /**
+     * Returns a new user for the given login, which is linked to no user yet, when the application lets it sign up. When a user has its email already, and the
+     * provider verified that email, the login waits until that user logs in in another way, see {@link PendingProviderLink}. It does not wait when the provider
+     * did not verify the email: anybody can give an account there the email of another person. Nor does it in a session of that user, which may be stolen.
      */
     private Optional<SecurityUser> findNewUser(HttpServletRequest request, String provider, SecurityOAuthUser login) {
         if (login.email() == null) {
@@ -268,7 +290,10 @@ public class ProviderLogins {
         var existing = userStores.findByEmail(login.email());
 
         if (existing.isPresent()) {
-            PendingProviderLink.start(request, provider, login, existing.get());
+            if (login.emailVerified() && !existing.get().getCallerName().equals(request.getRemoteUser())) {
+                PendingProviderLink.start(request, provider, login, existing.get());
+            }
+
             return Optional.empty();
         }
 

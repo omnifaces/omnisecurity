@@ -41,7 +41,7 @@ record PendingLogin(String callerName, boolean rememberMe, boolean setup, String
      * {@link #isStarted(HttpServletRequest)}.
      */
     static void start(HttpServletRequest request, SecurityUser user, boolean rememberMe, Duration maxAge) {
-        Sessions.changeIdIfAny(request);
+        Sessions.createWithNewId(request);
         var pending = new PendingLogin(
             user.getCallerName(), rememberMe, needsSetup(user), SessionLoginInterceptor.stampOf(user), Instant.now().plus(maxAge)
         );
@@ -71,30 +71,19 @@ record PendingLogin(String callerName, boolean rememberMe, boolean setup, String
     }
 
     /**
-     * Returns the login which waits in the session of the given request, if any, unless it expired, or the caller is logged in.
+     * Returns the login which waits in the session of the given request, if any, unless it expired, the caller is logged in, or it began in another request
+     * after the given one started, see {@link Sessions#isOwn(HttpServletRequest)}.
      */
     static Optional<PendingLogin> find(HttpServletRequest request) {
-        var session = request.getSession(false);
-
-        if (
-            session != null && request.getRemoteUser() == null && session.getAttribute(KEY) instanceof PendingLogin pending
-                && Instant.now().isBefore(pending.expires())
-        ) {
-            return Optional.of(pending);
-        }
-
-        return Optional.empty();
+        return Sessions.find(request, KEY, PendingLogin.class)
+            .filter(pending -> request.getRemoteUser() == null && Sessions.isOwn(request) && Instant.now().isBefore(pending.expires()));
     }
 
     /**
      * Forgets the login which waits in the session of the given request, if any, and the marks of the request.
      */
     static void forget(HttpServletRequest request) {
-        var session = request.getSession(false);
-
-        if (session != null) {
-            session.removeAttribute(KEY);
-        }
+        Sessions.remove(request, KEY);
 
         request.removeAttribute(STARTED_KEY);
         request.removeAttribute(REFUSED_KEY);

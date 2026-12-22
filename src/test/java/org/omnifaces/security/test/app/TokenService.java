@@ -78,6 +78,15 @@ public class TokenService implements SecurityTokenStore<User> {
     }
 
     @Override
+    public void deleteOthers(User user, SecurityTokenType type, String hash) {
+        entityManager.createQuery("DELETE FROM LoginToken t WHERE t.user = :user AND t.type = :type AND t.hash <> :hash")
+            .setParameter("user", entityManager.getReference(User.class, user.getId()))
+            .setParameter("type", type.name())
+            .setParameter("hash", hash)
+            .executeUpdate();
+    }
+
+    @Override
     @Transactional(rollbackOn = Exception.class)
     public void replace(User user, Collection<String> hashes, SecurityTokenType type, Instant expires) {
         SecurityTokenStore.super.replace(user, hashes, type, expires);

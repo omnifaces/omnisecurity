@@ -30,7 +30,7 @@ import org.omnifaces.security.SecurityAuthenticator;
 final class LinkOpener {
 
     private static final String REFERRER_POLICY = "Referrer-Policy";
-    private static final String NO_REFERRER = "no-referrer";
+    private static final String ORIGIN_ONLY = "strict-origin"; // With no-referrer, a form on the page is posted with "Origin: null".
     private static final String CONTENT_SECURITY_POLICY = "Content-Security-Policy";
     private static final String NO_FRAME_ANCESTORS = "frame-ancestors 'none'";
     private static final String X_FRAME_OPTIONS = "X-Frame-Options";
@@ -55,7 +55,7 @@ final class LinkOpener {
             return false;
         }
 
-        response.setHeader(REFERRER_POLICY, NO_REFERRER);
+        response.setHeader(REFERRER_POLICY, ORIGIN_ONLY);
         response.addHeader(CONTENT_SECURITY_POLICY, NO_FRAME_ANCESTORS);
         response.setHeader(X_FRAME_OPTIONS, DENY);
         Caching.forbid(request, response);

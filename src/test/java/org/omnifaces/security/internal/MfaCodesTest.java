@@ -33,6 +33,9 @@ class MfaCodesTest {
     void normalizesSpacesDashesAndCase() {
         assertEquals("123456", MfaCodes.normalize(" 123 456\n"));
         assertEquals("ABCD2345", MfaCodes.normalize("abcd-2345"));
+        assertEquals("123456", MfaCodes.normalize("123\u00a0456\u202f"));
+        assertEquals("ABCD2345", MfaCodes.normalize("abcd\u20112345\u2013"));
+        assertEquals("123456", MfaCodes.normalize("123\u2212456\u200b"));
     }
 
     @Test

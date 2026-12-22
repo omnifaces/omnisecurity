@@ -104,9 +104,9 @@ public class RememberMeStore implements RememberMeIdentityStore {
 
     /**
      * Validates the token of the cookie, and rotates it. The session ID changes on the login which follows, see {@link SessionLoginInterceptor}. A rotated
-     * token is reported invalid, see {@link #getRotating(HttpServletRequest)}. A user whose email is not verified, or who must have MFA and has none, is
-     * refused, and the token is deleted, see {@link UnverifiedLogin#refuses(HttpServletRequest, SecurityUser)} and
-     * {@link PendingLogin#needsSetup(SecurityUser)}.
+     * token is reported invalid, see {@link #getRotating(HttpServletRequest)}. A user whom the application no longer finds by the caller name, whose email is
+     * not verified, or who must have MFA and has none, is refused, and the token is deleted, see
+     * {@link UnverifiedLogin#refuses(HttpServletRequest, SecurityUser)} and {@link PendingLogin#needsSetup(SecurityUser)}.
      */
     @Override
     public CredentialValidationResult validate(RememberMeCredential credential) {
@@ -119,7 +119,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
             return INVALID_RESULT;
         }
 
-        if (UnverifiedLogin.refuses(request, user.get()) || PendingLogin.needsSetup(user.get())) {
+        if (isGone(user.get()) || UnverifiedLogin.refuses(request, user.get()) || PendingLogin.needsSetup(user.get())) {
             forgetRotation(request);
             tokenStores.get().delete(hash);
             return INVALID_RESULT;
@@ -132,6 +132,10 @@ public class RememberMeStore implements RememberMeIdentityStore {
         }
 
         return new CredentialValidationResult(new CallerPrincipal(user.get().getCallerName()), user.get().getCallerGroups());
+    }
+
+    private boolean isGone(SecurityUser user) {
+        return userStores.get().findByCallerName(user.getCallerName()).isEmpty();
     }
 
     /**
@@ -148,32 +152,39 @@ public class RememberMeStore implements RememberMeIdentityStore {
 
     /**
      * Deletes the token of the cookie, and the token which this request generated, if any: the request still carries the cookie of the token it replaced, e.g.
-     * when it logs out in the same request which rotated the token.
+     * when it logs out in the same request which rotated the token. When another request rotated the token of the cookie, the new token may be with a thief, so
+     * it deletes all remember me tokens of the user.
      */
     @Override
     public void removeLoginToken(String token) {
-        tokenStores.find().ifPresent(tokenStore -> tokenStore.delete(Tokens.hash(token)));
+        tokenStores.find().ifPresent(tokenStore -> end(tokenStore, Tokens.hash(token)));
         removeGeneratedLoginToken();
     }
 
     /**
-     * The remember me token of the current request: its hash and expiry.
-     *
-     * @param hash The hash of the token.
-     * @param expires When the token expires.
+     * Deletes the token with the given hash. It first makes it a rotated one which is expired, so that no parallel request rotates it: either this request
+     * changes the token, or it finds it rotated by another.
      */
-    record OwnToken(String hash, Instant expires) {
+    private void end(SecurityTokenStore<SecurityUser> tokenStore, String hash) {
+        var expired = Instant.now().minus(ROTATION_GRACE); // Also for a database which rounds it, and for the clock of another node.
+        var ended = tokenStore.update(hash, SecurityTokenType.REMEMBER_ME_ROTATED, expired);
+
+        if (!ended && request.getAttribute(GENERATED_KEY) == null) {
+            tokenStore.find(hash, SecurityTokenType.REMEMBER_ME_ROTATED).ifPresent(rotated -> forget(tokenStore, rotated.getUser()));
+        }
+
+        tokenStore.delete(hash);
     }
 
     /**
-     * Returns the remember me token of the current request, when it is a valid remember me token of the given user: the token which the request generated, else
-     * the token of its cookie.
+     * Returns the hash of the remember me token of the current request, when it is a valid remember me token of the given user: the token which the request
+     * generated, else the token of its cookie.
      *
      * @param tokenStore The token store.
      * @param user The user.
-     * @return The remember me token of the current request, if any.
+     * @return The hash of the remember me token of the current request, if any.
      */
-    Optional<OwnToken> findOwn(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
+    private Optional<String> findOwnHash(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
         var hash = request.getAttribute(GENERATED_KEY) instanceof String generated ? generated : cookieHash();
 
         if (hash == null) {
@@ -182,7 +193,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
 
         return tokenStore.find(hash, SecurityTokenType.REMEMBER_ME)
             .filter(token -> user.getCallerName().equals(token.getUser().getCallerName()))
-            .map(token -> new OwnToken(hash, token.getExpires()));
+            .map(token -> hash);
     }
 
     private String cookieHash() {
@@ -210,15 +221,19 @@ public class RememberMeStore implements RememberMeIdentityStore {
     }
 
     /**
-     * Deletes all remember me tokens of the given user, the rotated ones included, except the one of the current request.
+     * Deletes all remember me tokens of the given user, the rotated ones included, except the one of the current request. It never stores that one again, so
+     * whoever deletes it at the same time, e.g. a password reset, wins. It deletes the rotated ones in between, as
+     * {@link #forget(SecurityTokenStore, SecurityUser)} does.
      *
      * @param tokenStore The token store.
      * @param user The user.
      */
     void forgetOthers(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user) {
-        var own = findOwn(tokenStore, user);
-        forget(tokenStore, user);
-        own.ifPresent(token -> tokenStore.persist(user, token.hash(), SecurityTokenType.REMEMBER_ME, token.expires()));
+        findOwnHash(tokenStore, user).ifPresentOrElse(hash -> {
+            tokenStore.deleteOthers(user, SecurityTokenType.REMEMBER_ME, hash);
+            tokenStore.deleteStale(user, SecurityTokenType.REMEMBER_ME_ROTATED);
+            tokenStore.deleteOthers(user, SecurityTokenType.REMEMBER_ME, hash);
+        }, () -> forget(tokenStore, user));
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

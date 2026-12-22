@@ -24,11 +24,13 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
 
 import org.apache.openjpa.persistence.jdbc.ForeignKeyAction;
 import org.omnifaces.security.SecurityToken;
 
 @Entity
+@Table(name = "login_token")
 public class LoginToken implements SecurityToken<User> {
 
     @Id

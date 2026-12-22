@@ -78,6 +78,15 @@ import java.util.Optional;
  *     }
  *
  *     &#64;Override
+ *     public void deleteOthers(User user, SecurityTokenType type, String hash) {
+ *         entityManager.createQuery("DELETE FROM LoginToken t WHERE t.user = :user AND t.type = :type AND t.hash &lt;&gt; :hash")
+ *             .setParameter("user", entityManager.getReference(User.class, user.getId()))
+ *             .setParameter("type", type.name())
+ *             .setParameter("hash", hash)
+ *             .executeUpdate();
+ *     }
+ *
+ *     &#64;Override
  *     &#64;Transactional(rollbackOn = Exception.class)
  *     public void replace(User user, Collection&lt;String&gt; hashes, SecurityTokenType type, Instant expires) {
  *         SecurityTokenStore.super.replace(user, hashes, type, expires); // In one transaction.
@@ -91,9 +100,7 @@ import java.util.Optional;
 public interface SecurityTokenStore<U extends SecurityUser> {
 
     /**
-     * Persists a new token. OmniSecurity also calls it to store the token of a link again, when the use of the link failed, so that the link stays usable, and
-     * by {@link SecurityAuthenticator#changePassword(String, String)}, {@link SecurityAuthenticator#enableMfa(String, String)} and
-     * {@link SecurityAuthenticator#unlinkProvider(String)} to keep the remember me of the current device.
+     * Persists a new token. OmniSecurity also calls it to store the token of a link again, when the use of the link failed, so that the link stays usable.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *
@@ -142,12 +149,13 @@ public interface SecurityTokenStore<U extends SecurityUser> {
 
     /**
      * Deletes the expired tokens of the given user, and all its tokens of the given type. OmniSecurity calls this before it persists a new token, and with a
-     * type by {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}, by {@link SecurityAuthenticator#sendEmailVerification(String)}, by
-     * {@link SecurityAuthenticator#sendPasswordReset(String)}, by {@link SecurityAuthenticator#resetPassword(String, String)}, by
-     * {@link SecurityAuthenticator#changePassword(String, String)}, by {@link SecurityAuthenticator#sendMagicLink(String)}, by
-     * {@link SecurityAuthenticator#enableMfa(String, String)}, by {@link SecurityAuthenticator#disableMfa(String)}, by
-     * {@link SecurityAuthenticator#replaceRecoveryCodes(String)}, by {@link SecurityAuthenticator#unlinkProvider(String)}, and when a
-     * {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace period.
+     * type by {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}, by {@link SecurityAuthenticator#revokeLogins(SecurityUser)}, by
+     * {@link SecurityAuthenticator#sendEmailVerification(String)}, by {@link SecurityAuthenticator#sendPasswordReset(String)}, by
+     * {@link SecurityAuthenticator#resetPassword(String, String)}, by {@link SecurityAuthenticator#changePassword(String, String)}, by
+     * {@link SecurityAuthenticator#sendMagicLink(String)}, by {@link SecurityAuthenticator#enableMfa(String, String)}, by
+     * {@link SecurityAuthenticator#disableMfa(String)}, by {@link SecurityAuthenticator#replaceRecoveryCodes(String)}, by
+     * {@link SecurityAuthenticator#unlinkProvider(String)}, and when a {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace period or by
+     * a logout.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *
@@ -155,6 +163,19 @@ public interface SecurityTokenStore<U extends SecurityUser> {
      * @param type The type of which all tokens are deleted, or {@code null} to delete only the expired tokens.
      */
     void deleteStale(U user, SecurityTokenType type);
+
+    /**
+     * Deletes all tokens of the given type of the given user, except the one with the given hash. OmniSecurity calls it to keep the remember me of the current
+     * device, by {@link SecurityAuthenticator#unlinkProvider(String)}. It must never store the excepted token again, e.g. by deleting all and persisting that
+     * one: a password reset which deletes it at the same time would then be undone.
+     * <p>
+     * See the token table recommended in {@link SecurityToken}.
+     *
+     * @param user The user.
+     * @param type The type of the tokens to delete.
+     * @param hash The hash of the token to keep.
+     */
+    void deleteOthers(U user, SecurityTokenType type, String hash);
 
     /**
      * Replaces all tokens of the given type of the given user by new ones with the given hashes. OmniSecurity calls it for a new set of recovery codes. The

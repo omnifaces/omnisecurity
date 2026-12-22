@@ -22,36 +22,47 @@ package org.omnifaces.security;
  * &#64;ApplicationScoped
  * public class Argon2PasswordHasher implements SecurityPasswordHasher {
  *
- *     private static final String PREFIX = "$argon2id$";
  *     private static final int SALT_BYTES = 16;
+ *     private static final int HASH_BYTES = 32;
  *     private static final int MEMORY_KB = 19456;
  *     private static final int ITERATIONS = 2;
- *     private static final int HASH_BYTES = 32;
+ *     private static final int PARALLELISM = 1;
+ *     private static final String PREFIX = "$argon2id$v=19$m=" + MEMORY_KB + ",t=" + ITERATIONS + ",p=" + PARALLELISM + "$";
+ *     private static final Pattern FORMAT = Pattern.compile("\\$argon2id\\$v=19\\$m=(\\d+),t=(\\d+),p=(\\d+)\\$([^$]+)\\$([^$]+)");
  *     private static final SecureRandom RANDOM = new SecureRandom();
  *
  *     &#64;Override
  *     public String hash(String password) {
  *         var salt = new byte[SALT_BYTES];
  *         RANDOM.nextBytes(salt);
- *         return PREFIX + encode(salt) + "$" + encode(argon2(password, salt));
+ *         return PREFIX + encode(salt) + "$" + encode(argon2(password, salt, MEMORY_KB, ITERATIONS, PARALLELISM));
  *     }
  *
  *     &#64;Override
  *     public boolean verify(String password, String hash) {
- *         var parts = hash.startsWith(PREFIX) ? hash.substring(PREFIX.length()).split("\\$") : new String[0];
+ *         var parts = FORMAT.matcher(hash);
  *
- *         if (parts.length != 2) {
+ *         if (!parts.matches()) {
  *             throw new IllegalArgumentException("Not an Argon2id hash.");
  *         }
  *
- *         return MessageDigest.isEqual(argon2(password, decode(parts[0])), decode(parts[1]));
+ *         var memory = Integer.parseInt(parts.group(1));
+ *         var iterations = Integer.parseInt(parts.group(2));
+ *         var parallelism = Integer.parseInt(parts.group(3));
+ *         return MessageDigest.isEqual(argon2(password, decode(parts.group(4)), memory, iterations, parallelism), decode(parts.group(5)));
  *     }
  *
- *     private static byte[] argon2(String password, byte[] salt) {
+ *     &#64;Override
+ *     public boolean needsRehash(String hash) {
+ *         return !hash.startsWith(PREFIX);
+ *     }
+ *
+ *     private static byte[] argon2(String password, byte[] salt, int memory, int iterations, int parallelism) {
  *         var parameters = new Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
  *             .withSalt(salt)
- *             .withMemoryAsKB(MEMORY_KB)
- *             .withIterations(ITERATIONS)
+ *             .withMemoryAsKB(memory)
+ *             .withIterations(iterations)
+ *             .withParallelism(parallelism)
  *             .build();
  *         var generator = new Argon2BytesGenerator();
  *         generator.init(parameters);
@@ -63,7 +74,10 @@ package org.omnifaces.security;
  *     // encode() and decode() are Base64 without padding.
  * }
  * </pre>
- *
+ * <p>
+ * The hash holds its own memory, iterations and parallelism, so that a hash still verifies after you raise them, and is then replaced on the next successful
+ * login.
+ * <p>
  * A switch from another hasher must keep verifying the hashes of that one: let {@link #verify(String, String)} delegate by the format of the hash, and let
  * {@link #needsRehash(String)} return {@code true} for it. OmniSecurity then replaces such a hash on the next successful login. Until then, a login on such an
  * account costs the old format plus the current one, which tells by the response time that the account exists: so replace the hashes of accounts which do not

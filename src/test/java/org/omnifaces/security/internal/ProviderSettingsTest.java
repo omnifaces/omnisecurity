@@ -250,6 +250,12 @@ class ProviderSettingsTest {
     }
 
     @Test
+    void callbackPathTakesPropertyOfBean() {
+        var providers = Custom.class.getAnnotation(SecurityConfig.class).oauthProviders();
+        assertEquals("/login/acme-2", ProviderSettings.parse(providers, "${paths.callback}", expression -> "/login/{name}").get(0).getCallbackPath());
+    }
+
+    @Test
     void callbackPathWithoutNameAndInvalidOneAreRejected() {
         for (var path : List.of(
             "", "/", "/oauth", "/oauth/name", "/oauth/{NAME}", "oauth/{name}", "//oauth/{name}", "/oauth//{name}", "/../{name}", "/./{name}", "/{name}/..",

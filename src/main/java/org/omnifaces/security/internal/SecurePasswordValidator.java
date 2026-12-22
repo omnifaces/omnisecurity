@@ -12,6 +12,7 @@
  */
 package org.omnifaces.security.internal;
 
+import static org.omnifaces.security.internal.PasswordRules.HIGHEST_MAX_LENGTH;
 import static org.omnifaces.security.internal.PasswordRules.LOWEST_MAX_LENGTH;
 import static org.omnifaces.security.internal.PasswordRules.LOWEST_MIN_LENGTH;
 
@@ -37,7 +38,8 @@ import org.omnifaces.security.internal.PasswordRules.Run;
 public class SecurePasswordValidator implements ConstraintValidator<SecurePassword, CharSequence> {
 
     private static final String CONTEXT_WORDS = SecurePasswordValidator.class.getName() + ".contextWords";
-    private static final String INVALID_BOUNDS = "@SecurePassword(min) must be at least %d, and @SecurePassword(max) at least %d and at least min: %d, %d";
+    private static final String INVALID_BOUNDS = "@SecurePassword(min) must be at least %d, and @SecurePassword(max) at least %d, at least min and at"
+        + " most %d: %d, %d";
 
     private SecurePassword constraint;
     private Set<Run> runs;
@@ -54,8 +56,8 @@ public class SecurePasswordValidator implements ConstraintValidator<SecurePasswo
         var min = constraint.min();
         var max = constraint.max();
 
-        if (min < LOWEST_MIN_LENGTH || max < LOWEST_MAX_LENGTH || max < min) {
-            throw new ConstraintDeclarationException(String.format(INVALID_BOUNDS, LOWEST_MIN_LENGTH, LOWEST_MAX_LENGTH, min, max));
+        if (min < LOWEST_MIN_LENGTH || max < LOWEST_MAX_LENGTH || max > HIGHEST_MAX_LENGTH || max < min) {
+            throw new ConstraintDeclarationException(String.format(INVALID_BOUNDS, LOWEST_MIN_LENGTH, LOWEST_MAX_LENGTH, HIGHEST_MAX_LENGTH, min, max));
         }
 
         this.constraint = constraint;
@@ -67,6 +69,10 @@ public class SecurePasswordValidator implements ConstraintValidator<SecurePasswo
     public boolean isValid(CharSequence value, ConstraintValidatorContext context) {
         if (value == null) {
             return true;
+        }
+
+        if (PasswordRules.isTooLong(value)) {
+            return refuse(context, constraint.tooLongMessage());
         }
 
         var password = PasswordRules.normalize(value.toString());

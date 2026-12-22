@@ -25,7 +25,7 @@ import jakarta.persistence.UniqueConstraint;
 import org.apache.openjpa.persistence.jdbc.ForeignKeyAction;
 
 @Entity
-@Table(uniqueConstraints = @UniqueConstraint(columnNames = { "provider", "subject" }))
+@Table(name = "external_login", uniqueConstraints = @UniqueConstraint(columnNames = { "provider", "subject" }))
 public class ExternalLogin {
 
     @Id

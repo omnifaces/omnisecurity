@@ -23,8 +23,9 @@ import org.omnifaces.security.SecurityOAuthUser;
 import org.omnifaces.security.SecurityUser;
 
 /**
- * A login by a provider which is not linked yet, while a user has its email. It waits in the session until that user logs in in another way, and is then
- * offered for confirmation. It is never offered to a session which was logged in already: a stolen session could otherwise link a login of the thief.
+ * A login by a provider which is not linked yet, while a user has its email, which the provider verified. It waits in the session until that user logs in in
+ * another way, and is then offered for confirmation. It is never offered to a session which was logged in already: a stolen session could otherwise link a
+ * login of the thief.
  *
  * @param provider The name of the provider.
  * @param subject What identifies the user at the provider.
@@ -56,10 +57,7 @@ record PendingProviderLink(String provider, String subject, String email, String
      * Returns the login which waits in the session of the given request, if any.
      */
     static Optional<PendingProviderLink> find(HttpServletRequest request) {
-        var session = request.getSession(false);
-        return session != null && session.getAttribute(KEY) instanceof PendingProviderLink pending && Instant.now().isBefore(pending.expires())
-            ? Optional.of(pending)
-            : Optional.empty();
+        return Sessions.find(request, KEY, PendingProviderLink.class).filter(pending -> Instant.now().isBefore(pending.expires()));
     }
 
     /**
@@ -83,11 +81,7 @@ record PendingProviderLink(String provider, String subject, String email, String
      * Forgets the login which waits in the session of the given request, if any.
      */
     static void forget(HttpServletRequest request) {
-        var session = request.getSession(false);
-
-        if (session != null) {
-            session.removeAttribute(KEY);
-        }
+        Sessions.remove(request, KEY);
     }
 
     private boolean isFor(HttpServletRequest request) {

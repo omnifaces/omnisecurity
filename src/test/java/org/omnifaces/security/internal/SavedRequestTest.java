@@ -15,10 +15,13 @@ package org.omnifaces.security.internal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.omnifaces.security.internal.Stubs.stub;
 
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.jupiter.api.Test;
 
@@ -61,6 +64,24 @@ class SavedRequestTest {
         assertEquals(Optional.of("/app/page?a=1"), SavedRequest.refererPath("https://evil.example.com/app/page?a=1"));
         assertEquals(Optional.of("//evil.example.com/a"), SavedRequest.refererPath("https://host//evil.example.com/a"));
         assertEquals(Optional.of("/?a=1"), SavedRequest.refererPath("https://host/?a=1"));
+    }
+
+    @Test
+    void requestedPathIsDecodedWithoutParameters() {
+        assertEquals(Optional.of("/reset/"), requestedPath("/app/reset/;jsessionid=1.a"));
+        assertEquals(Optional.of("/a b+c/"), requestedPath("/app/a%20b+c/"));
+        assertEquals(Optional.of("/"), requestedPath("/app/"));
+    }
+
+    @Test
+    void malformedOrForeignRequestedPathIsEmpty() {
+        for (var url : List.of("/app/%zz", "/other/reset/", "")) {
+            assertEquals(Optional.empty(), requestedPath(url), url);
+        }
+    }
+
+    private static Optional<String> requestedPath(String url) {
+        return SavedRequest.requestedPathOf(stub(HttpServletRequest.class, (method, args) -> "getContextPath".equals(method) ? "/app" : url));
     }
 
     @Test

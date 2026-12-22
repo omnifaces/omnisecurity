@@ -23,22 +23,30 @@ import static org.omnifaces.security.test.mfa.AccountServlet.PENDING;
 import static org.omnifaces.security.test.mfa.AccountServlet.SETUP_PENDING;
 import static org.omnifaces.security.test.mfa.AccountServlet.SETUP_REFUSED;
 
+import java.io.IOException;
+import java.net.Socket;
+import java.net.URLEncoder;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import jakarta.security.enterprise.AuthenticationStatus;
 
 import org.jboss.arquillian.container.test.api.Deployment;
+import org.jboss.shrinkwrap.api.ShrinkWrap;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.test.OmniSecurityIT;
+import org.omnifaces.security.test.mfa.other.SessionServlet;
 import org.omnifaces.util.QrCodes;
 import org.omnifaces.util.QrCodes.ErrorCorrection;
 
@@ -53,6 +61,7 @@ public class MfaIT extends OmniSecurityIT {
     private static final String SEND_FAILURE = AuthenticationStatus.SEND_FAILURE.name();
     private static final String WRONG_CODE = "000000";
     private static final String NEW_PASSWORD = "new secret";
+    private static final String OTHER_APPLICATION = "Other";
     private static final String WHOAMI = "user/whoami";
     private static final String OTHER_PAGE = "/user/other";
     private static final String LOGIN_PAGE = "/login.xhtml";
@@ -64,6 +73,7 @@ public class MfaIT extends OmniSecurityIT {
     private static final String TOO_MANY_ATTEMPTS = "Too many attempts. Try again later.";
     private static final int MAX_CODES = 5;
     private static final int PARALLEL_LOGINS = 4;
+    private static final int LOGINS_AT_SAME_TIME = 20;
     private static final int RECOVERY_CODES = 10;
     private static final String MFA_UPDATES = "mfa messages";
     private static final Pattern RECOVERY_CODE = Pattern.compile("[A-Z2-7]{4}(?:-[A-Z2-7]{4}){5}(?=[,<]|$)");
@@ -79,6 +89,11 @@ public class MfaIT extends OmniSecurityIT {
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
         return addOmniFaces(createWebArchiveWithApp(MfaIT.class));
+    }
+
+    @Deployment(name = OTHER_APPLICATION, testable = false)
+    public static WebArchive createOtherDeployment() {
+        return ShrinkWrap.create(WebArchive.class, OTHER_APPLICATION + ".war").addClass(SessionServlet.class);
     }
 
     @Test
@@ -272,7 +287,7 @@ public class MfaIT extends OmniSecurityIT {
     }
 
     @Test
-    void logoutOtherSessionsAndForgetTheirRememberMeWhenTurnedOn() {
+    void logoutOtherSessionsAndForgetEveryRememberMeWhenTurnedOn() {
         var email = createUser(PASSWORD);
         login(email, PASSWORD, true);
         var other = browser();
@@ -281,7 +296,7 @@ public class MfaIT extends OmniSecurityIT {
         enable(email, PASSWORD);
         assertLoggedIn(email);
         expireSession();
-        assertLoggedIn(email);
+        assertNotLoggedIn();
         switchTo(other);
         assertNotLoggedIn();
     }
@@ -395,6 +410,32 @@ public class MfaIT extends OmniSecurityIT {
         login(user.email());
         assertEquals(SEND_FAILURE, code(user.recoveryCodes().get(0)));
         assertEquals(SUCCESS, code(recoveryCodes[0]));
+    }
+
+    @Test
+    void passwordChangeForgetsOwnRememberMeAndOfferedSecret() {
+        var email = createUser(PASSWORD);
+        login(email, PASSWORD, true);
+        var offered = post("setup", Map.of()).body();
+        assertEquals("true", post("changepassword", Map.of("password", PASSWORD, "newPassword", NEW_PASSWORD)).body());
+        assertNotEquals(offered, post("setup", Map.of()).body());
+        assertLoggedIn(email);
+        expireSession();
+        assertNotLoggedIn();
+    }
+
+    @Test
+    void passwordResetReplacesSecretOfferedToWaitingLogin() {
+        var email = createRequiredUser();
+        login(email);
+        var offered = post("setup", Map.of()).body();
+        var shared = browser();
+        newBrowser();
+        assertEquals("true", post("reset", Map.of("token", createToken(LinkKind.PASSWORD_RESET, email), "password", NEW_PASSWORD)).body());
+        switchTo(shared);
+        login(email, NEW_PASSWORD, false);
+        assertEquals(SETUP_PENDING, pending());
+        assertNotEquals(offered, post("setup", Map.of()).body());
     }
 
     @Test
@@ -598,7 +639,225 @@ public class MfaIT extends OmniSecurityIT {
         assertNotEquals(app.secret(), scan(disabled).secret());
     }
 
+    @Test
+    void loginHeldBackInLeakedSessionDoesNotGetLoginOfOtherUser() throws Exception {
+        var attacker = createMfaUser();
+        var victim = createUser(PASSWORD);
+        var leaked = anonymousSession();
+
+        try (var held = new HeldPost("login", leaked, Map.of("email", attacker.email(), "password", PASSWORD))) {
+            assertEquals(SUCCESS, login(victim));
+            assertNotLoggedInBy(leaked);
+            assertNotLoggedInBy(held.release());
+        }
+    }
+
+    @Test
+    void authenticationHeldBackInLeakedSessionDoesNotGetLoginOfOtherUser() throws Exception {
+        assertHeldBackAuthenticationIsRefused("authenticate");
+    }
+
+    @Test
+    void authenticationHeldBackInRequestListenerDoesNotGetLoginOfOtherUser() throws Exception {
+        assertHeldBackAuthenticationIsRefused("authenticate?" + BodyReadingListener.LISTEN);
+    }
+
+    @Test
+    void loginByRememberMeDoesNotKeepSessionIdOfOtherApplication() {
+        var email = createUser(PASSWORD);
+        login(email, PASSWORD, true);
+        var token = cookies().get(REMEMBER_ME_COOKIE);
+        var known = sessionOfOtherApplication();
+        newBrowser();
+        addCookie(SESSION_COOKIE, known);
+        addCookie(REMEMBER_ME_COOKIE, token);
+        assertLoggedIn(email);
+        assertNotLoggedInBy(known);
+    }
+
+    @Test
+    void waitingLoginDoesNotKeepSessionIdOfOtherApplication() throws Exception {
+        var email = createRequiredUser();
+        var known = sessionOfOtherApplication();
+
+        try (var login = new HeldPost("login", known, Map.of("email", email, "password", PASSWORD))) {
+            assertEquals(SETUP_PENDING, pendingBy(login.release()));
+            assertEquals(NONE, pendingBy(known));
+        }
+    }
+
+    @Test
+    void pageHeldBackWithSessionInURLDoesNotShowNewSession() throws Exception {
+        var victim = createUser(PASSWORD);
+        var leaked = anonymousSession();
+
+        try (var held = new HeldPost("login.xhtml;jsessionid=" + leaked, null, Map.of())) {
+            assertEquals(SUCCESS, login(victim));
+            held.release();
+            assertTrue(held.response().contains("<form"), held::response);
+            assertFalse(held.response().contains(cookies().get(SESSION_COOKIE)), held::response);
+        }
+    }
+
+    @Test
+    void setupHeldBackInLeakedSessionGetsNoSecretOfWaitingLogin() throws Exception {
+        var victim = createRequiredUser();
+        var leaked = anonymousSession();
+
+        try (var held = new HeldPost("setup", leaked, Map.of())) {
+            assertEquals(SEND_FAILURE, login(victim));
+            assertEquals(SETUP_PENDING, pending());
+            held.release();
+            assertTrue(held.response().startsWith("HTTP/1.1 200"), held::response);
+            assertFalse(held.response().contains("otpauth"), held::response);
+            assertTrue(post("setup", Map.of()).body().contains("otpauth"));
+        }
+    }
+
+    @Test
+    void setupHeldBackInStolenSessionGetsNoSecretAfterPasswordChange() throws Exception {
+        login(createUser(PASSWORD));
+        var stolen = cookies().get(SESSION_COOKIE);
+
+        try (var held = new HeldPost("setup", stolen, Map.of())) {
+            assertEquals("true", post("changepassword", Map.of("password", PASSWORD, "newPassword", NEW_PASSWORD)).body());
+            assertNotLoggedInBy(stolen);
+            held.release();
+            assertTrue(held.response().startsWith("HTTP/1.1 200"), held::response);
+            assertFalse(held.response().contains("otpauth"), held::response);
+            assertTrue(post("setup", Map.of()).body().contains("otpauth"));
+        }
+    }
+
+    @Test
+    void oneOfLoginsAtSameTimeInOneSessionStays() {
+        var email = createUser(PASSWORD);
+        var fields = Map.of("email", email, "password", PASSWORD);
+
+        for (var round = 0; round < LOGINS_AT_SAME_TIME; round++) {
+            var session = anonymousSession();
+            var browsers = Stream.generate(() -> {
+                newBrowser();
+                addCookie(SESSION_COOKIE, session);
+                return browser();
+            }).limit(2).toList();
+            browsers.stream().map(browser -> CompletableFuture.supplyAsync(() -> postBy(browser, "login", fields))).toList().forEach(CompletableFuture::join);
+            assertTrue(browsers.stream().anyMatch(browser -> {
+                switchTo(browser);
+                return email.equals(get(WHOAMI).body());
+            }), "Round " + round);
+        }
+    }
+
+    @Test
+    void browserIsLoggedInAfterTwoParallelLogins() throws Exception {
+        var email = createUser(PASSWORD);
+
+        try (var held = new HeldPost("login", anonymousSession(), Map.of("email", email, "password", PASSWORD))) {
+            assertEquals(SUCCESS, login(email));
+            var newSession = held.release(); // Liberty refuses the held request by itself, and the browser then keeps the session of the other one.
+            assertEquals(email, whoamiBy(newSession == null ? cookies().get(SESSION_COOKIE) : newSession), held::response);
+        }
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * A POST in the given session, whose headers the server has, and whose body it gets by {@link #release()}.
+     */
+    private final class HeldPost implements AutoCloseable {
+
+        private static final String NO_SESSION = "other=value";
+        private static final Duration UNTIL_SERVER_WAITS_FOR_BODY = Duration.ofMillis(1500);
+        private static final Duration TIMEOUT = Duration.ofSeconds(30);
+        private static final Pattern NEW_SESSION = Pattern.compile("(?i)Set-Cookie: *" + SESSION_COOKIE + "=\"?([^;\"\\s]+)");
+
+        private final Socket socket = new Socket(baseURL.getHost(), baseURL.getPort());
+        private final String body;
+        private String response;
+
+        HeldPost(String path, String session, Map<String, String> fields) throws IOException, InterruptedException {
+            body = Stream.concat(Stream.of(Map.entry("held", "true")), fields.entrySet().stream())
+                .map(field -> field.getKey() + "=" + URLEncoder.encode(field.getValue(), StandardCharsets.UTF_8))
+                .collect(Collectors.joining("&"));
+            socket.setSoTimeout((int) TIMEOUT.toMillis());
+            send(
+                String.join(
+                    "\r\n", "POST " + baseURL.getPath() + path + " HTTP/1.1", "Host: " + baseURL.getAuthority(),
+                    "Cookie: " + (session == null ? NO_SESSION : SESSION_COOKIE + "=" + session),
+                    "Content-Type: application/x-www-form-urlencoded", "Content-Length: " + body.length(), "Connection: close", "", ""
+                )
+            );
+            Thread.sleep(UNTIL_SERVER_WAITS_FOR_BODY.toMillis());
+        }
+
+        /**
+         * Sends the body, awaits the response, and returns the ID of the session which it sets, or {@code null} when it sets none.
+         */
+        String release() throws IOException {
+            send(body);
+            response = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            return NEW_SESSION.matcher(response).results().map(result -> result.group(1)).reduce((first, last) -> last).orElse(null);
+        }
+
+        String response() {
+            return response;
+        }
+
+        private void send(String text) throws IOException {
+            socket.getOutputStream().write(text.getBytes(StandardCharsets.UTF_8));
+            socket.getOutputStream().flush();
+        }
+
+        @Override
+        public void close() throws IOException {
+            socket.close();
+        }
+
+    }
+
+    private String anonymousSession() {
+        newBrowser();
+        get(LOGIN_PAGE);
+        return cookies().get(SESSION_COOKIE);
+    }
+
+    private String sessionOfOtherApplication() {
+        newBrowser();
+        get("../" + OTHER_APPLICATION + SessionServlet.PATH);
+        return cookies().get(SESSION_COOKIE);
+    }
+
+    private String pendingBy(String session) {
+        newBrowser();
+        addCookie(SESSION_COOKIE, session);
+        return pending();
+    }
+
+    private void assertHeldBackAuthenticationIsRefused(String path) throws Exception {
+        var victim = createUser(PASSWORD);
+        var leaked = anonymousSession();
+
+        try (var held = new HeldPost(path, leaked, Map.of())) {
+            assertEquals(SUCCESS, login(victim));
+            assertNotLoggedInBy(held.release());
+            assertFalse(held.response().contains(victim), held::response);
+            assertEquals(victim, post(path, Map.of()).body());
+        }
+    }
+
+    private String whoamiBy(String session) {
+        var current = browser();
+        newBrowser();
+        addCookie(SESSION_COOKIE, session);
+        var response = get(WHOAMI);
+        switchTo(current);
+        return response.statusCode() == 200 ? response.body() : null;
+    }
+
+    private void assertNotLoggedInBy(String session) {
+        assertTrue(session == null || whoamiBy(session) == null, session);
+    }
 
     private String createUser(String password) {
         var email = "user" + users.incrementAndGet() + "@example.com";

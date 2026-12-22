@@ -30,13 +30,13 @@ import java.util.Set;
  * <td>{@code id}</td>
  * <td>any</td>
  * <td>primary key</td>
- * <td>identity of the row</td>
+ * <td>{@link #getStableId()}; never reused</td>
  * </tr>
  * <tr>
  * <td>{@code email}</td>
  * <td>{@code VARCHAR(254)}</td>
  * <td>not null, unique</td>
- * <td>{@link #getEmail()}, lower cased; 254 is the longest address RFC 5321 allows</td>
+ * <td>{@link #getEmail()}, normalized by {@link SecurityUserStore#normalizeEmail(String)}; 254 is the longest address RFC 5321 allows</td>
  * </tr>
  * <tr>
  * <td>{@code email_verified}</td>
@@ -81,27 +81,36 @@ import java.util.Set;
  *     &#64;Column(nullable = false, unique = true, length = 254)
  *     private String email;
  *
- *     &#64;Column(nullable = false)
+ *     &#64;Column(name = "email_verified", nullable = false)
  *     private boolean emailVerified;
  *
- *     &#64;Column(length = 255)
+ *     &#64;Column(name = "password_hash", length = 255)
  *     private String passwordHash;
  *
  *     // Only for MFA.
  *
- *     &#64;Column(length = 255)
+ *     &#64;Column(name = "totp_secret", length = 255)
  *     private String totpSecret;
  *
- *     &#64;Column(nullable = false)
+ *     &#64;Column(name = "totp_time_step", nullable = false)
  *     private long totpTimeStep;
  *
  *     &#64;ElementCollection(fetch = FetchType.EAGER)
- *     &#64;Column(name = "group_name")
+ *     &#64;CollectionTable(name = "user_groups", joinColumns = &#64;JoinColumn(name = "user_id"))
+ *     &#64;Column(name = "group_name", nullable = false)
  *     private Set&lt;String&gt; callerGroups = new HashSet&lt;&gt;();
+ *
+ *     &#64;Override
+ *     public String getStableId() {
+ *         return String.valueOf(id);
+ *     }
  *
  *     // Getters.
  * }
  * </pre>
+ * <p>
+ * On Hibernate, also annotate it with {@code org.hibernate.annotations.DynamicUpdate}. Hibernate otherwise writes all columns of a changed entity: when the
+ * application saves e.g. a new name while the user changes the password, the save would write the old password hash back.
  */
 public interface SecurityUser {
 
@@ -109,11 +118,27 @@ public interface SecurityUser {
      * Returns the name of the caller principal of this user, which is what {@code getRemoteUser()} returns after login. It must be unique. The default returns
      * {@link #getEmail()}. Override it when the principal name must survive an email change. Then also override
      * {@link SecurityUserStore#findByCallerName(String)} so that it finds this user by the returned name.
+     * <p>
+     * When the name can be given to another user later, as an email can, also override {@link #getStableId()}, so that a session of this user does not go on as
+     * that other user.
      *
      * @return The name of the caller principal of this user.
      */
     default String getCallerName() {
         return getEmail();
+    }
+
+    /**
+     * Returns an ID which this user always keeps, and which no other user ever gets, also not after this user is deleted, e.g. the primary key. With
+     * {@link SecurityConfig#refreshLoginOnUserChange()}, a session compares it on each request, so that it does not go on as another user who got the
+     * {@link #getCallerName()} of this one, e.g. by signing up with an email which this user no longer has. Without it, only the password hash and the TOTP
+     * secret tell two such users apart, and users without a password, who log in by a provider or a magic link, have neither. So override it when
+     * {@link #getCallerName()} can be given to another user, as an email can. The default returns {@code null}.
+     *
+     * @return The ID of this user, or {@code null} when the caller name is never given to another user.
+     */
+    default String getStableId() {
+        return null;
     }
 
     /**

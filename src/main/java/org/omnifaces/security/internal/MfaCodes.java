@@ -28,7 +28,7 @@ final class MfaCodes {
     private static final int RECOVERY_CODE_BYTES = 15;
     private static final Pattern GROUP = Pattern.compile("(.{4})(?!$)");
     private static final String GROUP_REPLACEMENT = "$1-";
-    private static final Pattern SEPARATORS = Pattern.compile("[\\s-]+");
+    private static final Pattern SEPARATORS = Pattern.compile("[\\s\\p{Z}\\p{Pd}\\p{Cf}\u2212]+");
     private static final Pattern TOTP = Pattern.compile("[0-9]{" + Totp.DIGITS + "}");
     private static final SecureRandom RANDOM = new SecureRandom();
 

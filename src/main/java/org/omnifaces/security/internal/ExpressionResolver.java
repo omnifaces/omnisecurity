@@ -58,7 +58,7 @@ final class ExpressionResolver {
      * {@code ${...}} expression other than {@code ${config:...}}, {@code ${env:...}} and {@code ${sys:...}} is EL, which the given evaluator evaluates.
      *
      * @param value The value.
-     * @param el The evaluator of a {@code ${...}} EL expression, which it gets with its <code>${</code> and <code>}</code>.
+     * @param el The evaluator of a {@code ${...}} expression, which it gets with its <code>${</code> and <code>}</code>.
      * @return The given value as an expression.
      * @throws IllegalStateException When a {@code ${...}} expression has no value.
      */

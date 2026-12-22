@@ -15,6 +15,7 @@ package org.omnifaces.security.internal;
 import static jakarta.security.enterprise.authentication.mechanism.http.AuthenticationParameters.withParams;
 
 import java.io.IOException;
+import java.util.Objects;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -97,8 +98,8 @@ public class Logins {
 
     /**
      * Logs in the given user, whom the application verified, as {@link #login(Credential, boolean)} does, with the user as stored now, and without second step.
-     * When the user is gone, or {@link UnverifiedLogin} refuses it, it leaves a login alone. A user who must have MFA and has none gets no remember me, because
-     * {@link RememberMeStore} refuses its cookie.
+     * When the user is gone, its password hash changed since the application found it, e.g. by a password reset, or {@link UnverifiedLogin} refuses it, it
+     * leaves a login alone. A user who must have MFA and has none gets no remember me, because {@link RememberMeStore} refuses its cookie.
      *
      * @param user The user.
      * @param rememberMe Whether the login lasts beyond the session.
@@ -108,7 +109,7 @@ public class Logins {
     public AuthenticationStatus loginVerifiedUser(SecurityUser user, boolean rememberMe) {
         var request = CurrentExchange.request();
         return userStores.get().findByCallerName(user.getCallerName())
-            .filter(stored -> !UnverifiedLogin.refuses(request, stored))
+            .filter(stored -> Objects.equals(stored.getPasswordHash(), user.getPasswordHash()) && !UnverifiedLogin.refuses(request, stored))
             .map(stored -> login(new VerifiedUserCredential(stored), rememberMe && !PendingLogin.needsSetup(stored)))
             .orElse(AuthenticationStatus.SEND_FAILURE);
     }
@@ -122,17 +123,13 @@ public class Logins {
         var request = CurrentExchange.request();
 
         try {
-            request.logout();
+            Sessions.logout(request);
         }
         catch (ServletException e) {
             throw new IllegalStateException(e);
         }
 
-        var session = request.getSession(false);
-
-        if (session != null) {
-            session.invalidate();
-        }
+        Sessions.invalidateIfAny(request);
 
         rememberMeStore.removeGeneratedLoginToken();
     }

@@ -16,8 +16,8 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * Finds and changes users. Typically implemented by the user service of the application, which must be a CDI bean. Emails are passed lower cased by
- * {@link Locale#ROOT}.
+ * Finds and changes users. Typically implemented by the user service of the application, which must be a CDI bean. Emails are passed normalized by
+ * {@link #normalizeEmail(String)}: store them the same way.
  * <p>
  * OmniSecurity takes it once and keeps it for the lifetime of the application, as an {@code @Inject} into an {@code @ApplicationScoped} bean would: a
  * {@code @Dependent} one must therefore keep no state per request or per user. A {@code @Stateless} EJB, or an {@code @ApplicationScoped} bean, fits.
@@ -25,8 +25,7 @@ import java.util.Optional;
  * Note: when using JPA, do not use {@code merge} to manage the user entity. The user which OmniSecurity passes to a method which changes it may be stale: the
  * instance which it found before, without the changes since: those of the application, which may change it beyond the control of OmniSecurity, and those of the
  * calls of OmniSecurity itself, e.g. a password reset calls {@link #markEmailVerified(SecurityUser)} and then {@link #updatePasswordHash(SecurityUser, String)}
- * with the same instance. {@code merge} would write the stale state back, and undo those changes. Find the entity by its ID instead, as below, and change only
- * what the method asks.
+ * with the same instance. {@code merge} would write the stale state back, and undo those changes. Update only the asked column by the ID instead, as below.
  * <p>
  * The recommended user table is documented in {@link SecurityUser}.
  * <p>
@@ -50,7 +49,11 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     public void updatePasswordHash(User user, String passwordHash) {
- *         entityManager.find(User.class, user.getId()).setPasswordHash(passwordHash);
+ *         isUpdated(
+ *             user, entityManager.createQuery("UPDATE User u SET u.passwordHash = :passwordHash WHERE u.id = :id")
+ *                 .setParameter("passwordHash", passwordHash)
+ *                 .setParameter("id", user.getId())
+ *         );
  *     }
  *
  *     &#64;Override
@@ -116,9 +119,9 @@ public interface SecurityUserStore<U extends SecurityUser> {
     /**
      * Returns the user with the given caller name. OmniSecurity calls this to obtain the logged-in user, see {@link SecurityAuthenticator#getUser()}, with the
      * name which {@link SecurityUser#getCallerName()} returned at login, and with {@link SecurityConfig#refreshLoginOnUserChange()} on every request of a
-     * logged-in session: keep it fast, e.g. by a second-level cache of the user entity, which in a cluster every node must see changed, else a login after a
-     * password change fails on a node which still has the old user. The default returns {@link #findByEmail(String)} of the lower cased name, matching the
-     * default of {@link SecurityUser#getCallerName()}. Override both or neither.
+     * logged-in session: keep it fast, by an index on the column of the caller name. When you cache it, every node of a cluster must see the cache changed,
+     * else a login after a password change fails on a node which still has the old user. The default returns {@link #findByEmail(String)} of the normalized
+     * name, matching the default of {@link SecurityUser#getCallerName()}. Override both or neither.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *
@@ -126,7 +129,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * @return The user with the given caller name, if any.
      */
     default Optional<U> findByCallerName(String callerName) {
-        return findByEmail(callerName.toLowerCase(Locale.ROOT));
+        return findByEmail(SecurityUserStore.normalizeEmail(callerName));
     }
 
     /**
@@ -135,7 +138,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *
-     * @param email The email, lower cased.
+     * @param email The email, normalized by {@link #normalizeEmail(String)}.
      * @return The user with the given email, if any.
      */
     Optional<U> findByEmail(String email);
@@ -144,8 +147,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * Changes the password hash of the given user, whatever it is now. OmniSecurity calls it after a password reset by
      * {@link SecurityAuthenticator#resetPassword(String, String)}.
      * <p>
-     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Find the entity by its ID, and change only its
-     * password hash.
+     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update only the column of the password hash, by the
+     * ID, as above.
      * <p>
      * See the user table recommended in {@link SecurityUser}.
      *
@@ -246,6 +249,19 @@ public interface SecurityUserStore<U extends SecurityUser> {
      */
     default void deleteTotpSecret(U user) {
         throw new UnsupportedOperationException("MFA needs SecurityUserStore#deleteTotpSecret.");
+    }
+
+    // Helpers ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * Returns the given email as OmniSecurity passes it to {@link #findByEmail(String)}: without surrounding whitespace, and lower cased by
+     * {@link Locale#ROOT}. Use it to store an email, e.g. on sign-up or when a user changes it, else a login may not find the user.
+     *
+     * @param email The email as the user typed it.
+     * @return The normalized email.
+     */
+    static String normalizeEmail(String email) {
+        return email.strip().toLowerCase(Locale.ROOT);
     }
 
 }

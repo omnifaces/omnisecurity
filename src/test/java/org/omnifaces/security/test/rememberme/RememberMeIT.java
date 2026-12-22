@@ -206,6 +206,23 @@ public class RememberMeIT extends OmniSecurityIT {
     }
 
     @Test
+    void logoutWithTokenWhichThiefRotatedEndsRememberMeOfThief() {
+        login(true);
+        var victim = browser();
+        var stolen = cookies().get(REMEMBER_ME_COOKIE);
+        newBrowser();
+        addCookie(REMEMBER_ME_COOKIE, stolen);
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+        var tokenOfThief = cookies().get(REMEMBER_ME_COOKIE);
+        assertNotEquals(stolen, tokenOfThief);
+        switchTo(victim);
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+        assertRemovesCookie(post("logout", Map.of()), REMEMBER_ME_COOKIE);
+        assertEquals(0, tokens());
+        assertNotLoggedInBy(tokenOfThief);
+    }
+
+    @Test
     void logoutAfterRotationDeletesNewToken() {
         login(true);
         expireSession();

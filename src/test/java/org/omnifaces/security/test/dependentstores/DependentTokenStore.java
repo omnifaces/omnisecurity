@@ -59,4 +59,9 @@ public class DependentTokenStore implements SecurityTokenStore<SecurityUser> {
         throw new UnsupportedOperationException();
     }
 
+    @Override
+    public void deleteOthers(SecurityUser user, SecurityTokenType type, String hash) {
+        throw new UnsupportedOperationException();
+    }
+
 }

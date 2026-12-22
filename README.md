@@ -5,9 +5,8 @@ Utilities on top of [Jakarta Security](https://jakarta.ee/specifications/securit
 OmniSecurity builds on Jakarta Security and does not replace it.
 Your application keeps its own user entity and its own user service.
 Let them implement two interfaces, and OmniSecurity does the rest of the login by password: the redirect to the login page, the return to the page which asked for login, and the hashing of passwords.
-Implement six for its full potential, see [Concepts](#concepts): also remember me, email verification, password reset, magic links, MFA and login by a provider such as Google.
-So your application needs no `HttpAuthenticationMechanism` and no `IdentityStore` of its own.
-JPA is not required: your application stores the users and tokens by any persistence framework, such as JPA, Jakarta Data, MyBatis or plain JDBC.
+Implement six for its full potential: also remember me, email verification, password reset, magic links, MFA and login by a provider such as Google.
+So your application needs no `HttpAuthenticationMechanism`, `IdentityStore`, `RememberMeIdentityStore`, nor `@OpenIdAuthenticationMechanismDefinition` of its own.
 
 **Status: under development.**
 Nothing has been released yet.
@@ -35,6 +34,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
   - [MFA](#mfa)
   - [Login by your own check](#login-by-your-own-check)
   - [Rate limits](#rate-limits)
+  - [Cross-site requests](#cross-site-requests)
 - [Server configuration](#server-configuration)
 - [License](#license)
 
@@ -102,11 +102,11 @@ Every string attribute takes these expressions:
 
 A `${...}` expression is resolved once, at the latest when your application starts, and cached in application scope, so a missing value fails the deployment.
 Use `#{...}` to evaluate it on every access instead.
-Only `@SecurityConfig(beanName)` and `@SecurityConfig(oauthCallbackPath)` do not support EL on bean properties, neither `${bean.property}` nor `#{bean.property}`.
-For `beanName` that's because CDI needs the name before any bean exists.
-For `oauthCallbackPath` that's because the redirect URI must be the same in each request to the provider and in its registration there.
+Only `@SecurityConfig(beanName)` and `@SecurityConfig(oauthCallbackPath)` do not support all of these.
+`beanName` supports neither `${bean.property}` nor `#{bean.property}`, because CDI needs the name before any bean exists.
+`oauthCallbackPath` does not support `#{bean.property}`, because the redirect URI must be the same in each request to the provider and in its registration there.
 
-OmniSecurity only calls the interfaces below, and never the database, so implement them by the persistence framework of your choice.
+OmniSecurity only calls the interfaces below, and never the database, so implement them by the persistence framework of your choice: JPA is not required.
 Their javadocs use JPA as an example.
 
 Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended table and JPA entity.
@@ -115,7 +115,10 @@ Let your user service implement [`SecurityUserStore`](src/main/java/org/omniface
 Note: when using JPA, do not use `merge` to manage the user entity.
 The user which OmniSecurity passes to these methods may be stale: your application may have changed it beyond the control of OmniSecurity, and a password reset changes the password hash and marks the email verified, in the same instance, while they need to be updated separately.
 `merge` would write the stale state back, and undo those changes.
-Find the entity by its ID instead, and change only the asked column.
+Update only the asked column by the ID instead.
+The same goes for the saves of your own application.
+Hibernate writes all columns of a changed entity, so when you save e.g. a new name while the user changes the password, the save writes the old password hash back.
+Annotate the user entity with `@DynamicUpdate` of Hibernate, so that it writes only the changed columns.
 In the token service, refer to the user by `getReference`; the javadoc of [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) shows the recommended JPA based implementation.
 
 Protect pages the usual way, e.g. in `web.xml`.
@@ -137,16 +140,17 @@ A request for a protected page then goes to the login page.
 
 A login needs a verified email by default, see [Email verification](#email-verification).
 To start without mail, set `@SecurityConfig(emailVerificationRequired = "false")`.
-When your application never verifies emails, or does so before it stores the user, let `isEmailVerified()` of your user entity return `true`.
+When your application verifies the email by itself before it stores the user, or never mails a link, let `isEmailVerified()` of your user entity return `true`.
 Do not log in within a transaction of your own: the login may replace an outdated password hash, which that transaction may not see.
 
 <details open>
 <summary><b>Faces</b></summary>
 
-The OmniSecurity-provided `#{security}` bean does the login, the logout and the current user.
+The OmniSecurity-provided `#{security}` managed bean does the login, the logout and the current user.
 After login, it returns to the page which asked for login, else to the landing page.
 A failed login shows the login failed message as a global `FacesMessage`.
-Every message which the `#{security}` bean shows is a setting of `@SecurityConfig`, e.g. `@SecurityConfig(loginFailedMessage)`.
+Every message which the `#{security}` managed bean shows is a setting of `@SecurityConfig`, e.g. `@SecurityConfig(loginFailedMessage)`.
+You can localize them using e.g. `@SecurityConfig(loginFailedMessage = "#{i18n.loginFailed}")`.
 The `loginForm` is a `@Named @RequestScoped` bean of your application with `email` and `password` properties.
 For brevity, the Faces examples show all messages by one `<h:messages>`.
 
@@ -276,9 +280,10 @@ A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless your application a
 
 A logged-in user changes the password by `changePassword(currentPassword, newPassword)`.
 Your user service must commit the new password hash by itself, so do not call it within a transaction of your own.
-Check the strength of the new password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one.
+Check the strength of the new password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one, and one of more than 4,096 `char`s.
 
-It logs out every other login of the user: each other session on its next request, see [Logged-in sessions](#logged-in-sessions), and each remember me, except the one of the current device.
+It logs out every other login of the user: each other session on its next request, see [Logged-in sessions](#logged-in-sessions), and each remember me.
+That includes the remember me of the current device, because its cookie may be copied: the user ticks it again at the next login.
 It also deletes the magic links and the password reset link of the user, and the verification link when the email is verified already.
 The current session stays logged in, with a new session ID.
 With `@SecurityConfig(refreshLoginOnUserChange = "false")`, the other sessions stay logged in until they expire.
@@ -370,7 +375,7 @@ public class PasswordResource {
 It has no composition rules, such as a minimum of digits, capital letters or special characters, because NIST forbids them.
 It refuses a password which:
 
-- has fewer than `@SecurePassword(min)` Unicode code points, by default 8, or more than `@SecurePassword(max)`, by default 64;
+- has fewer than `@SecurePassword(min)` Unicode code points, by default 8, or more than `@SecurePassword(max)`, by default 64 and at most 256;
 - is made of repeats, sequences or keyboard walks on QWERTY, AZERTY, QWERTZ, ЙЦУКЕН or the numeric keypad, such as `passwordpassword`, `123456789`, `qwerty123456`, `azerty` or `789456123`, unless switched off by `@SecurePassword(rejectRepeats = false)`, `@SecurePassword(rejectSequences = false)` and `@SecurePassword(rejectKeyboardWalks = false)`;
 - is made of common words in English, French, German, Dutch, Spanish, Portuguese, Italian, Russian, Ukrainian and Belarusian, such as `password`, `p4ssw0rd`, `Welcome2024!` or `iloveyoudragon`, unless switched off by `@SecurePassword(rejectCommonWords = false)`;
 - is made of the words of `@SecurePassword(additionalCommonWords)`, such as the name of the application, also together with the common words;
@@ -403,6 +408,7 @@ Say next to the field that a long phrase of several unrelated words works well, 
 
 OmniSecurity normalizes every password to NFC before hashing and verifying, so that the same characters typed on another device give the same hash.
 A [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) of your application gets the normalized password.
+A password of more than 4,096 `char`s is not hashed, because normalizing it can take very long: a login by it fails, `@SecurePassword` refuses it as too long, and setting it without that check throws an `IllegalArgumentException`.
 
 The constraint runs as any other of Bean Validation:
 
@@ -417,13 +423,27 @@ The constraint runs as any other of Bean Validation:
 
 Every request of a logged-in session finds the user again by `findByCallerName` of your user service.
 So a change of the groups of a user applies from the next request of each of its sessions, on every device.
-And a session is logged out on its next request when its user is gone, has another password hash or MFA secret, has an email which is no longer verified while that is required, or must have MFA and has none.
+And a session is logged out on its next request when its user is gone, is another one by `getStableId`, has another password hash or MFA secret, has an email which is no longer verified while that is required, or must have MFA and has none.
 Only that last reason does not apply to a login by [your own check](#login-by-your-own-check).
 A password change or reset thus logs out the other sessions of the user.
 A change of the email logs out every session of the user, its own included, because the email is the caller name by default: override `getCallerName` of the user entity, and `findByCallerName`, to keep the sessions.
-This costs one lookup per request of a logged-in session; a second-level cache of the user entity makes it cheap.
-In a cluster, use a cache which every node sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password change until then.
-With `@SecurityConfig(refreshLoginOnUserChange = "false")`, a session keeps the groups of its login until it is logged out or expires.
+Return the primary key by `getStableId` of the user entity, as the javadoc of [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) shows.
+An email can pass to another user, and without that ID, a session of the earlier user could go on as the new one when both have no password.
+Finding the user costs one lookup per request of a logged-in session; the unique constraint on the email gives it an index.
+When you cache the lookup, use a cache which every node of a cluster sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password change until then.
+With `@SecurityConfig(refreshLoginOnUserChange = "false")`, a session keeps the groups of its login until it is logged out or expires, and none of the above is checked.
+
+A login needs cookies: OmniSecurity turns off session IDs in URLs, such as `;jsessionid=...`, because they leak, and does not start when your application turns them on again.
+Do not call `changeSessionId` in a `ServletRequestListener`: on WildFly, that request is then not logged in.
+
+#### Block a user
+
+OmniSecurity has no flag for a blocked user: hide the user from it.
+First leave the user out of `findByEmail`, `findByCallerName` and, for a [login by a provider](#login-by-a-provider), `findByExternalLogin`.
+Then commit, and call `revokeLogins(user)` of `SecurityAuthenticator`: it deletes every remember me of the user, and every link which was mailed already.
+The user can then no longer log in, and each session is logged out on its next request, unless you set `@SecurityConfig(refreshLoginOnUserChange = "false")`.
+Do not block a user by letting `isEmailVerified()` return `false`: a password reset verifies the email again.
+On sign-up, check the email by a query which does find a blocked user.
 
 ### Remember me
 
@@ -438,6 +458,7 @@ When it is used after that, it is taken as stolen, and all remember me tokens of
 That also happens when the response with the new token did not reach the browser, e.g. because the user navigated away: the user then logs in again by password.
 The old token stays in the token store until it expires, for this detection.
 Logout deletes the token; its cookie is removed on logout or on its next use.
+When another request replaced the token of that cookie already, a thief may have the new one, so logout then deletes all remember me tokens of the user.
 A login with remember me lasts 30 days by default.
 Configure it by `@SecurityConfig(rememberMeMaxAge)`, as `java.time.Duration` takes it, from one day to one year, e.g. 14 days.
 
@@ -452,8 +473,8 @@ Let your token service implement [`SecurityTokenStore`](src/main/java/org/omnifa
 
 To make every remember me of a user stop working, e.g. when the user asks to forget all devices, call `forgetRememberMe(user)` of `SecurityAuthenticator`, or `forgetRememberMe()` of the `#{security}` bean for the logged-in user.
 A session which is logged in already stays logged in; to log out every session as well, change the password: with `@SecurityConfig(refreshLoginOnUserChange)`, `true` by default, that logs them out on their next request, see [Logged-in sessions](#logged-in-sessions).
-A password reset forgets every remember me by itself, and a password change by `changePassword` every one except the one of the current device.
-When your application changes the password hash by itself, call `forgetRememberMe(user)` as well: a session which is logged out because of the new password hash would else log in again by its remember me cookie.
+A password reset, a password change by `changePassword` and [turning MFA on](#turn-mfa-on-and-off) forget every remember me by themselves, the one of the current device included.
+When your application changes the password hash by itself, call `revokeLogins(user)` after it: a session which is logged out because of the new password hash would else log in again by its remember me cookie, and a link which was mailed before would still work.
 
 OmniSecurity does this by the `@RememberMe` of Jakarta Security, and provides its `RememberMeIdentityStore`.
 Your application must not have its own, else its deployment fails.
@@ -562,7 +583,7 @@ Each call mails the user and replaces the earlier link of that kind, and counts 
 
 A link opens its page, by default the login page, with the token as request parameter `token`.
 When the page has a request parameter `token` of its own, configure another name by `@SecurityConfig(tokenParameter)`, e.g. `code`, and read `param.code` on the page.
-The page gets `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
+The page gets `Referrer-Policy: strict-origin` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
 It also forbids any page, also of your application itself, to show it in a frame, so that its button cannot be clicked through a disguise.
 A link works once, and only for the email it was sent to, so a link which was sent to an earlier email no longer works.
 The Faces examples below use `c` for the namespace `jakarta.tags.core`.
@@ -576,7 +597,8 @@ The sign-up is up to your application: store the user yourself, and use OmniSecu
 Until the user verified the email, a login fails by default, see [Email verification](#email-verification).
 
 Inject [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) into your user service, and store `hash(password)` as the password hash, never the password itself.
-Store the email in lower case, because OmniSecurity looks it up that way.
+Store the email as `SecurityUserStore.normalizeEmail(email)` returns it, without surrounding whitespace and in lower case, because OmniSecurity looks it up that way.
+Do the same when a user changes the email, see [Email verification](#email-verification).
 
 ```java
 @ApplicationScoped
@@ -591,7 +613,7 @@ public class UserService implements SecurityUserStore<User> {
 
     /** Returns false when the email is in use already. */
     public boolean signUp(SignUpForm form) {
-        var email = form.getEmail().toLowerCase(Locale.ROOT);
+        var email = SecurityUserStore.normalizeEmail(form.getEmail());
         var passwordHash = passwords.hash(form.getPassword());
 
         if (findByEmail(email).isPresent()) {
@@ -611,6 +633,11 @@ public class UserService implements SecurityUserStore<User> {
 ```
 
 It hashes the password also when the email is in use, so that the time it takes does not tell whether the email is registered.
+When two requests sign up the same email at the same time, the unique constraint refuses one of them: its `signUp` throws when the transaction commits.
+Catch that in the caller, and handle it as `false` when `findByEmail` then finds the user.
+
+The [rate limits](#rate-limits) of OmniSecurity do not count a sign-up, while each one costs a password hash, which takes a lot of CPU on purpose, and may store a user.
+So limit the sign-ups per client yourself, e.g. in the reverse proxy.
 
 Send the link after `signUp` returned: the user is committed then, and the link is made in another thread.
 When the email is in use, send a password reset link instead, and show the same message in both cases.
@@ -712,6 +739,11 @@ public class SignUpServlet extends HttpServlet {
     private SecurityAuthenticator authenticator;
 
     @Override
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.getRequestDispatcher("/WEB-INF/signup.jsp").forward(request, response);
+    }
+
+    @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         var form = new SignUpForm();
         form.setEmail(request.getParameter("email"));
@@ -721,7 +753,7 @@ public class SignUpServlet extends HttpServlet {
 
         if (!violations.isEmpty()) {
             request.setAttribute("violations", violations);
-            request.getRequestDispatcher("/WEB-INF/signup.jsp").forward(request, response);
+            doGet(request, response);
             return;
         }
 
@@ -729,7 +761,7 @@ public class SignUpServlet extends HttpServlet {
             ? authenticator.sendEmailVerification(form.getEmail())
             : authenticator.sendPasswordReset(form.getEmail());
         request.setAttribute("message", sent ? "Open the link in the mail to finish the sign-up." : "Too many attempts. Try again later.");
-        request.getRequestDispatcher("/WEB-INF/signup.jsp").forward(request, response);
+        doGet(request, response);
     }
 }
 ```
@@ -792,6 +824,9 @@ It neither logs in nor logs out: whoever signed up chose the password, so the li
 `getEmailVerificationUser(token)` tells whose email the link verifies, without using it up: `null` by the `#{security}` bean, or an empty `Optional` by `SecurityAuthenticator`, when the link is used or expired.
 
 A link works for one day by default: configure it by `@SecurityConfig(emailVerificationMaxAge)`, from one minute to seven days.
+Whoever controls the email can take over the account by a password reset, so protect a change of the email in your application.
+Ask for the current password, or for a new login when the user has none, so that a stolen session cannot change it.
+Mail a notice to the old email, so that the user knows of a change by somebody else.
 When the email of a user changes, let `isEmailVerified()` return `false` again, and send a new link; for a user with MFA, see [Turn MFA on and off](#turn-mfa-on-and-off).
 A link which was sent to the old email no longer works.
 Until the new email is verified, the user cannot log in, also not by a remember me cookie.
@@ -938,7 +973,7 @@ It goes also to a user whose email is not verified: that is how such a user reco
 The link opens the page of `@SecurityConfig(passwordResetPage)`, by default the login page, with the token as request parameter `token`.
 Configure a page of its own, e.g. `/reset.xhtml`.
 A form on that page sets the new password by `resetPassword(token, newPassword)`.
-Check the strength of the password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one.
+Check the strength of the password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one, and one of more than 4,096 `char`s.
 `getPasswordResetUser(token)` tells whose password the link resets, without using it up: `null` by the `#{security}` bean, or an empty `Optional` by `SecurityAuthenticator`, when the link is used or expired.
 
 Your stores must commit by themselves, so do not call `resetPassword` within a transaction of your own.
@@ -1103,6 +1138,7 @@ With `@SecurityConfig(magicLinkAutoLogin = "true")`, opening the link logs in by
 A caller who is logged in already is logged out first; with an invalid token, the page renders, and the caller stays logged in, unless the same link is used up at the same time.
 The page also renders, with the link used up, when the user must [log in by your own check](#required-mfa-and-your-own-check): show a hint there when `#{security.mfaSetupRefused}`, or without Faces when `isMfaSetupRefused()` of `SecurityAuthenticator`.
 The same holds for a user who must first verify the email to [set up MFA](#require-mfa): show a hint when `#{security.emailNotVerified}`, or without Faces when `isEmailNotVerified()`.
+Do not give the session cookie `SameSite=Strict` then: after a click on another site, such as webmail, the browser leaves the cookie out of the redirect, so the user looks logged out while the link is used up.
 Logging in by opening the link has two risks, which the button avoids.
 A mail scanner which opens the link uses it up before the user does.
 And one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker (login CSRF).
@@ -1305,10 +1341,12 @@ When nobody is linked to the login yet, this happens:
 | none | | refused |
 | verified | none | `createUser` signs the user up, who is then logged in |
 | not verified | none | the same, but the user gets a verification link, and logs in after that |
-| any | exists | the user logs in in another way first, and then confirms the link |
+| verified | exists | the user logs in in another way first, and then confirms the link |
+| not verified | exists | refused; the user can link the login from an account page, see [Link and unlink](#link-and-unlink) |
 
 By default, `createUser` returns nothing, and nobody can sign up by a provider; implement it when you want that.
 The email of Microsoft and Facebook counts as not verified, because they do not tell.
+An unverified email may be of somebody else, so OmniSecurity does not ask its user to confirm such a login: one wrong click would give a stranger the account.
 
 #### Log in
 
@@ -1317,7 +1355,7 @@ After that, it goes to the page which asked for login, as any login does; with [
 `loginByProvider(name, true)` also remembers the login, see [Remember me](#remember-me).
 When the login fails, or the user cancels it, it goes to the login page.
 
-When a user with the same email exists, the login page asks to log in as usual, such as by password.
+When a user with the same email exists, and the provider verified that email, the login page asks to log in as usual, such as by password.
 After that login, in the same session and within 10 minutes, OmniSecurity goes to the page of `@SecurityConfig(providerLinkPage)`, by default the login page, which asks whether to link the login by the provider.
 Show the provider and the email there: on a shared computer, it may be the login of somebody else.
 
@@ -1372,6 +1410,7 @@ public class ProviderLoginServlet extends HttpServlet {
 
 The login page asks `consumeProviderStatus()` why a login by a provider failed; see [`SecurityProviderStatus`](src/main/java/org/omnifaces/security/SecurityProviderStatus.java) for the reasons.
 This servlet is the page which asks whether to link the login, by `@SecurityConfig(providerLinkPage = "/link-provider")`.
+`confirmProviderLink` throws an exception when nobody is logged in, e.g. once the session expired, so protect this URL as well.
 
 ```java
 @WebServlet("/link-provider")
@@ -1407,6 +1446,7 @@ public class ProviderLinkServlet extends HttpServlet {
 
 The browser itself must go to the provider, so the script opens the URI which this resource returns, by `window.location`.
 The provider sends the browser back to your application, which is then logged in by its session.
+`confirm` throws an exception when nobody is logged in, so protect its URL, e.g. `/api/provider/confirm` when `/api` is the `@ApplicationPath`, and leave the others public.
 
 ```java
 @Path("provider")
@@ -1519,8 +1559,10 @@ public class ProvidersServlet extends HttpServlet {
 <details>
 <summary><b>REST</b></summary>
 
+Protect the URL here as well, e.g. `/api/user/*` when `/api` is the `@ApplicationPath`.
+
 ```java
-@Path("providers")
+@Path("user/providers")
 @RequestScoped
 public class ProvidersResource {
 
@@ -1566,6 +1608,10 @@ Your application supports MFA once it has all of these; there is no single setti
 3. a `SecurityTokenStore`, for the recovery codes;
 4. an application-wide key, by `@SecurityConfig(totpSecretKey)`;
 5. the page of `@SecurityConfig(mfaPage)`, which asks for the code, and a page where a user turns MFA on.
+
+A user can only turn MFA on with a verified email, also with `@SecurityConfig(emailVerificationRequired = "false")`, see [Turn MFA on and off](#turn-mfa-on-and-off).
+Let `isEmailVerified()` always return `true` only when your application verifies the email by itself before it stores the user, or never mails a link.
+Else someone could sign up with the email of another person, turn MFA on, and so lock out that person, also after a password reset.
 
 Each user then has the option to [turn it on](#turn-mfa-on-and-off), by scanning a QR code and entering the first code.
 When you [require MFA](#require-mfa), a user must do so at the next login.
@@ -1644,6 +1690,7 @@ Let the page ask for the code when `#{security.mfaPending}`.
 `loginAndRedirect` and `loginByMagicLinkAndRedirect` go to the page of `@SecurityConfig(mfaPage)` as well.
 This servlet is that page, by `@SecurityConfig(mfaPage = "/mfa")`: it asks for the code, or offers the setup to a user who must have MFA.
 Its JSP shows the `setup` as QR code, or else the field for the code; once there are `recoveryCodes`, it shows those, and a link to `continueURL`.
+Without a [login by a provider](#login-by-a-provider), that is always `consumeContinueURL()`.
 
 ```java
 @WebServlet("/mfa")
@@ -1667,7 +1714,9 @@ public class MfaServlet extends HttpServlet {
 
             if (!recoveryCodes.isEmpty()) {
                 request.setAttribute("recoveryCodes", recoveryCodes);
-                request.setAttribute("continueURL", authenticator.consumeContinueURL());
+                request.setAttribute("continueURL", authenticator.getProviderLink().isPresent()
+                    ? request.getContextPath() + "/link-provider"
+                    : authenticator.consumeContinueURL());
                 request.getRequestDispatcher("/WEB-INF/mfa.jsp").forward(request, response);
                 return;
             }
@@ -1755,12 +1804,13 @@ Turning MFA on needs a verified email, also with `@SecurityConfig(emailVerificat
 For a user whose email is not verified, `totpSetup` is `null`, so the example below hides the form, and a login which must set up MFA fails with `@SecurityConfig(emailNotVerifiedMessage)`.
 It also needs the current password, so that a stolen session cannot lock out the user; a user without a password leaves it empty.
 MFA which is on stays on when the email changes, so for a user with MFA, store the new email only after it is verified: the user could else give the account the email of another person, who is then locked out as well.
+OmniSecurity has no link which verifies an email before it is stored: mail one with a token of your own, or let the user turn MFA off, change and verify the email, and turn MFA on again.
 To move to another phone, the user turns MFA off and on again, which needs a verified email too.
 A user who must have MFA is logged out by turning it off, and sets up the new phone at the next login; a login by [your own check](#login-by-your-own-check) stays.
 
 Turning MFA on or off logs out the other sessions of the user, see [Logged-in sessions](#logged-in-sessions).
-Turning it on also forgets every other remember me.
-A login by remember me cookie asks for no code, because the cookie only comes with a login by code or by [your own check](#login-by-your-own-check), or is the one of the device on which the user turned MFA on.
+Turning it on also forgets every remember me, the one of the current device included.
+A login by remember me cookie asks for no code, because the cookie only comes with a login by code or by [your own check](#login-by-your-own-check).
 NIST SP 800-63B-4 advises a full login at least every 24 hours for two factors, so leave remember me out when you want to follow that.
 A password reset leaves MFA on, and neither the reset nor the email verification logs in a user with MFA, whatever `@SecurityConfig(passwordResetAutoLogin)` and `@SecurityConfig(emailVerificationAutoLogin)` say.
 When a user lost both the phone and the recovery codes, let an administrator check who it is, and delete the secret.
@@ -1921,7 +1971,7 @@ public boolean isMfaRequired() {
 
 Such a user who has no MFA yet sets it up before the login is finished.
 That needs a verified email, also with `@SecurityConfig(emailVerificationRequired = "false")`, see [Turn MFA on and off](#turn-mfa-on-and-off).
-When your application never verifies emails, let `isEmailVerified()` return `true`, else such a user cannot log in.
+When your application verifies the email by itself before it stores the user, or never mails a link, let `isEmailVerified()` return `true`, else such a user cannot log in.
 Let the page of `@SecurityConfig(mfaPage)` offer that when `#{security.mfaSetupPending}`, by `#{security.enableMfa(code)}` without password.
 The user is then logged in, and sees the recovery codes; the last button goes to the page which asked for login.
 
@@ -1964,7 +2014,7 @@ Without Faces, the `MfaServlet` of [Ask for the code](#ask-for-the-code) and the
 
 Your application can verify a user by itself, e.g. by a passkey, a client certificate or an old single sign-on, and let OmniSecurity do the rest of the login.
 Pass the user to `loginVerifiedUser(user, rememberMe)` of the injected [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java), or to `loginVerifiedUserAndRedirect(user, rememberMe)`, which also returns to the page which asked for login.
-They change the session ID, support remember me, and refuse a user who is gone, or whose email is not verified while that is required.
+They change the session ID, support remember me, and refuse a user who is gone, whose password changed since you found the user, or whose email is not verified while that is required.
 They ask for no second step: your check stands for the whole login, also for a user who has [MFA](#mfa).
 
 **These methods trust you: they log in whichever user you pass, and check no password and no code.**
@@ -1982,7 +2032,9 @@ The browser also offers passkeys only to JavaScript, so your page needs a script
 
 So use a library, such as [WebAuthn4J](https://github.com/webauthn4j/webauthn4j), and log in the user whom it verified:
 
-1. While a user is logged in, a script on the page registers a passkey by `navigator.credentials.create()`, with a random challenge.
+1. Let the user log in again right before adding a passkey, so that a stolen session cannot add one of the thief.
+   Mark the session when that login succeeded, let the server refuse a passkey without a recent mark, and remove the mark once it is used.
+   While the user is logged in, a script on the page registers a passkey by `navigator.credentials.create()`, with a random challenge.
    Ask for `residentKey: "required"`, so that the login page needs no email, and for `userVerification: "required"`, so that the device asks for a fingerprint, face or PIN.
    Let the library verify the answer, and then store the public key and the credential ID with the user.
 2. On the login page, a script asks the browser to sign a new random challenge by `navigator.credentials.get()`, also with `userVerification: "required"`, and posts the answer.
@@ -2013,6 +2065,10 @@ public class PasskeyLoginServlet extends HttpServlet {
 
 This servlet redirects, so let the script post the answer by a form.
 When the script calls `fetch`, use `loginVerifiedUser`, which returns the `AuthenticationStatus` as `login` does.
+
+A password reset does not delete passkeys, because OmniSecurity does not know them.
+Delete those of the user in `updatePasswordHash` of your user service, which OmniSecurity calls only for a password reset: whoever added them need not be the one who controls the email.
+The user can add them again.
 
 Such a passkey is two factors by itself: the device, and the fingerprint, face or PIN.
 That is why step 3 must require that the device verified the user.
@@ -2068,8 +2124,8 @@ Configure the limits by these settings of `@SecurityConfig`:
 
 | Setting | Default | Counts |
 |---|---|---|
-| `clientRateLimit` | `20/PT1M` | every password login, password change, turning on of MFA, code, sending of a link, use of a link and return from a provider to a login which waits for it, together, per IP address of the client |
-| `loginRateLimit` | `10/PT1M` | every password login, password change and turning on of MFA by password, per email |
+| `clientRateLimit` | `20/PT1M` | every password login, password change, turning on of MFA, linking of a provider, code, sending of a link, use of a link and return from a provider to a login which waits for it, together, per IP address of the client |
+| `loginRateLimit` | `10/PT1M` | every password login, password change, and turning on of MFA or linking of a provider by password, per email |
 | `mfaRateLimit` | `5/PT15M` | every code of an authenticator app and recovery code, the valid ones included, per user |
 | `linkRateLimit` | `3/PT15M` | every sending of an email verification, password reset or magic link, together, per email |
 | `rateLimitMaxCounters` | `100000` | the most counters in the memory of each node |
@@ -2080,6 +2136,7 @@ The number of attempts is at most 1000; for more, set `0` and limit in front of 
 The limit per email stops an attacker who tries many passwords for one account from many IP addresses.
 The limit per client caps the work which one client causes, since each password check costs a lot of CPU on purpose.
 Users behind one router share one IP address, so keep that one generous.
+They do not count a [sign-up](#sign-up): your application does that itself, so limit it there or in front of it.
 Unknown emails count as well, so a limit tells nothing about whether an email is registered.
 An IPv6 client counts by its `/56` network prefix, which one client usually has as a whole, and an IPv4-mapped or NAT64 address by its IPv4 address.
 A `+tag` in the local part of an email does not count, so that `john+shop@example.com` counts as `john@example.com`; the user is still found by the exact email.
@@ -2117,7 +2174,54 @@ Whoever has many IP addresses can so lock out new clients until the counters exp
 To count in a store which every node shares, provide a CDI bean of [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java).
 An email or caller name in its keys is hashed by unsalted SHA-256: pseudonymized, not anonymous, so treat the keys as personal data.
 
+### Cross-site requests
+
+Another site can let the browser of a logged-in user post a form to your application, e.g. to log out or to unlink a provider (CSRF).
+Faces refuses such a post of a form by its view state, unless the view is stateless (`<f:view transient="true">`), or the application saves the state at the client (`jakarta.faces.STATE_SAVING_METHOD` is `client`): that state is not bound to a session, so an attacker can use one of their own.
+Such a view or application, a servlet and a REST endpoint have no such protection, also those in the examples above, and neither has the login itself.
+OmniSecurity refuses such requests when you say so:
+
+```java
+@SecurityConfig(…,
+    baseURL = "https://example.com",
+    refuseCrossSiteRequests = "true")
+public class ApplicationConfig {
+}
+```
+
+Each `POST`, `PUT`, `PATCH`, `DELETE` and the like from another site then gets status 403, before any filter of your application runs.
+It is off by default, and needs [`baseURL`](#links-by-mail): without it, your application fails to start.
+With `baseURL`, your application also needs a `SecurityTokenStore`, unless it only has it for its providers, see [Links by mail](#links-by-mail).
+The origin of `baseURL` is always allowed.
+A subdomain is another origin, so when you have a frontend on another host, allow it on top of `baseURL`:
+
+```java
+@SecurityConfig(…,
+    baseURL = "https://example.com",
+    refuseCrossSiteRequests = "true",
+    additionalAllowedOrigins = "https://app.example.com")
+public class ApplicationConfig {
+}
+```
+
+A browser tells by the `Sec-Fetch-Site` header whether a request comes from your application itself, so it also works at `localhost` during development.
+An old browser does not send it, and no browser does over `http` on another host than `localhost`; the `Origin` header must then be one of the allowed origins.
+A request without both headers comes from another client than a browser, such as `curl` or a native app, and is let through.
+
+It does not protect a `GET`, so never let a `GET` change anything.
+Some servers forward a refused `POST` as a `POST` to your own error page for status 403; the response is then empty, without that page.
+`SameSite=Lax` on the session cookie is not enough with [remember me](#remember-me), because Jakarta Security offers no `SameSite` for its cookie, which then logs in instead.
+
 ## Server configuration
+
+Declare UTF-8 for requests in `web.xml`:
+
+```xml
+<request-character-encoding>UTF-8</request-character-encoding>
+```
+
+Browsers do not tell the encoding of a form, and without this a server may read it as ISO-8859-1 in a servlet or REST endpoint, while Faces reads UTF-8.
+A password with e.g. `é`, which was set on a Faces page, then fails there.
 
 GlassFish, Payara and TomEE need no server change.
 Open Liberty needs the feature `concurrent` for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink`, next to the features of your application.
@@ -2130,6 +2234,12 @@ Turn off `integrated-jaspi` with the WildFly CLI, and reload:
 /subsystem=undertow/application-security-domain=other:write-attribute(name=integrated-jaspi, value=false)
 reload
 ```
+
+With `<distributable/>` in `web.xml`, WildFly answers status 500 to the second of two logins at the same time in one session, such as by a double click, while the first one succeeds.
+So disable the login button after the first click.
+
+Some warnings in the log hold the caller name, by default the email: when a remember me cookie which was replaced already is used again, which may be a stolen one, and when a user cannot be found after login.
+Treat the log as personal data then, or let `getCallerName` of `SecurityUser` return e.g. an ID, and `findByCallerName` of `SecurityUserStore` find by it.
 
 ## License
 

@@ -63,7 +63,7 @@ class ProviderSessionTest {
     }
 
     private static PendingAuthorization authorization(Instant expires) {
-        return new PendingAuthorization(PROVIDER, "verifier", false, null, null, expires);
+        return new PendingAuthorization(PROVIDER, "verifier", false, null, null, null, null, expires);
     }
 
     private static PendingProviderLink link(Instant expires) {
