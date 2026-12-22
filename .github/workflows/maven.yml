@@ -42,7 +42,19 @@ jobs:
         key: maven-${{matrix.server}}-${{hashFiles('pom.xml')}}
         restore-keys: maven-${{matrix.server}}-
     - name: Test with Maven
-      run: mvn -B verify -DskipUTs=false -DskipITs=false -Dmaven.javadoc.skip=true -P ${{matrix.server}}
+      run: mvn -B verify -DskipUTs=false -DskipITs=false -Dmaven.javadoc.skip=true -P ${{matrix.server}}${{matrix.server == 'wildfly' && ',coverage' || ''}}
+    - name: Summarize coverage
+      if: matrix.server == 'wildfly'
+      run: |
+        awk -F, 'NR > 1 { bm += $6; bc += $7; lm += $8; lc += $9 }
+          END { printf "Coverage by unit and integration tests: %.1f%% of lines, %.1f%% of branches\n", 100 * lc / (lm + lc), 100 * bc / (bm + bc) }' \
+          target/site/jacoco/jacoco.csv >> $GITHUB_STEP_SUMMARY
+    - name: Upload coverage report
+      if: matrix.server == 'wildfly'
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: coverage
+        path: target/site/jacoco
 
   deploy:
     name: Deploy SNAPSHOT
