@@ -13,14 +13,19 @@
 package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.omnifaces.security.internal.Stubs.stub;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import jakarta.interceptor.InvocationContext;
+import jakarta.security.enterprise.AuthenticationStatus;
+import jakarta.security.enterprise.CallerPrincipal;
+import jakarta.security.enterprise.authentication.mechanism.http.AuthenticationParameters;
 import jakarta.security.enterprise.authentication.mechanism.http.HttpAuthenticationMechanism;
 import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageContext;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,6 +33,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
 import org.junit.jupiter.api.Test;
+import org.omnifaces.security.SecurityUserStore;
 
 /**
  * A logout deletes the remember me token while the session still has its login, and forgets that login after it, also when the deletion fails: a parallel
@@ -53,6 +59,43 @@ class SessionLoginInterceptorTest {
         failing = true;
         assertThrows(IllegalStateException.class, this::logout);
         assertEquals(Map.of(), sessionAttributes);
+    }
+
+    @Test
+    void loginOfCallerWhichUserStoreDoesNotKnowIsNotKept() throws Exception {
+        var userStores = new UserStores();
+        SecurityUserStore<?> store = stub(SecurityUserStore.class, (method, args) -> Optional.empty());
+        Stubs.inject(userStores, "userStore", new FirstUse<>(() -> store));
+        var interceptor = new SessionLoginInterceptor();
+        Stubs.inject(interceptor, "userStores", userStores);
+        var session = stub(HttpSession.class, (method, args) -> switch (method) {
+            case "getAttribute" -> sessionAttributes.get(args[0]);
+            case "setAttribute" -> sessionAttributes.put((String) args[0], args[1]);
+            default -> throw new UnsupportedOperationException(method);
+        });
+        var request = stub(HttpServletRequest.class, (method, args) -> switch (method) {
+            case "getSession" -> session;
+            case "getAttribute", "setAttribute", "changeSessionId" -> null;
+            default -> throw new UnsupportedOperationException(method);
+        });
+        var context = stub(HttpMessageContext.class, (method, args) -> switch (method) {
+            case "getRequest" -> request;
+            case "getAuthParameters" -> AuthenticationParameters.withParams().newAuthentication(true);
+            case "getCallerPrincipal" -> new CallerPrincipal("bob");
+            default -> throw new UnsupportedOperationException(method);
+        });
+        var validateRequest = HttpAuthenticationMechanism.class
+            .getMethod("validateRequest", HttpServletRequest.class, HttpServletResponse.class, HttpMessageContext.class);
+        var invocation = stub(InvocationContext.class, (method, args) -> switch (method) {
+            case "getMethod" -> validateRequest;
+            case "getParameters" -> new Object[] { request, null, context };
+            case "proceed" -> AuthenticationStatus.SUCCESS;
+            default -> throw new UnsupportedOperationException(method);
+        });
+        var warnings = RecordedLog
+            .of(SessionLoginInterceptor.class, () -> assertEquals(AuthenticationStatus.SUCCESS, interceptor.intercept(invocation)));
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertFalse(sessionAttributes.containsKey(KEY));
     }
 
     private void logout() throws Exception {

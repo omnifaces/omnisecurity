@@ -183,6 +183,14 @@ class SessionsTest {
     }
 
     @Test
+    void sessionWhichIsInvalidatedWhileItsIdIsReadCountsAsOwn() {
+        assertTrue(ownsSession(stub(HttpSession.class, (method, args) -> switch (method) {
+            case "getAttribute" -> null;
+            default -> throw new IllegalStateException(method);
+        }), "id"));
+    }
+
+    @Test
     void newSessionGetsNewIdToo() {
         var session = new AtomicReference<HttpSession>();
         var created = stub(HttpSession.class, (method, args) -> null);
@@ -202,12 +210,15 @@ class SessionsTest {
     }
 
     private static boolean ownsSession(String id, String requestedId, boolean isNew) {
-        var attributes = new HashMap<String, Object>();
-        var session = stub(HttpSession.class, (method, args) -> switch (method) {
+        return ownsSession(stub(HttpSession.class, (method, args) -> switch (method) {
             case "getId" -> id;
             case "isNew" -> isNew;
             default -> null;
-        });
+        }), requestedId);
+    }
+
+    private static boolean ownsSession(HttpSession session, String requestedId) {
+        var attributes = new HashMap<String, Object>();
         var request = stub(HttpServletRequest.class, (method, args) -> switch (method) {
             case "getSession" -> session;
             case "getRequestedSessionId" -> requestedId;

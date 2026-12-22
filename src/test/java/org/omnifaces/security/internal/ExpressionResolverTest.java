@@ -65,6 +65,28 @@ class ExpressionResolverTest {
     }
 
     @Test
+    void microProfileConfigWhichFailsIsReportedWithExpression() {
+        System.setProperty(PROPERTY, "${" + PROPERTY + "}");
+        var exception = assertThrows(IllegalStateException.class, () -> resolve("${config:" + PROPERTY + "}"));
+        assertEquals("Resolving ${config:" + PROPERTY + "} failed.", exception.getMessage());
+    }
+
+    @Test
+    void missingMicroProfileConfigIsReportedWithExpression() {
+        var thread = Thread.currentThread();
+        var classLoader = thread.getContextClassLoader();
+        thread.setContextClassLoader(ClassLoader.getPlatformClassLoader());
+
+        try {
+            var exception = assertThrows(IllegalStateException.class, () -> resolve("${config:" + PROPERTY + "}"));
+            assertTrue(exception.getMessage().startsWith("Resolving ${config:" + PROPERTY + "} needs MicroProfile Config"), exception.getMessage());
+        }
+        finally {
+            thread.setContextClassLoader(classLoader);
+        }
+    }
+
+    @Test
     void emptyKeyFails() {
         var exception = assertThrows(IllegalStateException.class, () -> resolve("${config:}"));
         assertTrue(exception.getMessage().startsWith("There is no value for"), exception.getMessage());

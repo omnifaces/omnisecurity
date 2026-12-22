@@ -199,6 +199,17 @@ class SecurePasswordContextValidatorTest {
     }
 
     @Test
+    void propertyWhichStartsWithAcronymKeepsItsCase() {
+        assertEquals(List.of(GUESSABLE + "@PINCode"), violations(ContextForms.acronymForm()));
+    }
+
+    @Test
+    void failingGetterIsReportedByName() {
+        var exception = assertThrows(IllegalStateException.class, () -> violations(ContextForms.failingGetterForm()));
+        assertTrue(exception.getMessage().contains("property email"), exception.getMessage());
+    }
+
+    @Test
     void eachSecurePasswordPropertyIsChecked() {
         assertEquals(List.of(GUESSABLE + "@password", GUESSABLE + "@confirm"), violations(ContextForms.twoPasswordsForm(EMAIL_OF_FORMS, EMAIL_OF_FORMS)));
         assertEquals(List.of(GUESSABLE + "@confirm"), violations(ContextForms.twoPasswordsForm(NAME, EMAIL_OF_FORMS)));

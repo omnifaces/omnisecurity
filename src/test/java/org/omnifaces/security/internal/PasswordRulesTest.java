@@ -218,6 +218,11 @@ class PasswordRulesTest {
     }
 
     @Test
+    void urlWithoutHostHasNoWords() {
+        assertEquals(List.of(), PasswordRules.wordsOfURL("/app"));
+    }
+
+    @Test
     void wordsOfURLOfIPAddressAreOnlyTheAddress() {
         assertEquals(List.of("192.168.1.10"), PasswordRules.wordsOfURL("http://192.168.1.10:8080/app"));
         assertEquals(List.of("[::1]"), PasswordRules.wordsOfURL("http://[::1]:8080/app"));

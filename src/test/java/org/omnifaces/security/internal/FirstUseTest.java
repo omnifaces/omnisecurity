@@ -14,12 +14,18 @@ package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.time.Duration;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
 class FirstUseTest {
+
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
     private final AtomicInteger calls = new AtomicInteger();
 
@@ -43,6 +49,26 @@ class FirstUseTest {
         assertThrows(IllegalStateException.class, firstUse::get);
         assertEquals(2, firstUse.get());
         assertEquals(2, firstUse.get());
+    }
+
+    @Test
+    void threadWhichWaitsForSupplierGetsSameValue() {
+        var firstUse = new AtomicReference<FirstUse<Integer>>();
+        var waiting = new FutureTask<>(() -> firstUse.get().get());
+        firstUse.set(new FirstUse<>(() -> {
+            var thread = new Thread(waiting);
+            thread.start();
+
+            while (thread.isAlive() && thread.getState() != Thread.State.BLOCKED) {
+                Thread.onSpinWait();
+            }
+
+            return calls.incrementAndGet();
+        }));
+        assertTimeoutPreemptively(TIMEOUT, () -> {
+            assertEquals(1, firstUse.get().get());
+            assertEquals(1, waiting.get());
+        });
     }
 
 }

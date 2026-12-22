@@ -77,6 +77,22 @@ class ProviderSettingsTest {
     private static final class URLWithFragment {
     }
 
+    @SecurityConfig(oauthProviders = @SecurityOAuthProvider(type = GOOGLE, clientId = "id", clientSecret = "secret", tokenURL = "https://exa mple.com/token"))
+    private static final class MalformedURL {
+    }
+
+    @SecurityConfig(oauthProviders = @SecurityOAuthProvider(type = GOOGLE, clientId = "id", clientSecret = "secret", tokenURL = "https://a@example.com/token"))
+    private static final class URLWithUserInfo {
+    }
+
+    @SecurityConfig(
+        oauthProviders = @SecurityOAuthProvider(
+            type = GOOGLE, clientId = "id", clientSecret = "secret", tokenURL = "http://example.com/token", userInfoURL = "http://localhost/user"
+        )
+    )
+    private static final class HttpURLs {
+    }
+
     @SecurityConfig(oauthProviders = @SecurityOAuthProvider(type = GOOGLE, clientId = "id", clientSecret = ""))
     private static final class NoSecret {
     }
@@ -186,13 +202,21 @@ class ProviderSettingsTest {
 
     @Test
     void missingAndInvalidAttributesAreRejected() {
-        for (var config : List.of(CustomWithoutTokenURL.class, RelativeURL.class, URLWithFragment.class, NoSecret.class)) {
+        for (var config : List
+            .of(CustomWithoutTokenURL.class, RelativeURL.class, URLWithFragment.class, MalformedURL.class, URLWithUserInfo.class, NoSecret.class)) {
             var settings = parse(config).get(0);
             assertThrows(IllegalStateException.class, settings::check, config::getSimpleName);
             assertThrows(IllegalStateException.class, settings::evaluate, config::getSimpleName);
         }
 
         assertThrows(IllegalStateException.class, () -> parse(UnresolvedSecret.class));
+    }
+
+    @Test
+    void httpURLOfOtherHostThanLocalLogsWarning() {
+        var warnings = RecordedLog.of(ProviderSettings.class, () -> parse(HttpURLs.class).get(0).check());
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertTrue(warnings.get(0).contains("tokenURL"), warnings::toString);
     }
 
     @Test

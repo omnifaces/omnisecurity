@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.internal.Stubs.stub;
 
@@ -26,11 +27,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import jakarta.security.enterprise.AuthenticationStatus;
@@ -89,6 +92,8 @@ class CredentialChangeTest {
     private Cookie rememberMeCookie;
     private boolean linked;
     private boolean loggedOut;
+    private boolean linkLimited;
+    private AuthenticationStatus loginStatus = AuthenticationStatus.SUCCESS;
     private Runnable duringLink = () -> {
     };
     private Runnable duringVerification = () -> {
@@ -473,6 +478,26 @@ class CredentialChangeTest {
     }
 
     @Test
+    void failureOfUndoingMfaSetupIsSuppressedByItsCause() {
+        var user = Optional.<SecurityUser>of(users.user);
+        var secret = mfa().getSetup(request, user).orElseThrow().getSecret();
+        users.afterChange = () -> {
+            users.hidden = true;
+            users.afterChange = () -> {
+                throw new IllegalStateException("The database is down.");
+            };
+        };
+        var exception = assertThrows(IllegalStateException.class, () -> mfa().enable(request, user, OLD, codeOf(secret)));
+        assertEquals(List.of("The database is down."), Arrays.stream(exception.getSuppressed()).map(Throwable::getMessage).toList());
+    }
+
+    @Test
+    void textOfOfferedMfaSecretHidesIt() {
+        var secret = mfa().getSetup(request, Optional.of(users.user)).orElseThrow().getSecret();
+        assertFalse(sessionAttributes.toString().contains(secret));
+    }
+
+    @Test
     void mfaNeedsVerifiedEmail() {
         users.user = new User(EMAIL, CURRENT + OLD, false, null);
         assertTrue(mfa().getSetup(request, Optional.of(users.user)).isEmpty());
@@ -511,6 +536,17 @@ class CredentialChangeTest {
         assertFalse(loggedOut);
         assertEquals(Optional.of(SecurityProviderStatus.LOGIN_FAILED), logInByProvider(() -> linked = false));
         assertTrue(loggedOut);
+    }
+
+    @Test
+    void providerLoginWhoseEmailIsNoLongerVerifiedMailsLinkWithinLimit() throws IOException {
+        linked = true;
+        loginStatus = AuthenticationStatus.SEND_FAILURE;
+        assertEquals(Optional.of(SecurityProviderStatus.LOGIN_FAILED), logInByProvider(() -> {
+        }));
+        assertEquals(Optional.of(SecurityProviderStatus.EMAIL_VERIFICATION_SENT), logInByProvider(() -> UnverifiedLogin.mark(request)));
+        linkLimited = true;
+        assertEquals(Optional.of(SecurityProviderStatus.RATE_LIMITED), logInByProvider(() -> UnverifiedLogin.mark(request)));
     }
 
     @Test
@@ -769,6 +805,13 @@ class CredentialChangeTest {
     }
 
     @Test
+    void userWhomApplicationHidesGetsNoRememberMeToken() {
+        users.hidden = true;
+        assertThrows(IllegalStateException.class, this::generate);
+        assertEquals(Set.of(), tokens.types());
+    }
+
+    @Test
     void rememberMeCookieOfUserWhomApplicationHidesIsInvalidAndItsTokenDeleted() {
         tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
         users.hidden = true;
@@ -930,17 +973,30 @@ class CredentialChangeTest {
             @Override
             public AuthenticationStatus login(Credential credential, boolean rememberMe) {
                 duringLogin.run();
-                return AuthenticationStatus.SUCCESS;
+                return loginStatus;
             }
 
             @Override
             public boolean redirectAfter(AuthenticationStatus status) {
-                return true;
+                return status == AuthenticationStatus.SUCCESS;
             }
 
             @Override
             public void logout() {
                 loggedOut = true;
+            }
+
+        });
+        Stubs.inject(providerLogins, "tokenLinks", new TokenLinks() {
+
+            @Override
+            boolean canSend() {
+                return true;
+            }
+
+            @Override
+            boolean send(LinkKind kind, String email, Predicate<SecurityUser> allowed) {
+                return !linkLimited;
             }
 
         });

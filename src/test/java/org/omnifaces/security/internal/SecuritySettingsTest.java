@@ -21,12 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.omnifaces.security.internal.Stubs.servletContext;
 
-import java.lang.reflect.Proxy;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HashMap;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.logging.Handler;
@@ -369,6 +368,26 @@ class SecuritySettingsTest {
     private static final class UpperCaseScheme {
     }
 
+    @SecurityConfig(
+        oauthProviders = @SecurityOAuthProvider(type = SecurityOAuthProviderType.GOOGLE, clientId = "id", clientSecret = "secret")
+    )
+    private static final class ProviderWithoutBaseURL {
+    }
+
+    @SecurityConfig(baseURL = "https://exa mple.com")
+    private static final class MalformedBaseURL {
+    }
+
+    @SecurityConfig(providerLinkPage = "/link.xhtml")
+    private static final class OwnProviderLinkPage {
+    }
+
+    @SecurityConfig(
+        baseURL = "https://example.com", loginPage = "#{bean.loginPage}", loginRateLimit = "#{bean.rateLimit}", emailVerificationRequired = "#{bean.required}", emailVerificationMaxAge = "#{bean.maxAge}", passwordResetMaxAge = "#{bean.maxAge}", magicLinkMaxAge = "#{bean.maxAge}", magicLinkAutoLogin = "#{bean.autoLogin}", refuseCrossSiteRequests = "true", additionalAllowedOrigins = "#{bean.origin}", mfaMaxAge = "#{bean.maxAge}", mfaRateLimit = "#{bean.rateLimit}"
+    )
+    private static final class ELSettings {
+    }
+
     private final List<SecuritySettings> registered = new ArrayList<>();
 
     @SecurityConfig(
@@ -519,6 +538,29 @@ class SecuritySettingsTest {
     void elIsNotEvaluatedAtStartup() {
         var settings = register(servletContext(), ELValue.class.getAnnotation(SecurityConfig.class));
         assertDoesNotThrow(() -> settings.resolve());
+    }
+
+    @Test
+    void settingsWithELAreNotCheckedAtStartup() {
+        var settings = register(servletContext(), ELSettings.class.getAnnotation(SecurityConfig.class));
+        assertDoesNotThrow(() -> settings.resolve());
+    }
+
+    @Test
+    void providerNeedsBaseURL() {
+        assertFailsAtStartup(ProviderWithoutBaseURL.class, "baseURL");
+    }
+
+    @Test
+    void malformedBaseURLFailsAtStartup() {
+        assertFailsAtStartup(MalformedBaseURL.class, "baseURL");
+    }
+
+    @Test
+    void providerLinkPageDefaultsToLoginPage() {
+        assertEquals("/signin.xhtml", register(servletContext(), OwnLoginPage.class.getAnnotation(SecurityConfig.class)).getProviderLinkPage());
+        unregister();
+        assertEquals("/link.xhtml", register(servletContext(), OwnProviderLinkPage.class.getAnnotation(SecurityConfig.class)).getProviderLinkPage());
     }
 
     @Test
@@ -1012,53 +1054,7 @@ class SecuritySettingsTest {
     }
 
     private long warningsOf(Class<?> type, Consumer<SecuritySettings> action) {
-        var logger = Logger.getLogger(SecuritySettings.class.getName());
-        var records = new ArrayList<LogRecord>();
-        var handler = new Handler() {
-
-            @Override
-            public void publish(LogRecord record) {
-                records.add(record);
-            }
-
-            @Override
-            public void flush() {
-            }
-
-            @Override
-            public void close() {
-            }
-
-        };
-        logger.addHandler(handler);
-
-        try {
-            action.accept(register(servletContext(), type.getAnnotation(SecurityConfig.class)));
-            return records.stream().filter(record -> record.getLevel() == Level.WARNING).count();
-        }
-        finally {
-            logger.removeHandler(handler);
-        }
-    }
-
-    private static ServletContext servletContext() {
-        var attributes = new HashMap<String, Object>();
-        return proxy(ServletContext.class, (method, args) -> switch (method) {
-            case "getAttribute" -> attributes.get(args[0]);
-            case "setAttribute" -> attributes.put((String) args[0], args[1]);
-            default -> throw new UnsupportedOperationException(method);
-        });
-    }
-
-    private interface MethodHandler {
-
-        Object handle(String method, Object[] args);
-
-    }
-
-    private static <T> T proxy(Class<T> type, MethodHandler handler) {
-        return type
-            .cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] { type }, (proxy, method, args) -> handler.handle(method.getName(), args)));
+        return RecordedLog.of(SecuritySettings.class, () -> action.accept(register(servletContext(), type.getAnnotation(SecurityConfig.class)))).size();
     }
 
 }

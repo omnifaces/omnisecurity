@@ -12,6 +12,7 @@
  */
 package org.omnifaces.security.internal;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -34,6 +35,11 @@ class TokensTest {
     @Test
     void linkTokenIsNotForOtherEmail() {
         assertFalse(Tokens.isFor(Tokens.generateFor(EMAIL), "bob@example.com"));
+    }
+
+    @Test
+    void textOfLinkCredentialHidesTokenAndPassword() {
+        assertEquals("LinkCredential[PASSWORD_RESET]", new LinkCredential(LinkKind.PASSWORD_RESET, "token", "password").toString());
     }
 
     @Test

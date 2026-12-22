@@ -28,14 +28,13 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
-import java.util.logging.LogRecord;
-import java.util.logging.Logger;
-import java.util.logging.StreamHandler;
 
-import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.servlet.ServletContext;
@@ -69,6 +68,7 @@ class TokenLinksTest {
     private boolean marksEmailVerified = true;
     private boolean failingDeleteStale;
     private boolean failingPersist;
+    private int destroyedMailers;
 
     @Test
     void validTokenGivesUserAndIsDeleted() {
@@ -138,55 +138,30 @@ class TokenLinksTest {
 
     @Test
     void checkedExceptionOfStoreInBackgroundIsLogged() {
-        var links = new TokenLinks();
-        var tokenStores = new TokenStores();
-        var userStores = new UserStores();
-        Stubs.inject(tokenStores, "tokenStore", new FirstUse<>(() -> Optional.of(store(true))));
-        Stubs.inject(userStores, "userStore", new FirstUse<>(UncommittableUserStore::new));
-        Stubs.inject(links, "tokenStores", tokenStores);
-        Stubs.inject(links, "userStores", userStores);
-        Stubs.inject(links, "mailers", mailers());
-        Stubs.inject(links, "rateLimits", new RateLimits() {
+        assertEquals(List.of("Sending a link failed: " + TimeoutException.class.getName()), warningsOfSend(EMAIL, Runnable::run));
+        assertEquals(1, destroyedMailers);
+    }
 
-            @Override
-            boolean allowsLinkSend(Optional<SecuritySettings.RateLimit> limit, String email) {
-                return true;
-            }
+    @Test
+    void linkToNoEmailIsNotSent() {
+        assertEquals(List.of(), warningsOfSend(null, Runnable::run));
+        assertEquals(List.of(), calls);
+    }
 
-            @Override
-            Predicate<String> linkSendOfUser(Optional<SecuritySettings.RateLimit> limit) {
-                return email -> true;
-            }
+    @Test
+    void rejectedTaskIsLoggedAndDestroysMailer() {
+        assertEquals(List.of("Sending a link failed: " + RejectedExecutionException.class.getName()), warningsOfSend(EMAIL, task -> {
+            throw new RejectedExecutionException();
+        }));
+        assertEquals(1, destroyedMailers);
+    }
 
-        });
-        Stubs.inject(links, "executor", new BackgroundExecutor() {
-
-            @Override
-            public void execute(Runnable task) {
-                task.run();
-            }
-
-        });
-        var messages = new ArrayList<String>();
-        var handler = new StreamHandler() {
-
-            @Override
-            public synchronized void publish(LogRecord record) {
-                messages.add(record.getMessage());
-            }
-
-        };
-        var logger = Logger.getLogger(TokenLinks.class.getName());
-        logger.addHandler(handler);
-
-        try {
-            withSettings(context -> assertTrue(links.send(LinkKind.PASSWORD_RESET, EMAIL)));
-        }
-        finally {
-            logger.removeHandler(handler);
-        }
-
-        assertEquals(List.of("Sending a link failed: " + TimeoutException.class.getName()), messages);
+    @Test
+    void missingExecutorFailsAndDestroysMailer() {
+        assertThrows(IllegalStateException.class, () -> warningsOfSend(EMAIL, task -> {
+            throw new IllegalStateException();
+        }));
+        assertEquals(1, destroyedMailers);
     }
 
     @Test
@@ -403,14 +378,48 @@ class TokenLinksTest {
         assertEquals(List.of("no-store"), headers.get("Cache-Control"));
     }
 
+    private List<String> warningsOfSend(String email, Executor executor) {
+        var links = new TokenLinks();
+        var tokenStores = new TokenStores();
+        var userStores = new UserStores();
+        Stubs.inject(tokenStores, "tokenStore", new FirstUse<>(() -> Optional.of(store(true))));
+        Stubs.inject(userStores, "userStore", new FirstUse<>(UncommittableUserStore::new));
+        Stubs.inject(links, "tokenStores", tokenStores);
+        Stubs.inject(links, "userStores", userStores);
+        Stubs.inject(links, "mailers", mailers());
+        Stubs.inject(links, "rateLimits", new RateLimits() {
+
+            @Override
+            boolean allowsLinkSend(Optional<SecuritySettings.RateLimit> limit, String email) {
+                return true;
+            }
+
+            @Override
+            Predicate<String> linkSendOfUser(Optional<SecuritySettings.RateLimit> limit) {
+                return email -> true;
+            }
+
+        });
+        Stubs.inject(links, "executor", new BackgroundExecutor() {
+
+            @Override
+            public void execute(Runnable task) {
+                executor.execute(task);
+            }
+
+        });
+        return RecordedLog.of(TokenLinks.class, () -> withSettings(context -> assertTrue(links.send(LinkKind.PASSWORD_RESET, email))));
+    }
+
     @SuppressWarnings("unchecked")
-    private static Instance<SecurityMailer<?>> mailers() {
+    private Instance<SecurityMailer<?>> mailers() {
         Bean<SecurityMailer<?>> bean = stub(Bean.class, (method, args) -> switch (method) {
-            case "getScope" -> ApplicationScoped.class;
+            case "getScope" -> Dependent.class;
             default -> throw new UnsupportedOperationException(method);
         });
         Instance.Handle<SecurityMailer<?>> handle = stub(Instance.Handle.class, (method, args) -> switch (method) {
             case "getBean" -> bean;
+            case "destroy" -> destroyedMailers++;
             default -> throw new UnsupportedOperationException(method);
         });
         return stub(Instance.class, (method, args) -> switch (method) {
@@ -519,12 +528,7 @@ class TokenLinksTest {
     }
 
     private static void withSettings(Class<?> type, Consumer<ServletContext> test) {
-        var attributes = new HashMap<String, Object>();
-        var context = stub(ServletContext.class, (method, args) -> switch (method) {
-            case "getAttribute" -> attributes.get(args[0]);
-            case "setAttribute" -> attributes.put((String) args[0], args[1]);
-            default -> throw new UnsupportedOperationException(method);
-        });
+        var context = Stubs.servletContext();
         var settings = SecuritySettings.register(context, type.getAnnotation(SecurityConfig.class));
 
         try {

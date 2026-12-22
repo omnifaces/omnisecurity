@@ -1,0 +1,153 @@
+/*
+ * Copyright OmniFaces
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+ * the License. You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+ * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations under the License.
+ */
+package org.omnifaces.security;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+
+/**
+ * What an application gets when it implements only the required methods: no MFA, no sign-up by a provider, and no outdated password hashes.
+ */
+class OptionalMethodsTest {
+
+    private static final class User implements SecurityUser {
+
+        @Override
+        public Set<String> getCallerGroups() {
+            return Set.of();
+        }
+
+        @Override
+        public String getEmail() {
+            return "alice@example.com";
+        }
+
+        @Override
+        public boolean isEmailVerified() {
+            return true;
+        }
+
+        @Override
+        public String getPasswordHash() {
+            return null;
+        }
+
+    }
+
+    private static final class UserStore implements SecurityUserStore<User> {
+
+        @Override
+        public Optional<User> findByEmail(String email) {
+            return Optional.empty();
+        }
+
+        @Override
+        public void updatePasswordHash(User user, String passwordHash) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean replacePasswordHash(User user, String currentHash, String newHash) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean markEmailVerified(User user) {
+            throw new UnsupportedOperationException();
+        }
+
+    }
+
+    private static final class ExternalLoginStore implements SecurityExternalLoginStore<User> {
+
+        @Override
+        public Optional<User> findByExternalLogin(String provider, String subject) {
+            return Optional.empty();
+        }
+
+        @Override
+        public List<String> findProviders(User user) {
+            return List.of();
+        }
+
+        @Override
+        public void linkExternalLogin(User user, String provider, String subject) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void unlinkExternalLogin(User user, String provider) {
+            throw new UnsupportedOperationException();
+        }
+
+    }
+
+    private static final class PasswordHasher implements SecurityPasswordHasher {
+
+        @Override
+        public String hash(String password) {
+            return password;
+        }
+
+        @Override
+        public boolean verify(String password, String hash) {
+            return password.equals(hash);
+        }
+
+    }
+
+    private final User user = new User();
+
+    @Test
+    void userHasNoMfaAndNeedsNone() {
+        assertEquals(user.getEmail(), user.getCallerName());
+        assertNull(user.getStableId());
+        assertNull(user.getTotpSecret());
+        assertFalse(user.isMfaRequired());
+        assertTrue(user.isMfaSetupAllowedAtLogin());
+    }
+
+    @Test
+    void mfaFailsWithNameOfMissingMethod() {
+        var store = new UserStore();
+        assertUnsupported("createTotpSecret", () -> store.createTotpSecret(user, "secret", 0));
+        assertUnsupported("updateTotpTimeStep", () -> store.updateTotpTimeStep(user, 0));
+        assertUnsupported("deleteTotpSecret", () -> store.deleteTotpSecret(user));
+    }
+
+    @Test
+    void providerDoesNotSignUp() {
+        assertEquals(Optional.empty(), new ExternalLoginStore().createUser("google", new SecurityOAuthUser("1", user.getEmail(), true)));
+    }
+
+    @Test
+    void passwordHashIsNeverOutdated() {
+        assertFalse(new PasswordHasher().needsRehash("hash"));
+    }
+
+    private static void assertUnsupported(String method, Executable call) {
+        var exception = assertThrows(UnsupportedOperationException.class, call);
+        assertTrue(exception.getMessage().contains(method), exception.getMessage());
+    }
+
+}

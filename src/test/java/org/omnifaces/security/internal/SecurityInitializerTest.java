@@ -15,8 +15,16 @@ package org.omnifaces.security.internal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Set;
+
+import jakarta.servlet.FilterRegistration;
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.ServletContextEvent;
+import jakarta.servlet.ServletContextListener;
 
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityConfig;
@@ -34,6 +42,32 @@ class SecurityInitializerTest {
     @Test
     void oneConfigIsFound() {
         assertEquals("/first.xhtml", SecurityInitializer.findConfig(Set.of(FirstConfig.class, String.class)).loginPage());
+    }
+
+    @Test
+    void applicationWithoutCDIFailsToStart() {
+        var listeners = new ArrayList<ServletContextListener>();
+        var attributes = new HashMap<String, Object>();
+        var context = Stubs.stub(ServletContext.class, (method, args) -> switch (method) {
+            case "getAttribute" -> attributes.get(args[0]);
+            case "setAttribute" -> attributes.put((String) args[0], args[1]);
+            case "addListener" -> {
+                listeners.add((ServletContextListener) args[0]);
+                yield null;
+            }
+            case "addFilter" -> Stubs.stub(FilterRegistration.Dynamic.class, (setter, values) -> null);
+            default -> null;
+        });
+        new SecurityInitializer().onStartup(Set.of(), context);
+        var event = new ServletContextEvent(context);
+
+        try {
+            var exception = assertThrows(IllegalStateException.class, () -> listeners.get(0).contextInitialized(event));
+            assertTrue(exception.getMessage().startsWith("OmniSecurity needs CDI"), exception.getMessage());
+        }
+        finally {
+            listeners.get(0).contextDestroyed(event);
+        }
     }
 
     @Test

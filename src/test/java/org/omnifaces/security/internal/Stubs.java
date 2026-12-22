@@ -13,6 +13,9 @@
 package org.omnifaces.security.internal;
 
 import java.lang.reflect.Proxy;
+import java.util.HashMap;
+
+import jakarta.servlet.ServletContext;
 
 /**
  * Stubs of interfaces for unit tests, by a handler of method name and arguments. A stub equals only itself.
@@ -48,6 +51,18 @@ final class Stubs {
             case "toString" -> type.getSimpleName();
             default -> handler.handle(method.getName(), args);
         }));
+    }
+
+    /**
+     * Returns a servlet context which only keeps attributes.
+     */
+    static ServletContext servletContext() {
+        var attributes = new HashMap<String, Object>();
+        return stub(ServletContext.class, (method, args) -> switch (method) {
+            case "getAttribute" -> attributes.get(args[0]);
+            case "setAttribute" -> attributes.put((String) args[0], args[1]);
+            default -> throw new UnsupportedOperationException(method);
+        });
     }
 
     /**

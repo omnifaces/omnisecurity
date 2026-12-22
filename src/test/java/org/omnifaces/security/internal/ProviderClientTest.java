@@ -15,15 +15,20 @@ package org.omnifaces.security.internal;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityOAuthProviderType;
 import org.omnifaces.security.SecurityOAuthUser;
 
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 
 class ProviderClientTest {
@@ -33,6 +38,11 @@ class ProviderClientTest {
     /** The verifier and the challenge of RFC 7636 Appendix B. */
     private static final String VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
     private static final String CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+    private static final int HUGE_LENGTH = 3 << 20;
+    private static final int TIMEOUT_SECONDS = 5;
+
+    private final ProviderClient client = new ProviderClient();
 
     @Test
     void authorizationURIHasChallengeOfVerifier() {
@@ -70,23 +80,74 @@ class ProviderClientTest {
         assertEquals(new SecurityOAuthUser("1", null, false), ProviderClient.normalize(new SecurityOAuthUser("1", "mi\u212Ae@example.com", true)));
     }
 
-    private static String tokenRequestFailure(int status, String body) throws IOException {
-        var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        server.createContext("/", exchange -> {
-            exchange.getRequestBody().readAllBytes();
+    @Test
+    void hugeResponseFails() throws IOException {
+        assertEquals("the request failed by " + IOException.class.getName(), tokenRequestFailure(200, "x".repeat(HUGE_LENGTH)));
+    }
+
+    @Test
+    void responseWhichBreaksOffFails() throws IOException {
+        var message = tokenRequestFailure(exchange -> {
+            exchange.sendResponseHeaders(200, 2);
+            exchange.getResponseBody().write('{');
+            exchange.getResponseBody().flush();
+            throw new IOException("The provider breaks off.");
+        });
+        assertEquals("the request failed by " + IOException.class.getName(), message);
+    }
+
+    @Test
+    void interruptedRequestFailsAndKeepsThreadInterrupted() throws IOException {
+        var answer = new CountDownLatch(1);
+        var interrupted = new AtomicBoolean();
+        var requesting = Thread.currentThread();
+        var message = tokenRequestFailure(exchange -> {
+            requesting.interrupt();
+
+            try {
+                answer.await(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            }
+            catch (InterruptedException e) {
+                throw new IOException(e);
+            }
+        }, () -> {
+            interrupted.set(Thread.interrupted());
+            answer.countDown();
+        });
+        assertTrue(interrupted.get());
+        assertEquals("the request was interrupted", message);
+    }
+
+    private String tokenRequestFailure(int status, String body) throws IOException {
+        return tokenRequestFailure(exchange -> {
             var bytes = body.getBytes(UTF_8);
             exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
             exchange.getResponseBody().write(bytes);
-            exchange.close();
+        });
+    }
+
+    private String tokenRequestFailure(HttpHandler answer) throws IOException {
+        return tokenRequestFailure(answer, () -> {
+        });
+    }
+
+    private String tokenRequestFailure(HttpHandler answer, Runnable afterFailure) throws IOException {
+        var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                answer.handle(exchange);
+            }
         });
         server.start();
 
         try {
             var url = "http://" + server.getAddress().getHostString() + ":" + server.getAddress().getPort() + "/token";
             var provider = new Provider(SecurityOAuthProviderType.CUSTOM, "acme", "id", "secret", "openid", "", url, "", "sub", "email", "");
-            return assertThrows(ProviderException.class, () -> new ProviderClient().findUser(provider, REDIRECT_URI, "code", VERIFIER)).getMessage();
+            return assertThrows(ProviderException.class, () -> client.findUser(provider, REDIRECT_URI, "code", VERIFIER)).getMessage();
         }
         finally {
+            afterFailure.run();
             server.stop(0);
         }
     }

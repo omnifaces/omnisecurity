@@ -20,8 +20,12 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintDeclarationException;
 
 import org.junit.jupiter.api.Test;
@@ -146,6 +150,23 @@ class SecurePasswordValidatorTest {
     @Test
     void charSequenceIsAccepted() {
         assertFalse(validator("defaults").isValid(new StringBuilder("short"), new Violations().context));
+    }
+
+    @Test
+    void passwordIsCheckedInRequestOfApplicationWithoutCDI() throws Exception {
+        var attributes = new HashMap<String, Object>();
+        var request = Stubs.stub(HttpServletRequest.class, (method, args) -> switch (method) {
+            case "getAttribute" -> attributes.get(args[0]);
+            case "setAttribute" -> attributes.put((String) args[0], args[1]);
+            case "getSession", "getRequestedSessionId" -> null;
+            default -> throw new UnsupportedOperationException(method);
+        });
+        var violations = new ArrayList<List<String>>();
+        new CurrentExchange(true).doFilter(request, Stubs.stub(HttpServletResponse.class), (current, answer) -> {
+            violations.add(violations("defaults", "mild breeze"));
+            violations.add(violations("defaults", "password"));
+        });
+        assertEquals(List.of(List.of(), List.of(GUESSABLE)), violations);
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

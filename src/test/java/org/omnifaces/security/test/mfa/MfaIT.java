@@ -634,6 +634,8 @@ public class MfaIT extends OmniSecurityIT {
         var replaced = updateOf(submitAjax(MFA_PAGE, Map.of("code", recoveryCodes.get(0)), "replaceAjax", MFA_UPDATES), "mfa");
         var newRecoveryCodes = findRecoveryCodes(replaced);
         assertEquals(RECOVERY_CODES, newRecoveryCodes.size(), replaced);
+        var replacedByUsedCode = submitAjax(MFA_PAGE, Map.of("code", recoveryCodes.get(0)), "replaceAjax", MFA_UPDATES);
+        assertTrue(updateOf(replacedByUsedCode, "messages").contains(CODE_FAILED), replacedByUsedCode.body());
         var disabled = updateOf(submitAjax(MFA_PAGE, Map.of("code", newRecoveryCodes.get(0)), "disableAjax", MFA_UPDATES), "mfa");
         assertTrue(disabled.contains("MFA is off."), disabled);
         assertNotEquals(app.secret(), scan(disabled).secret());

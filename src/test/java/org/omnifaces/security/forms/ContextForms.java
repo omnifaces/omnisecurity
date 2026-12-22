@@ -102,6 +102,33 @@ public final class ContextForms {
 
     }
 
+    @SecurePassword.Context(words = "email")
+    static class AcronymForm {
+
+        public String getEmail() {
+            return EMAIL;
+        }
+
+        @SecurePassword
+        public String getPINCode() {
+            return EMAIL;
+        }
+
+    }
+
+    @SecurePassword.Context(words = "email")
+    static class FailingGetterForm {
+
+        @SecurePassword
+        @SuppressWarnings("unused")
+        private final String password = EMAIL;
+
+        public String getEmail() {
+            throw new UnsupportedOperationException();
+        }
+
+    }
+
     public static Object getterForm(String password) {
         return new GetterForm(password);
     }
@@ -116,6 +143,14 @@ public final class ContextForms {
 
     public static Object staticPasswordForm() {
         return new StaticPasswordForm();
+    }
+
+    public static Object acronymForm() {
+        return new AcronymForm();
+    }
+
+    public static Object failingGetterForm() {
+        return new FailingGetterForm();
     }
 
     public static Class<?> blankWordForm() {

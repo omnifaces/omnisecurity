@@ -16,7 +16,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.Arrays;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
@@ -55,7 +57,7 @@ class RateLimitsTest {
 
     @Test
     void unknownClientIsKept() {
-        for (var remoteAddr : Arrays.asList(null, "", "unknown", "[")) {
+        for (var remoteAddr : Arrays.asList(null, "", "unknown", "[", "unknown::1")) {
             assertEquals(remoteAddr, RateLimits.clientOf(remoteAddr));
         }
     }
@@ -79,6 +81,20 @@ class RateLimitsTest {
         assertFalse(RateLimits.isEmail("al@ce@example.com"));
         assertFalse(RateLimits.isEmail("al ice@example.com"));
         assertFalse(RateLimits.isEmail("a".repeat(250) + "@example.com"));
+    }
+
+    @Test
+    void onlyLimitedLinksToWellFormedEmailCount() {
+        var rateLimits = new RateLimits();
+        Stubs.inject(rateLimits, "rateLimiter", new FirstUse<>(() -> new MemoryRateLimiter(10)));
+        var once = Optional.of(new SecuritySettings.RateLimit(1, Duration.ofMinutes(1)));
+
+        for (var i = 0; i < 2; i++) {
+            assertTrue(rateLimits.allowsLinkSend(Optional.empty(), "alice@example.com"));
+            assertTrue(rateLimits.allowsLinkSend(once, null));
+            assertTrue(rateLimits.allowsLinkSend(once, "alice"));
+            assertEquals(i == 0, rateLimits.allowsLinkSend(once, "alice@example.com"));
+        }
     }
 
     @Test

@@ -62,6 +62,12 @@ class ProviderSessionTest {
         }
     }
 
+    @Test
+    void textOfWaitingLoginHidesVerifierAndEmail() {
+        assertEquals("PendingAuthorization[" + PROVIDER + "]", authorization(FUTURE).toString());
+        assertEquals("PendingProviderLink[" + PROVIDER + "]", link(FUTURE).toString());
+    }
+
     private static PendingAuthorization authorization(Instant expires) {
         return new PendingAuthorization(PROVIDER, "verifier", false, null, null, null, null, expires);
     }
