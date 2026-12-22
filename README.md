@@ -1799,6 +1799,8 @@ Never send it to a web service which draws QR codes, because it holds the secret
 Do not keep the `uri` or the `secret` in the session either, also not by a `@SessionScoped` or `@ViewScoped` bean.
 OmniSecurity removes its own copy from the session once MFA is on, but yours would stay there, unencrypted.
 Whoever can read the sessions, e.g. where the server stores them on disk or shares them in a cluster, could then make valid codes.
+Whoever sees or photographs the QR code can generate the same codes from then on.
+Tell the user to scan it unobserved, and to turn MFA off and on again when somebody may have seen it.
 
 The recovery codes show once, in the response of the request which made them.
 That response, and each with the secret, gets `Cache-Control: no-store`.
