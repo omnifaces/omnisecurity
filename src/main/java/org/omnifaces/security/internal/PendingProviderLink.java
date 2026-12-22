@@ -50,7 +50,7 @@ record PendingProviderLink(String provider, String subject, String email, String
      * Keeps this login in the session of the given request.
      */
     void save(HttpServletRequest request) {
-        request.getSession().setAttribute(KEY, this);
+        Sessions.set(request, KEY, this);
     }
 
     /**

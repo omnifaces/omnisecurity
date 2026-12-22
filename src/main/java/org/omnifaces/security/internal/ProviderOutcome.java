@@ -39,7 +39,7 @@ public record ProviderOutcome(SecurityProviderStatus status, Instant expires) im
      * @param status The status.
      */
     static void save(HttpServletRequest request, SecurityProviderStatus status) {
-        request.getSession().setAttribute(KEY, new ProviderOutcome(status, Instant.now().plus(MAX_AGE)));
+        Sessions.set(request, KEY, new ProviderOutcome(status, Instant.now().plus(MAX_AGE)));
     }
 
     /**

@@ -32,6 +32,10 @@ public final class Sessions {
 
     private static final String UNUSABLE = "The session cannot be used, probably because a parallel request invalidated it.";
 
+    private static final String REFUSED = "The server refuses the session, because it belongs to a login by another request.";
+    private static final String REFUSAL = "com.ibm.websphere.servlet.session.UnauthorizedSessionRequestException";
+
+    private static final String REMEMBERED_SESSION_KEY = Sessions.class.getName() + ".SESSION";
     private static final String EPOCH_KEY = Sessions.class.getName() + ".EPOCH";
     private static final String NO_EPOCH = "";
     private static final String MISSED_EPOCH = "missed";
@@ -40,6 +44,21 @@ public final class Sessions {
     /** One for all sessions, as each request can have its own object for the same session. */
     private static final Object ID_CHANGE = new Object();
 
+    /**
+     * The session of a request.
+     *
+     * @param session The session, or {@code null} when there is none, or when it is refused.
+     * @param refused Whether the server refuses the session to the request. Open Liberty does so when another request logged in there while the given one is
+     * not logged in, or as another user. It then refuses to create another one as well.
+     */
+    private record Found(HttpSession session, boolean refused) {
+
+        boolean isNone() {
+            return session == null && !refused;
+        }
+
+    }
+
     private Sessions() {
         throw new AssertionError();
     }
@@ -47,14 +66,18 @@ public final class Sessions {
     /**
      * Lets the given request remember which epoch its session is in, unless it does already, see {@link #isOwn(HttpServletRequest)}. Call it before the request
      * reads anything else from its session. When the session got another ID than the one which the request sent already, e.g. while a request listener of the
-     * application waited for the body, the request missed its epoch, and the session is not its own.
+     * application waited for the body, the request missed its epoch, and the session is not its own. The request also remembers the session itself, so that
+     * {@link #invalidateIfAny(HttpServletRequest)} can still reach it when the server refuses it later. A session which is refused here already stays out of
+     * reach, so on Open Liberty the first call must come from the authentication mechanism, to which it refuses nothing.
      *
      * @param request The request.
      */
     static void rememberEpoch(HttpServletRequest request) {
         if (request.getAttribute(EPOCH_KEY) == null) {
-            var epoch = find(request, EPOCH_KEY, String.class).orElse(NO_EPOCH); // First: a login by another request changes it after the ID.
-            request.setAttribute(EPOCH_KEY, hasRequestedId(request) ? epoch : MISSED_EPOCH);
+            var found = lookUp(request);
+            request.setAttribute(REMEMBERED_SESSION_KEY, found.session());
+            var epoch = find(found, EPOCH_KEY, String.class).orElse(NO_EPOCH); // First: a login by another request changes it after the ID.
+            request.setAttribute(EPOCH_KEY, hasRequestedId(request, found) ? epoch : MISSED_EPOCH);
         }
     }
 
@@ -77,8 +100,7 @@ public final class Sessions {
      * @return Whether the session is still the one of the sender of the request.
      */
     static boolean isOwn(HttpServletRequest request) {
-        var epoch = request.getAttribute(EPOCH_KEY);
-        return epoch == null || !MISSED_EPOCH.equals(epoch) && find(request, EPOCH_KEY, String.class).map(epoch::equals).orElse(true);
+        return isOwn(request, lookUp(request));
     }
 
     /**
@@ -91,12 +113,14 @@ public final class Sessions {
      */
     public static void changeIdIfAny(HttpServletRequest request) {
         synchronized (ID_CHANGE) {
-            if (request.getSession(false) == null) {
+            var found = lookUp(request);
+
+            if (!isOwn(request, found)) {
+                invalidateIfAny(request, found);
                 return;
             }
 
-            if (!isOwn(request)) {
-                invalidateIfAny(request);
+            if (found.isNone()) {
                 return;
             }
 
@@ -107,7 +131,7 @@ public final class Sessions {
                 request.setAttribute(EPOCH_KEY, epoch);
             }
             catch (IllegalStateException e) {
-                requireGone(request, e); // A login must not go on with the old ID.
+                requireGone(lookUp(request), e); // A login must not go on with the old ID.
             }
         }
     }
@@ -115,23 +139,47 @@ public final class Sessions {
     /**
      * Gives the session of the given request a new ID, as {@link #changeIdIfAny(HttpServletRequest)} does, and creates one when it has none, or none of its
      * own. A new session gets a new ID as well, because a server may create it with the ID which the request sent, when a session of another application has
-     * that ID.
+     * that ID. It then sets the given attribute, before a login at the same time in the same session can invalidate it.
      *
      * @param request The request.
+     * @param name The name of the attribute.
+     * @param value The value of the attribute, or {@code null} to remove it.
      * @throws IllegalStateException When the session keeps its ID.
      */
-    static void createWithNewId(HttpServletRequest request) {
+    static void createWithNewId(HttpServletRequest request, String name, Object value) {
         synchronized (ID_CHANGE) {
-            if (!isOwn(request)) {
-                invalidateIfAny(request);
+            var found = lookUp(request);
+
+            if (!isOwn(request, found)) {
+                invalidateIfAny(request, found);
+                found = lookUp(request);
             }
 
-            if (request.getSession(false) == null) {
+            if (found.session() == null) {
                 request.setAttribute(EPOCH_KEY, NO_EPOCH);
-                request.getSession();
+                request.setAttribute(REMEMBERED_SESSION_KEY, request.getSession());
             }
 
             changeIdIfAny(request);
+
+            request.getSession().setAttribute(name, value);
+        }
+    }
+
+    /**
+     * Sets the attribute with the given name of the session of the given request, and creates a session when it has none. It does nothing when the server
+     * refuses the session, because that belongs to a login by another request.
+     *
+     * @param request The request.
+     * @param name The name of the attribute.
+     * @param value The value of the attribute.
+     */
+    static void set(HttpServletRequest request, String name, Object value) {
+        try {
+            request.getSession().setAttribute(name, value);
+        }
+        catch (RuntimeException e) {
+            requireRefusal(e);
         }
     }
 
@@ -145,19 +193,7 @@ public final class Sessions {
      * @return The attribute, if any.
      */
     static <T> Optional<T> find(HttpServletRequest request, String name, Class<T> type) {
-        var session = request.getSession(false);
-
-        if (session == null) {
-            return Optional.empty();
-        }
-
-        try {
-            return Optional.ofNullable(session.getAttribute(name)).filter(type::isInstance).map(type::cast);
-        }
-        catch (IllegalStateException e) {
-            logger.log(FINE, UNUSABLE, e);
-            return Optional.empty();
-        }
+        return find(lookUp(request), name, type);
     }
 
     /**
@@ -168,7 +204,7 @@ public final class Sessions {
      * @param value The value of the attribute.
      */
     static void setIfAny(HttpServletRequest request, String name, Object value) {
-        withSessionIfAny(request, session -> session.setAttribute(name, value));
+        withSessionIfAny(lookUp(request).session(), session -> session.setAttribute(name, value));
     }
 
     /**
@@ -178,21 +214,22 @@ public final class Sessions {
      * @param name The name of the attribute.
      */
     static void remove(HttpServletRequest request, String name) {
-        withSessionIfAny(request, session -> session.removeAttribute(name));
+        withSessionIfAny(lookUp(request).session(), session -> session.removeAttribute(name));
     }
 
     /**
-     * Invalidates the session of the given request, if any.
+     * Invalidates the session of the given request, if any, also when the server refuses it to the request.
      *
      * @param request The request.
      */
     static void invalidateIfAny(HttpServletRequest request) {
-        withSessionIfAny(request, HttpSession::invalidate);
+        invalidateIfAny(request, lookUp(request));
     }
 
     /**
      * Logs out the caller of the given request by {@link HttpServletRequest#logout()}. Open Liberty also invalidates the session in there, and Payara changes
-     * its ID, and they stop halfway when a parallel request invalidated it first: without session, they log out entirely.
+     * its ID, and they stop halfway when a parallel request invalidated it first: without session, they log out entirely. A session which the server refuses to
+     * the request is invalidated first.
      *
      * @param request The request.
      * @throws ServletException When the logout fails.
@@ -203,7 +240,15 @@ public final class Sessions {
             request.logout();
         }
         catch (RuntimeException e) { // Payara wraps the IllegalStateException.
-            requireGone(request, e);
+            var found = lookUp(request);
+
+            if (found.refused()) {
+                invalidateIfAny(request, found);
+            }
+            else {
+                requireGone(found, e);
+            }
+
             request.logout();
         }
     }
@@ -211,15 +256,62 @@ public final class Sessions {
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     /**
+     * Looks up the session of the given request. Decide by one lookup, because another request may log in between two of them.
+     */
+    private static Found lookUp(HttpServletRequest request) {
+        try {
+            return new Found(request.getSession(false), false);
+        }
+        catch (RuntimeException e) {
+            requireRefusal(e);
+            return new Found(null, true);
+        }
+    }
+
+    /**
+     * Throws the given exception, unless the server refused the session by it.
+     */
+    private static void requireRefusal(RuntimeException e) {
+        if (!REFUSAL.equals(e.getClass().getName())) {
+            throw e;
+        }
+
+        logger.log(FINE, REFUSED, e);
+    }
+
+    private static boolean isOwn(HttpServletRequest request, Found found) {
+        var epoch = request.getAttribute(EPOCH_KEY);
+        return epoch == null || !MISSED_EPOCH.equals(epoch) && !found.refused() && find(found, EPOCH_KEY, String.class).map(epoch::equals).orElse(true);
+    }
+
+    private static <T> Optional<T> find(Found found, String name, Class<T> type) {
+        if (found.session() == null) {
+            return Optional.empty();
+        }
+
+        try {
+            return Optional.ofNullable(found.session().getAttribute(name)).filter(type::isInstance).map(type::cast);
+        }
+        catch (IllegalStateException e) {
+            logger.log(FINE, UNUSABLE, e);
+            return Optional.empty();
+        }
+    }
+
+    private static void invalidateIfAny(HttpServletRequest request, Found found) {
+        withSessionIfAny(found.refused() ? (HttpSession) request.getAttribute(REMEMBERED_SESSION_KEY) : found.session(), HttpSession::invalidate);
+    }
+
+    /**
      * Returns whether the session of the given request, if any, has the ID which the request sent, or is created by the request itself. The part of the ID
      * which names a server does not count, because a cluster changes it when another node takes over.
      */
-    private static boolean hasRequestedId(HttpServletRequest request) {
-        var session = request.getSession(false);
+    private static boolean hasRequestedId(HttpServletRequest request, Found found) {
+        var session = found.session();
         var requestedId = request.getRequestedSessionId();
 
         if (session == null || requestedId == null) {
-            return true;
+            return !found.refused();
         }
 
         try {
@@ -238,17 +330,15 @@ public final class Sessions {
     /**
      * Throws the given exception, unless the given request has no session any more, which then caused it.
      */
-    private static void requireGone(HttpServletRequest request, RuntimeException e) {
-        if (request.getSession(false) != null) {
+    private static void requireGone(Found found, RuntimeException e) {
+        if (found.session() != null) {
             throw e;
         }
 
         logger.log(FINE, UNUSABLE, e);
     }
 
-    private static void withSessionIfAny(HttpServletRequest request, Consumer<HttpSession> action) {
-        var session = request.getSession(false);
-
+    private static void withSessionIfAny(HttpSession session, Consumer<HttpSession> action) {
         if (session == null) {
             return;
         }

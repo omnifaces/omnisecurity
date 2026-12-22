@@ -15,6 +15,7 @@ package org.omnifaces.security.internal;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.internal.Stubs.stub;
@@ -22,9 +23,11 @@ import static org.omnifaces.security.internal.Stubs.stub;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -32,8 +35,10 @@ import jakarta.servlet.http.HttpSession;
 
 import org.junit.jupiter.api.Test;
 
+import com.ibm.websphere.servlet.session.UnauthorizedSessionRequestException;
+
 /**
- * A session which a parallel request invalidated counts as no session.
+ * A session which a parallel request invalidated, or which the server refuses, counts as no session.
  */
 class SessionsTest {
 
@@ -190,6 +195,119 @@ class SessionsTest {
         }), "id"));
     }
 
+    /**
+     * Open Liberty refuses a session in which another request logged in.
+     */
+    @Test
+    void sessionWhichServerRefusesIsReplacedByNewOne() {
+        var current = new AtomicReference<HttpSession>();
+        var login = stub(HttpSession.class, (method, args) -> switch (method) {
+            case "getAttribute" -> null;
+            case "invalidate" -> {
+                calls.add(method);
+                current.set(null);
+                yield null;
+            }
+            default -> throw new UnsupportedOperationException(method);
+        });
+        var sessionAttributes = new HashMap<String, Object>();
+        var created = stub(HttpSession.class, (method, args) -> switch (method) {
+            case "getAttribute" -> sessionAttributes.get(args[0]);
+            case "setAttribute" -> sessionAttributes.put((String) args[0], args[1]);
+            default -> throw new UnsupportedOperationException(method);
+        });
+        var refused = new AtomicBoolean();
+        var attributes = new HashMap<String, Object>();
+        var request = stub(HttpServletRequest.class, (method, args) -> switch (method) {
+            case "getSession" -> {
+                if (refused.get() && current.get() == login) {
+                    throw new UnauthorizedSessionRequestException();
+                }
+
+                if (args == null) {
+                    current.compareAndSet(null, created);
+                }
+
+                yield current.get();
+            }
+            case "getRequestedSessionId" -> null;
+            case "changeSessionId" -> calls.add(method) ? "new" : null;
+            case "getAttribute" -> attributes.get(args[0]);
+            case "setAttribute" -> attributes.put((String) args[0], args[1]);
+            default -> throw new UnsupportedOperationException(method);
+        });
+        current.set(login);
+        Sessions.rememberEpoch(request);
+        assertTrue(Sessions.isOwn(request));
+        refused.set(true);
+        assertFalse(Sessions.isOwn(request));
+        assertEquals(Optional.empty(), Sessions.find(request, "name", String.class));
+        Sessions.remove(request, "name");
+        Sessions.set(request, "name", "value");
+        assertEquals(List.of(), calls);
+        Sessions.createWithNewId(request, "name", "value");
+        assertTrue(Sessions.isOwn(request));
+        assertEquals("value", sessionAttributes.get("name"));
+        assertEquals(List.of("invalidate", "changeSessionId"), calls);
+    }
+
+    @Test
+    void logoutInSessionWhichServerRefusesInvalidatesIt() {
+        var login = stub(HttpSession.class, (method, args) -> "invalidate".equals(method) ? calls.add(method) : null);
+        var refused = new AtomicBoolean();
+        var attributes = new HashMap<String, Object>();
+        var request = stub(HttpServletRequest.class, (method, args) -> switch (method) {
+            case "getSession", "logout" -> {
+                if ("logout".equals(method)) {
+                    calls.add(method);
+                }
+
+                if (calls.contains("invalidate")) {
+                    yield null;
+                }
+
+                if (refused.get()) {
+                    throw new UnauthorizedSessionRequestException();
+                }
+
+                yield login;
+            }
+            case "getAttribute" -> attributes.get(args[0]);
+            case "setAttribute" -> attributes.put((String) args[0], args[1]);
+            default -> null;
+        });
+        Sessions.rememberEpoch(request);
+        refused.set(true);
+        assertDoesNotThrow(() -> Sessions.logout(request));
+        assertEquals(List.of("logout", "invalidate", "logout"), calls);
+    }
+
+    @Test
+    void newIdWithoutValueRemovesAttribute() {
+        var sessionAttributes = new HashMap<String, Object>(Map.of("name", "value"));
+        var session = stub(HttpSession.class, (method, args) -> switch (method) {
+            case "getAttribute" -> sessionAttributes.get(args[0]);
+            case "setAttribute" -> sessionAttributes.put((String) args[0], args[1]);
+            default -> throw new UnsupportedOperationException(method);
+        });
+        var request = stub(HttpServletRequest.class, (method, args) -> "getSession".equals(method) ? session : null);
+        Sessions.createWithNewId(request, "name", null);
+        assertNull(sessionAttributes.get("name"));
+    }
+
+    @Test
+    void failureToLookUpSessionIsThrown() {
+        var request = stub(HttpServletRequest.class, (method, args) -> switch (method) {
+            case "getSession" -> throw new UnsupportedOperationException(method);
+            case "getAttribute", "setAttribute" -> null;
+            default -> throw new AssertionError(method);
+        });
+        assertThrows(UnsupportedOperationException.class, () -> Sessions.rememberEpoch(request));
+        assertThrows(UnsupportedOperationException.class, () -> Sessions.changeIdIfAny(request));
+        assertThrows(UnsupportedOperationException.class, () -> Sessions.remove(request, "name"));
+        assertThrows(UnsupportedOperationException.class, () -> Sessions.set(request, "name", "value"));
+    }
+
     @Test
     void newSessionGetsNewIdToo() {
         var session = new AtomicReference<HttpSession>();
@@ -205,7 +323,7 @@ class SessionsTest {
             case "changeSessionId" -> calls.add(method) ? "new" : null;
             default -> null;
         });
-        Sessions.createWithNewId(request);
+        Sessions.createWithNewId(request, "name", null);
         assertEquals(List.of("changeSessionId"), calls);
     }
 

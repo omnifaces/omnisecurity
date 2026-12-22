@@ -743,7 +743,8 @@ public class MfaIT extends OmniSecurityIT {
                 addCookie(SESSION_COOKIE, session);
                 return browser();
             }).limit(2).toList();
-            browsers.stream().map(browser -> CompletableFuture.supplyAsync(() -> postBy(browser, "login", fields))).toList().forEach(CompletableFuture::join);
+            var logins = browsers.stream().map(browser -> CompletableFuture.supplyAsync(() -> postBy(browser, "login", fields))).toList();
+            assertEquals(List.of(SUCCESS, SUCCESS), logins.stream().map(CompletableFuture::join).toList(), "Round " + round);
             assertTrue(browsers.stream().anyMatch(browser -> {
                 switchTo(browser);
                 return email.equals(get(WHOAMI).body());
@@ -757,8 +758,7 @@ public class MfaIT extends OmniSecurityIT {
 
         try (var held = new HeldPost("login", anonymousSession(), Map.of("email", email, "password", PASSWORD))) {
             assertEquals(SUCCESS, login(email));
-            var newSession = held.release(); // Liberty refuses the held request by itself, and the browser then keeps the session of the other one.
-            assertEquals(email, whoamiBy(newSession == null ? cookies().get(SESSION_COOKIE) : newSession), held::response);
+            assertEquals(email, whoamiBy(held.release()), held::response);
         }
     }
 

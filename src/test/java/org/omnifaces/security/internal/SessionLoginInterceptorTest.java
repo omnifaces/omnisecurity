@@ -13,7 +13,7 @@
 package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.omnifaces.security.internal.Stubs.stub;
 
@@ -36,8 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityUserStore;
 
 /**
- * A logout deletes the remember me token while the session still has its login, and forgets that login after it, also when the deletion fails: a parallel
- * request which finds no login in the session would use the remember me cookie, and get a new token.
+ * What the session keeps of a login, and when it forgets that.
  */
 class SessionLoginInterceptorTest {
 
@@ -47,6 +46,9 @@ class SessionLoginInterceptorTest {
     private boolean loggedInDuringLogout;
     private boolean failing;
 
+    /**
+     * A parallel request which finds no login in the session would use the remember me cookie, and get a new token.
+     */
     @Test
     void logoutForgetsLoginOfSessionAfterRememberMe() throws Exception {
         logout();
@@ -92,10 +94,11 @@ class SessionLoginInterceptorTest {
             case "proceed" -> AuthenticationStatus.SUCCESS;
             default -> throw new UnsupportedOperationException(method);
         });
+        sessionAttributes.put(KEY, new SessionLoginInterceptor.Login("alice", Set.of(), "stamp", null, false));
         var warnings = RecordedLog
             .of(SessionLoginInterceptor.class, () -> assertEquals(AuthenticationStatus.SUCCESS, interceptor.intercept(invocation)));
         assertEquals(1, warnings.size(), warnings::toString);
-        assertFalse(sessionAttributes.containsKey(KEY));
+        assertNull(sessionAttributes.get(KEY));
     }
 
     private void logout() throws Exception {

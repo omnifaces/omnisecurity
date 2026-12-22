@@ -142,16 +142,17 @@ class SessionLoginInterceptor implements Serializable {
      */
     private void keep(HttpServletRequest request, String callerName) {
         var user = userStores.get().findByCallerName(callerName).orElse(null);
-        Sessions.createWithNewId(request);
 
         if (user == null) {
+            Sessions.createWithNewId(request, KEY, null);
             logger.log(WARNING, () -> USER_NOT_FOUND.formatted(callerName));
             return;
         }
 
         var decision = request.getAttribute(DECISION_KEY) instanceof Decision decided ? decided : new Decision(stampOf(user), false);
         request.removeAttribute(DECISION_KEY);
-        request.getSession().setAttribute(KEY, new Login(callerName, Set.copyOf(user.getCallerGroups()), decision.stamp(), null, decision.byApplication()));
+        var login = new Login(callerName, Set.copyOf(user.getCallerGroups()), decision.stamp(), null, decision.byApplication());
+        Sessions.createWithNewId(request, KEY, login);
         markBySession(request);
     }
 

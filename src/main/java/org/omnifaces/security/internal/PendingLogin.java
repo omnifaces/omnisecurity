@@ -41,11 +41,10 @@ record PendingLogin(String callerName, boolean rememberMe, boolean setup, String
      * {@link #isStarted(HttpServletRequest)}.
      */
     static void start(HttpServletRequest request, SecurityUser user, boolean rememberMe, Duration maxAge) {
-        Sessions.createWithNewId(request);
         var pending = new PendingLogin(
             user.getCallerName(), rememberMe, needsSetup(user), SessionLoginInterceptor.stampOf(user), Instant.now().plus(maxAge)
         );
-        request.getSession().setAttribute(KEY, pending);
+        Sessions.createWithNewId(request, KEY, pending);
         request.setAttribute(STARTED_KEY, Boolean.TRUE);
     }
 
