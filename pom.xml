@@ -773,7 +773,6 @@
             </build>
         </profile>
 
-        <!-- Release deploy: mvn clean deploy -P release -->
         <!-- Coverage of the unit and integration tests together, in target/site/jacoco. Combine it with the profile of a server. -->
         <profile>
             <id>coverage</id>
@@ -829,6 +828,7 @@
             </build>
         </profile>
 
+        <!-- Release deploy: mvn clean deploy -P release -->
         <profile>
             <id>release</id>
             <build>
