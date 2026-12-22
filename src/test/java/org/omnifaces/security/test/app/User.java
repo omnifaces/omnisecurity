@@ -15,6 +15,7 @@ package org.omnifaces.security.test.app;
 import java.util.HashSet;
 import java.util.Set;
 
+import jakarta.persistence.CascadeType;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -23,6 +24,7 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 
 import org.omnifaces.security.SecurityUser;
@@ -47,14 +49,8 @@ public class User implements SecurityUser {
     @Column(name = "email_verified", nullable = false)
     private boolean emailVerified;
 
-    @Column(name = "password_hash", length = 255)
-    private String passwordHash;
-
-    @Column(name = "totp_secret", length = 255)
-    private String totpSecret;
-
-    @Column(name = "totp_time_step", nullable = false)
-    private long totpTimeStep;
+    @OneToOne(mappedBy = "user", cascade = CascadeType.ALL)
+    private Credentials credentials = new Credentials(this);
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "user_groups", joinColumns = @JoinColumn(name = "user_id"))
@@ -98,16 +94,16 @@ public class User implements SecurityUser {
 
     @Override
     public String getPasswordHash() {
-        return passwordHash;
+        return credentials.getPasswordHash();
     }
 
     public void setPasswordHash(String passwordHash) {
-        this.passwordHash = passwordHash;
+        credentials.setPasswordHash(passwordHash);
     }
 
     @Override
     public String getTotpSecret() {
-        return totpSecret;
+        return credentials.getTotpSecret();
     }
 
     @Override

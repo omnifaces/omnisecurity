@@ -109,7 +109,7 @@ Only `@SecurityConfig(beanName)` and `@SecurityConfig(oauthCallbackPath)` do not
 OmniSecurity only calls the interfaces below, and never the database, so implement them by the persistence framework of your choice: JPA is not required.
 Their javadocs use JPA as an example.
 
-Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended table and JPA entity.
+Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended tables and JPA entities.
 Let your user service implement [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) so OmniSecurity can find users, change their password hashes, and mark their emails verified; its javadoc shows the recommended JPA based implementation.
 
 Note: when using JPA, do not use `merge` to manage the user entity.
@@ -117,8 +117,11 @@ The user which OmniSecurity passes to these methods may be stale: your applicati
 `merge` would write the stale state back, and undo those changes.
 Update only the asked column by the ID instead.
 The same goes for the saves of your own application.
-Hibernate writes all columns of a changed entity, so when you save e.g. a new name while the user changes the password, the save writes the old password hash back.
-Annotate the user entity with `@DynamicUpdate` of Hibernate, so that it writes only the changed columns.
+Hibernate writes all columns of a changed entity, so when you save e.g. a new name while the user changes the password, the save would write the old password hash back.
+So keep the password hash and the MFA columns in a separate table, as the javadoc of `SecurityUser` shows: a save of the user does not write them.
+Also annotate the user entity with `@DynamicUpdate` of Hibernate, so that it writes only the changed columns; else such a save can make an email unverified again which the user verified meanwhile.
+With that annotation, these columns can also stay in your user table.
+When an existing user can lack a row in the separate table, e.g. one without a password, let `updatePasswordHash` and `createTotpSecret` insert it.
 In the token service, refer to the user by `getReference`; the javadoc of [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) shows the recommended JPA based implementation.
 
 Protect pages the usual way, e.g. in `web.xml`.
@@ -1603,7 +1606,7 @@ Ten recovery codes stand in for the app when the phone is lost, each once.
 
 Your application supports MFA once it has all of these; there is no single setting which enables it:
 
-1. the columns of the secret and the last used time step in the user table, and `getTotpSecret` of your user entity;
+1. the columns of the secret and the last used time step in the credentials table, and `getTotpSecret` of your user entity;
 2. `createTotpSecret`, `updateTotpTimeStep` and `deleteTotpSecret` of your user service;
 3. a `SecurityTokenStore`, for the recovery codes;
 4. an application-wide key, by `@SecurityConfig(totpSecretKey)`;
@@ -1621,7 +1624,7 @@ Part 5 is not checked: without a page which asks for the code, a user with MFA c
 
 #### Store the secret
 
-Add the columns of the secret and the last used time step to your user table, and let your user entity implement `getTotpSecret`; the javadoc of [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) describes them.
+Add the columns of the secret and the last used time step to your credentials table, and let your user entity implement `getTotpSecret`; the javadoc of [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) describes them.
 Let your user service implement `createTotpSecret`, `updateTotpTimeStep` and `deleteTotpSecret`; the javadoc of [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) shows the recommended JPA based implementation.
 `updateTotpTimeStep` makes a code work once, so it must compare and change the time step by one `UPDATE`.
 `createTotpSecret` must not replace a secret, also when two requests turn MFA on at the same time.
@@ -1642,10 +1645,10 @@ Keep the key out of the database and the source code, and make a backup of it.
 With another key, the stored secrets cannot be decrypted any more: a code of the authenticator app then fails with an exception, and only recovery codes work.
 
 When the key is lost or leaked, reset MFA for all users: clear their secrets and delete their recovery codes, together with the change of the key.
-With the recommended tables, and `users` and `login_token` as their names:
+With the recommended tables, and `credentials` and `login_token` as their names:
 
 ```sql
-UPDATE users SET totp_secret = NULL;
+UPDATE credentials SET totp_secret = NULL;
 DELETE FROM login_token WHERE type = 'RECOVERY_CODE';
 ```
 

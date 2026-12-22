@@ -57,7 +57,7 @@ public class UserService implements SecurityUserStore<User> {
     @Override
     public void updatePasswordHash(User user, String passwordHash) {
         isUpdated(
-            user, entityManager.createQuery("UPDATE User u SET u.passwordHash = :passwordHash WHERE u.id = :id")
+            user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :passwordHash WHERE c.userId = :id")
                 .setParameter("passwordHash", passwordHash)
                 .setParameter("id", user.getId())
         );
@@ -66,7 +66,7 @@ public class UserService implements SecurityUserStore<User> {
     @Override
     public boolean replacePasswordHash(User user, String currentHash, String newHash) {
         return isUpdated(
-            user, entityManager.createQuery("UPDATE User u SET u.passwordHash = :newHash WHERE u.id = :id AND u.passwordHash = :currentHash")
+            user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :newHash WHERE c.userId = :id AND c.passwordHash = :currentHash")
                 .setParameter("newHash", newHash)
                 .setParameter("id", user.getId())
                 .setParameter("currentHash", currentHash)
@@ -94,7 +94,7 @@ public class UserService implements SecurityUserStore<User> {
     @Override
     public boolean createTotpSecret(User user, String totpSecret, long timeStep) {
         return entityManager
-            .createQuery("UPDATE User u SET u.totpSecret = :totpSecret, u.totpTimeStep = :timeStep WHERE u.id = :id AND u.totpSecret IS NULL")
+            .createQuery("UPDATE Credentials c SET c.totpSecret = :totpSecret, c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpSecret IS NULL")
             .setParameter("totpSecret", totpSecret)
             .setParameter("timeStep", timeStep)
             .setParameter("id", user.getId())
@@ -103,7 +103,7 @@ public class UserService implements SecurityUserStore<User> {
 
     @Override
     public boolean updateTotpTimeStep(User user, long timeStep) {
-        return entityManager.createQuery("UPDATE User u SET u.totpTimeStep = :timeStep WHERE u.id = :id AND u.totpTimeStep < :timeStep")
+        return entityManager.createQuery("UPDATE Credentials c SET c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpTimeStep < :timeStep")
             .setParameter("timeStep", timeStep)
             .setParameter("id", user.getId())
             .executeUpdate() > 0;
@@ -111,7 +111,7 @@ public class UserService implements SecurityUserStore<User> {
 
     @Override
     public void deleteTotpSecret(User user) {
-        entityManager.createQuery("UPDATE User u SET u.totpSecret = NULL WHERE u.id = :id").setParameter("id", user.getId()).executeUpdate();
+        entityManager.createQuery("UPDATE Credentials c SET c.totpSecret = NULL WHERE c.userId = :id").setParameter("id", user.getId()).executeUpdate();
     }
 
     public void markEmailUnverified(String email) {

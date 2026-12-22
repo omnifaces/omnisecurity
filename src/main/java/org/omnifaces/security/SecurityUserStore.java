@@ -27,7 +27,7 @@ import java.util.Optional;
  * calls of OmniSecurity itself, e.g. a password reset calls {@link #markEmailVerified(SecurityUser)} and then {@link #updatePasswordHash(SecurityUser, String)}
  * with the same instance. {@code merge} would write the stale state back, and undo those changes. Update only the asked column by the ID instead, as below.
  * <p>
- * The recommended user table is documented in {@link SecurityUser}.
+ * The recommended tables are documented in {@link SecurityUser}.
  * <p>
  * The recommended JPA service implementation:
  *
@@ -50,7 +50,7 @@ import java.util.Optional;
  *     &#64;Override
  *     public void updatePasswordHash(User user, String passwordHash) {
  *         isUpdated(
- *             user, entityManager.createQuery("UPDATE User u SET u.passwordHash = :passwordHash WHERE u.id = :id")
+ *             user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :passwordHash WHERE c.userId = :id")
  *                 .setParameter("passwordHash", passwordHash)
  *                 .setParameter("id", user.getId())
  *         );
@@ -59,7 +59,7 @@ import java.util.Optional;
  *     &#64;Override
  *     public boolean replacePasswordHash(User user, String currentHash, String newHash) {
  *         return isUpdated(
- *             user, entityManager.createQuery("UPDATE User u SET u.passwordHash = :newHash WHERE u.id = :id AND u.passwordHash = :currentHash")
+ *             user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :newHash WHERE c.userId = :id AND c.passwordHash = :currentHash")
  *                 .setParameter("newHash", newHash)
  *                 .setParameter("id", user.getId())
  *                 .setParameter("currentHash", currentHash)
@@ -89,7 +89,7 @@ import java.util.Optional;
  *     &#64;Override
  *     public boolean createTotpSecret(User user, String totpSecret, long timeStep) {
  *         return entityManager
- *             .createQuery("UPDATE User u SET u.totpSecret = :totpSecret, u.totpTimeStep = :timeStep WHERE u.id = :id AND u.totpSecret IS NULL")
+ *             .createQuery("UPDATE Credentials c SET c.totpSecret = :totpSecret, c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpSecret IS NULL")
  *             .setParameter("totpSecret", totpSecret)
  *             .setParameter("timeStep", timeStep)
  *             .setParameter("id", user.getId())
@@ -98,7 +98,7 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     public boolean updateTotpTimeStep(User user, long timeStep) {
- *         return entityManager.createQuery("UPDATE User u SET u.totpTimeStep = :timeStep WHERE u.id = :id AND u.totpTimeStep &lt; :timeStep")
+ *         return entityManager.createQuery("UPDATE Credentials c SET c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpTimeStep &lt; :timeStep")
  *             .setParameter("timeStep", timeStep)
  *             .setParameter("id", user.getId())
  *             .executeUpdate() &gt; 0;
@@ -106,7 +106,7 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     public void deleteTotpSecret(User user) {
- *         entityManager.createQuery("UPDATE User u SET u.totpSecret = NULL WHERE u.id = :id").setParameter("id", user.getId()).executeUpdate();
+ *         entityManager.createQuery("UPDATE Credentials c SET c.totpSecret = NULL WHERE c.userId = :id").setParameter("id", user.getId()).executeUpdate();
  *     }
  *
  * }
@@ -123,7 +123,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * else a login after a password change fails on a node which still has the old user. The default returns {@link #findByEmail(String)} of the normalized
      * name, matching the default of {@link SecurityUser#getCallerName()}. Override both or neither.
      * <p>
-     * See the user table recommended in {@link SecurityUser}.
+     * See the tables recommended in {@link SecurityUser}.
      *
      * @param callerName The caller name, see {@link SecurityUser#getCallerName()}.
      * @return The user with the given caller name, if any.
@@ -136,7 +136,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * Returns the user with the given email. It may normalize the email further, e.g. drop a {@code +tag} of the local part for the mail providers which ignore
      * it, so that one mailbox has one user.
      * <p>
-     * See the user table recommended in {@link SecurityUser}.
+     * See the tables recommended in {@link SecurityUser}.
      *
      * @param email The email, normalized by {@link #normalizeEmail(String)}.
      * @return The user with the given email, if any.
@@ -150,7 +150,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update only the column of the password hash, by the
      * ID, as above.
      * <p>
-     * See the user table recommended in {@link SecurityUser}.
+     * See the tables recommended in {@link SecurityUser}.
      *
      * @param user The user.
      * @param passwordHash The new password hash, as generated by {@link SecurityPasswords#hash(String)}.
@@ -169,7 +169,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * <p>
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
-     * See the user table recommended in {@link SecurityUser}.
+     * See the tables recommended in {@link SecurityUser}.
      *
      * @param user The user.
      * @param currentHash The password hash which must still be the current one.
@@ -189,7 +189,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * <p>
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID and email.
      * <p>
-     * See the user table recommended in {@link SecurityUser}.
+     * See the tables recommended in {@link SecurityUser}.
      *
      * @param user The user, with the email which the link proved.
      * @return Whether the email is verified now; {@code false} when the user has another email by now, and the link then fails.
@@ -207,7 +207,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * <p>
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
-     * See the user table recommended in {@link SecurityUser}.
+     * See the tables recommended in {@link SecurityUser}.
      *
      * @param user The user.
      * @param totpSecret The secret, encrypted with the {@link SecurityConfig#totpSecretKey()}. Store it as is.
@@ -227,7 +227,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * <p>
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
-     * See the user table recommended in {@link SecurityUser}.
+     * See the tables recommended in {@link SecurityUser}.
      *
      * @param user The user.
      * @param timeStep The time step of the code.
@@ -243,7 +243,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * <p>
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
-     * See the user table recommended in {@link SecurityUser}.
+     * See the tables recommended in {@link SecurityUser}.
      *
      * @param user The user.
      */

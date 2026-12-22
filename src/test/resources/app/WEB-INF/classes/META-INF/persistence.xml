@@ -22,6 +22,7 @@
     <persistence-unit name="test">
         <jta-data-source>java:app/omnisecurity</jta-data-source>
         <class>org.omnifaces.security.test.app.User</class>
+        <class>org.omnifaces.security.test.app.Credentials</class>
         <class>org.omnifaces.security.test.app.LoginToken</class>
         <class>org.omnifaces.security.test.app.ExternalLogin</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>

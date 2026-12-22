@@ -44,6 +44,23 @@ import java.util.Set;
  * <td>not null, default false</td>
  * <td>{@link #isEmailVerified()}</td>
  * </tr>
+ * </table>
+ * <p>
+ * Recommended columns of a separate table with the credentials of each user, with one row per user, also for a user without a password:
+ * <table>
+ * <caption>Columns of the credentials table</caption>
+ * <tr>
+ * <th>Column</th>
+ * <th>Type</th>
+ * <th>Constraints</th>
+ * <th>Purpose</th>
+ * </tr>
+ * <tr>
+ * <td>{@code user_id}</td>
+ * <td>as {@code id} of the user table</td>
+ * <td>primary key, foreign key</td>
+ * <td>the user</td>
+ * </tr>
  * <tr>
  * <td>{@code password_hash}</td>
  * <td>{@code VARCHAR(255)}</td>
@@ -64,10 +81,17 @@ import java.util.Set;
  * </tr>
  * </table>
  * <p>
+ * Why a separate table: when the application saves the user, e.g. with a new name, while the user changes the password, the save does not write the old
+ * password hash back. It is not required. You can also add these columns, except {@code user_id}, to the user table. On Hibernate, the user entity then needs
+ * {@code @DynamicUpdate} to prevent the same.
+ * <p>
+ * Keep {@code email_verified} in the user table, next to {@code email}: {@link SecurityUserStore#markEmailVerified(SecurityUser)} must compare the one and
+ * change the other at once.
+ * <p>
  * The groups of {@link #getCallerGroups()} typically come from a separate table with {@code user_id} and {@code group_name}, unique together. When
  * {@link #getCallerName()} is overridden, the column it returns must be not null and unique as well.
  * <p>
- * The recommended JPA entity implementation:
+ * The recommended JPA entity implementations:
  *
  * <pre>
  * &#64;Entity
@@ -84,16 +108,8 @@ import java.util.Set;
  *     &#64;Column(name = "email_verified", nullable = false)
  *     private boolean emailVerified;
  *
- *     &#64;Column(name = "password_hash", length = 255)
- *     private String passwordHash;
- *
- *     // Only for MFA.
- *
- *     &#64;Column(name = "totp_secret", length = 255)
- *     private String totpSecret;
- *
- *     &#64;Column(name = "totp_time_step", nullable = false)
- *     private long totpTimeStep;
+ *     &#64;OneToOne(mappedBy = "user", cascade = CascadeType.ALL)
+ *     private Credentials credentials = new Credentials(this);
  *
  *     &#64;ElementCollection(fetch = FetchType.EAGER)
  *     &#64;CollectionTable(name = "user_groups", joinColumns = &#64;JoinColumn(name = "user_id"))
@@ -105,12 +121,61 @@ import java.util.Set;
  *         return String.valueOf(id);
  *     }
  *
- *     // Getters.
+ *     &#64;Override
+ *     public String getPasswordHash() {
+ *         return credentials.getPasswordHash();
+ *     }
+ *
+ *     public void setPasswordHash(String passwordHash) {
+ *         credentials.setPasswordHash(passwordHash);
+ *     }
+ *
+ *     &#64;Override
+ *     public String getTotpSecret() { // Only for MFA.
+ *         return credentials.getTotpSecret();
+ *     }
+ *
+ *     // Other getters and setters.
+ * }
+ *
+ * &#64;Entity
+ * &#64;Table(name = "credentials")
+ * public class Credentials {
+ *
+ *     &#64;Id
+ *     private Long userId;
+ *
+ *     &#64;MapsId
+ *     &#64;OneToOne
+ *     &#64;JoinColumn(name = "user_id")
+ *     private User user;
+ *
+ *     &#64;Column(name = "password_hash", length = 255)
+ *     private String passwordHash;
+ *
+ *     // Only for MFA.
+ *
+ *     &#64;Column(name = "totp_secret", length = 255)
+ *     private String totpSecret;
+ *
+ *     &#64;Column(name = "totp_time_step", nullable = false)
+ *     private long totpTimeStep;
+ *
+ *     protected Credentials() {
+ *         // Required by JPA.
+ *     }
+ *
+ *     Credentials(User user) {
+ *         this.user = user;
+ *     }
+ *
+ *     // Getters, and a setter of the password hash.
  * }
  * </pre>
  * <p>
- * On Hibernate, also annotate it with {@code org.hibernate.annotations.DynamicUpdate}. Hibernate otherwise writes all columns of a changed entity: when the
- * application saves e.g. a new name while the user changes the password, the save would write the old password hash back.
+ * On Hibernate, also annotate {@code User} with {@code org.hibernate.annotations.DynamicUpdate}. Hibernate otherwise writes all columns of a changed entity:
+ * when the application saves e.g. a new name while the user verifies the email, the save would make the email unverified again. When the credentials are
+ * columns of the user table, the save would also write the old password hash and TOTP secret back.
  */
 public interface SecurityUser {
 
