@@ -474,8 +474,8 @@ public class ApplicationConfig {
 
 With `@SecurityConfig(rememberMeSliding = "true")`, each login by the cookie starts that time again.
 Whoever comes back in time then stays logged in, without an absolute maximum, and so does a thief of the cookie until it is noticed.
-NIST SP 800-63B-4 advises a new login after at most 30 days without MFA, so leave it off, and configure at most 30 days, when you want to follow that.
-With MFA it advises at most 24 hours, see [Turn MFA on and off](#turn-mfa-on-and-off).
+NIST SP 800-63B-4 advises a new login after at most 30 days when one factor is enough, so leave it off, and configure at most 30 days, when you want to follow that.
+When your application needs two factors for everyone, see [Require MFA](#require-mfa), it advises at most 24 hours: set `rememberMeMaxAge = "P1D"` then.
 
 Let your token entity implement [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java); its javadoc shows the recommended table and JPA entity.
 Let your token service implement [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java); its javadoc shows the recommended JPA based implementation.
@@ -1822,7 +1822,7 @@ A user who must have MFA is logged out by turning it off, and sets up the new ph
 Turning MFA on or off logs out the other sessions of the user, see [Logged-in sessions](#logged-in-sessions).
 Turning it on also forgets every remember me, the one of the current device included.
 A login by remember me cookie asks for no code, because the cookie only comes with a login by code or by [your own check](#login-by-your-own-check).
-NIST SP 800-63B-4 advises a full login at least every 24 hours for two factors, so leave remember me out when you want to follow that.
+When your application needs two factors for everyone, NIST SP 800-63B-4 advises a full login at least every 24 hours, see [Remember me](#remember-me).
 A password reset leaves MFA on, and neither the reset nor the email verification logs in a user with MFA, whatever `@SecurityConfig(passwordResetAutoLogin)` and `@SecurityConfig(emailVerificationAutoLogin)` say.
 When a user lost both the phone and the recovery codes, let an administrator check who it is, and delete the secret.
 

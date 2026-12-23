@@ -249,7 +249,7 @@ public @interface SecurityConfig {
     /**
      * Returns whether each login by the remember me cookie starts the {@link #rememberMeMaxAge()} again: {@code true} or {@code false}, checked when the
      * application starts unless it has {@code #{...}}. The default is {@code false}: the user must log in again when that time has passed since the login, as
-     * NIST SP 800-63B-4 advises after at most 30 days for a login without MFA. A session which is open at that moment goes on until it expires.
+     * NIST SP 800-63B-4 advises after at most 30 days when one factor is enough. A session which is open at that moment goes on until it expires.
      * <p>
      * When {@code true}, whoever comes back within that time stays logged in, without an absolute maximum. That also holds for a thief of the cookie, until the
      * user comes back with the replaced one, logs out, or changes the password.
