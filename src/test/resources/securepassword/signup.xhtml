@@ -20,17 +20,13 @@
 <h:body>
     <h:form id="form">
         <h:inputText id="email" value="#{signUpBacking.form.email}" required="true" />
-        <h:message for="email" />
         <h:inputText id="name" value="#{signUpBacking.form.name}" required="true" />
-        <h:message for="name" />
         <h:inputSecret id="password" value="#{signUpBacking.form.password}" required="true" />
-        <h:message for="password" />
         <h:inputSecret id="confirm" required="true" />
-        <h:message for="confirm" />
         <o:validateEqual components="password confirm" message="Repeat the same password." showMessageFor="confirm" />
-        <o:validateBean value="#{signUpBacking.form}" showMessageFor="@violating" />
+        <o:validateBean value="#{signUpBacking.form}" />
         <h:commandButton id="signUp" value="Sign up" action="#{signUpBacking.signUp}" />
     </h:form>
-    <h:messages globalOnly="true" />
+    <h:messages />
 </h:body>
 </html>

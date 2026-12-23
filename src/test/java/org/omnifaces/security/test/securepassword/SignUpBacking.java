@@ -18,8 +18,7 @@ import jakarta.faces.context.FacesContext;
 import jakarta.inject.Named;
 
 /**
- * The backing bean of the sign-up page. It holds the {@link SignUpForm} as a plain object, which {@code <o:validateBean>} copies: a copy of a CDI bean is a
- * copy of its proxy on TomEE, whose getters then fail.
+ * The backing bean of the sign-up page. It holds the {@link SignUpForm}, which {@code <o:validateBean>} validates.
  */
 @Named
 @RequestScoped

@@ -47,19 +47,6 @@
         <developerConnection>scm:git:git@github.com:omnifaces/omnisecurity.git</developerConnection>
     </scm>
 
-    <repositories>
-        <repository>
-            <id>central-snapshots</id>
-            <url>https://central.sonatype.com/repository/maven-snapshots</url>
-            <releases>
-                <enabled>false</enabled>
-            </releases>
-            <snapshots>
-                <enabled>true</enabled>
-            </snapshots>
-        </repository>
-    </repositories>
-
     <distributionManagement>
         <snapshotRepository>
             <id>central</id>
@@ -89,7 +76,7 @@
         <test.tomee.version>11.0.0-M2</test.tomee.version> <!-- https://mvnrepository.com/artifact/org.apache.tomee/apache-tomee -->
         <test.smallrye-config.version>4.2.2</test.smallrye-config.version> <!-- https://mvnrepository.com/artifact/io.smallrye.config/smallrye-config -->
         <test.h2.version>2.5.252</test.h2.version> <!-- https://mvnrepository.com/artifact/com.h2database/h2 -->
-        <test.omnifaces.version>5.6-SNAPSHOT</test.omnifaces.version> <!-- https://mvnrepository.com/artifact/org.omnifaces/omnifaces -->
+        <test.omnifaces.version>5.6</test.omnifaces.version> <!-- https://mvnrepository.com/artifact/org.omnifaces/omnifaces -->
         <test.openjpa.version>4.1.1</test.openjpa.version> <!-- https://mvnrepository.com/artifact/org.apache.openjpa/openjpa --> <!-- NOTE: This must be the OpenJPA version bundled in test.tomee.version -->
     </properties>
 

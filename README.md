@@ -678,10 +678,8 @@ public class SignUpForm {
 <summary><b>Faces</b></summary>
 
 OmniFaces `<o:validateBean value="#{signUpBacking.form}">` validates the entire form, anywhere in the `<h:form>`.
-It validates a copy of the form, so keep the form a plain object, held by a backing bean: on TomEE, the copy of a CDI bean is a copy of its proxy, whose getters fail.
 `<o:validateEqual>` checks the confirmation of the password.
-With `showMessageFor="@violating"`, the message of `<o:validateBean>` belongs to the field which is wrong, so an `<h:message>` of that field can show it.
-A password which is too short has the same message twice, once of the field and once of the form: `<h:messages>` shows both, an `<h:message>` per field only the first.
+Add `showMessageFor="@violating"` to `<o:validateBean>` to show its message in an `<h:message>` of the field which is wrong.
 
 ```xml
 <h:form>
@@ -690,7 +688,7 @@ A password which is too short has the same message twice, once of the field and 
     <h:inputSecret id="password" value="#{signUpBacking.form.password}" required="true" />
     <h:inputSecret id="confirm" required="true" />
     <o:validateEqual components="password confirm" message="Repeat the same password." showMessageFor="confirm" />
-    <o:validateBean value="#{signUpBacking.form}" showMessageFor="@violating" />
+    <o:validateBean value="#{signUpBacking.form}" />
     <h:commandButton value="Sign up" action="#{signUpBacking.signUp}">
         <f:ajax execute="@form" render=":messages" />
     </h:commandButton>
