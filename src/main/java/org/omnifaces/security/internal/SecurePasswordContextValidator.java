@@ -52,7 +52,7 @@ public class SecurePasswordContextValidator implements ConstraintValidator<Secur
     private SecurePassword.Context constraint;
 
     /**
-     * Creates the validator. Bean Validation creates it.
+     * Creates the validator. Jakarta Validation creates it.
      */
     public SecurePasswordContextValidator() {
     }

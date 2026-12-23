@@ -109,9 +109,14 @@ public class TokenService implements SecurityTokenStore<User> {
         entityManager.createQuery("UPDATE LoginToken t SET t.expires = :past").setParameter("past", now().minusSeconds(1)).executeUpdate();
     }
 
-    public void ageRotated(Duration age) {
+    public Instant findExpires(String hash) {
+        return entityManager.createQuery("SELECT t FROM LoginToken t WHERE t.hash = :hash", LoginToken.class).setParameter("hash", hash).getSingleResult()
+            .getExpires();
+    }
+
+    public void age(SecurityTokenType type, Duration age) {
         entityManager.createQuery("SELECT t FROM LoginToken t WHERE t.type = :type", LoginToken.class)
-            .setParameter("type", SecurityTokenType.REMEMBER_ME_ROTATED.name())
+            .setParameter("type", type.name())
             .getResultList().forEach(token -> token.age(age));
     }
 

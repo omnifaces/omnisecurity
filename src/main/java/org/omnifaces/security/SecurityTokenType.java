@@ -19,7 +19,7 @@ public enum SecurityTokenType {
 
     /**
      * Logs in again after the session expired, see {@link SecurityConfig#rememberMeMaxAge()}. Lives long, and is replaced by a new one on each login by its
-     * cookie, see {@link #REMEMBER_ME_ROTATED}.
+     * cookie, see {@link #REMEMBER_ME_ROTATED}. The new one expires when the old one would, unless {@link SecurityConfig#rememberMeSliding()}.
      */
     REMEMBER_ME,
 

@@ -46,7 +46,7 @@ public class SecurePasswordValidator implements ConstraintValidator<SecurePasswo
     private List<String> commonWords;
 
     /**
-     * Creates the validator. Bean Validation creates it.
+     * Creates the validator. Jakarta Validation creates it.
      */
     public SecurePasswordValidator() {
     }

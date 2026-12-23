@@ -131,7 +131,7 @@ public final class SecuritySettings {
         Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage, Expression tooManyAttemptsMessage,
         Expression refreshLoginOnUserChange, Expression passwordChangedMessage, Expression passwordChangeFailedMessage,
         Expression clientRateLimit, Expression loginRateLimit,
-        Expression rememberMeMaxAge,
+        Expression rememberMeMaxAge, Expression rememberMeSliding,
         Expression baseURL, Expression refuseCrossSiteRequests, List<Expression> additionalAllowedOrigins, Expression tokenParameter, Expression linkRateLimit,
         Expression emailVerificationRequired, Expression emailVerificationPage, Expression emailVerificationMaxAge, Expression emailVerificationSentMessage,
         Expression emailVerifiedMessage, Expression emailNotVerifiedMessage, Expression emailVerificationAutoLogin,
@@ -239,6 +239,7 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.clientRateLimit(), el),
             ExpressionResolver.parse(config.loginRateLimit(), el),
             ExpressionResolver.parse(config.rememberMeMaxAge(), el),
+            ExpressionResolver.parse(config.rememberMeSliding(), el),
             ExpressionResolver.parse(config.baseURL(), el),
             ExpressionResolver.parse(config.refuseCrossSiteRequests(), el),
             Arrays.stream(config.additionalAllowedOrigins()).map(origin -> ExpressionResolver.parse(origin, el)).toList(),
@@ -354,6 +355,10 @@ public final class SecuritySettings {
 
         if (!resolved.rememberMeMaxAge().hasEL()) {
             getRememberMeMaxAge();
+        }
+
+        if (!resolved.rememberMeSliding().hasEL()) {
+            isRememberMeSliding();
         }
 
         for (var kind : LinkKind.values()) {
@@ -617,6 +622,15 @@ public final class SecuritySettings {
             "rememberMeMaxAge", DEFAULTS.rememberMeMaxAge(), expressions().rememberMeMaxAge().evaluate(), MIN_REMEMBER_ME_MAX_AGE,
             MAX_REMEMBER_ME_MAX_AGE
         );
+    }
+
+    /**
+     * Returns whether each login by the remember me cookie starts the max age again, see {@link SecurityConfig#rememberMeSliding()}.
+     *
+     * @return Whether each login by the remember me cookie starts the max age again.
+     */
+    boolean isRememberMeSliding() {
+        return parseBoolean("rememberMeSliding", expressions().rememberMeSliding().evaluate());
     }
 
     /**

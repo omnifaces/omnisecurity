@@ -90,6 +90,8 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
             return notifyContainerAboutLogin(context, RememberMeStore.getRotating(request));
         }
 
+        RememberMeStore.forgetRotatedExpiry(request);
+
         var credential = context.getAuthParameters().getCredential();
 
         if (credential instanceof UsernamePasswordCredential credentials) {

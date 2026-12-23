@@ -32,7 +32,7 @@ import org.omnifaces.security.internal.SecurePasswordContextValidator;
 import org.omnifaces.security.internal.SecurePasswordValidator;
 
 /**
- * Bean Validation constraint for a new password, designed based on section 3.1.1.2 of NIST SP 800-63B rev 4, without composition rules such as a minimum of
+ * Jakarta Validation constraint for a new password, designed based on section 3.1.1.2 of NIST SP 800-63B rev 4, without composition rules such as a minimum of
  * digits, capital letters or special characters. It normalizes the password to NFC, the same way {@link SecurityPasswords#hash(String)} does, and refuses it
  * when:
  * <ul>
@@ -162,7 +162,7 @@ public @interface SecurePassword {
     Class<? extends Payload>[] payload() default {};
 
     /**
-     * Bean Validation constraint on a class with a {@link SecurePassword} property, which refuses that password when it is made of, by the rules of
+     * Jakarta Validation constraint on a class with a {@link SecurePassword} property, which refuses that password when it is made of, by the rules of
      * {@link SecurePassword}, the values of the named {@link #words()} properties, or, for an email, its part before the {@code @}, e.g. {@code Alice1985!} for
      * the name {@code Alice}. Use it on a sign-up form, where no user exists yet. It refuses only a password which these words make guessable;
      * {@link SecurePassword} on the property refuses the rest. The violation is reported on the {@link SecurePassword} property.

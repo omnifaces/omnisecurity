@@ -36,7 +36,7 @@ class LocalAuthenticationMechanismTest {
         case "getServletContext" -> context;
         case "getContextPath" -> "";
         case "getHeader" -> "Faces-Request".equals(args[0]) ? "partial/ajax" : null;
-        case "getAttribute" -> null;
+        case "getAttribute", "removeAttribute" -> null;
         default -> throw new UnsupportedOperationException(method);
     });
 

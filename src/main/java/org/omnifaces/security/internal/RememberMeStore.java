@@ -51,6 +51,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
     private static final Duration ROTATION_GRACE = Duration.ofMinutes(1);
     private static final String ROTATING_KEY = RememberMeStore.class.getName() + ".ROTATING";
     private static final String ROTATED_HASH_KEY = RememberMeStore.class.getName() + ".ROTATED_HASH";
+    private static final String ROTATED_EXPIRES_KEY = RememberMeStore.class.getName() + ".ROTATED_EXPIRES";
     private static final String GENERATED_KEY = RememberMeStore.class.getName() + ".GENERATED";
     private static final String COOKIE_NAME = LocalAuthenticationMechanism.class.getAnnotation(RememberMe.class).cookieName();
     private static final String ROTATED_TOKEN_USED = "A remember me token of caller %s was used again after it was rotated: deleted all its remember me tokens.";
@@ -68,6 +69,8 @@ public class RememberMeStore implements RememberMeIdentityStore {
      * Stores a new token of the user with the given caller name, and returns it. It then deletes the token again when all tokens of the user were deleted
      * meanwhile, because that may have happened before this one was stored: when the password or the MFA of the user changed since the login was decided, or
      * when the token which this request rotated is gone. The cookie then holds a deleted token.
+     * <p>
+     * A token which replaces a rotated one expires no later than that one would, unless {@link SecuritySettings#isRememberMeSliding()}.
      */
     @Override
     public String generateLoginToken(CallerPrincipal callerPrincipal, Set<String> groups) {
@@ -75,8 +78,10 @@ public class RememberMeStore implements RememberMeIdentityStore {
         var user = findUser(callerPrincipal).orElseThrow(() -> new IllegalStateException("No user by caller name " + callerPrincipal.getName()));
         var token = Tokens.generate();
         var hash = Tokens.hash(token);
+        var settings = SecuritySettings.current();
+        var expires = takeExpires(request, settings.getRememberMeMaxAge(), settings.isRememberMeSliding());
         tokenStore.deleteStale(user, null);
-        tokenStore.persist(user, hash, SecurityTokenType.REMEMBER_ME, expires());
+        tokenStore.persist(user, hash, SecurityTokenType.REMEMBER_ME, expires);
         request.setAttribute(GENERATED_KEY, hash);
 
         if (
@@ -265,11 +270,13 @@ public class RememberMeStore implements RememberMeIdentityStore {
     static Optional<SecurityUser> validate(SecurityTokenStore<SecurityUser> tokenStore, HttpServletRequest request, String hash, Duration maxAge) {
         var now = Instant.now();
         var token = tokenStore.find(hash, SecurityTokenType.REMEMBER_ME);
+        var expires = token.map(SecurityToken::getExpires);
 
         if (token.isPresent() && tokenStore.update(hash, SecurityTokenType.REMEMBER_ME_ROTATED, now.plus(maxAge))) {
             var user = token.get().getUser();
             request.setAttribute(ROTATING_KEY, user);
             request.setAttribute(ROTATED_HASH_KEY, hash);
+            request.setAttribute(ROTATED_EXPIRES_KEY, expires.get());
             return Optional.of(user);
         }
 
@@ -299,6 +306,17 @@ public class RememberMeStore implements RememberMeIdentityStore {
     private static void forgetRotation(HttpServletRequest request) {
         request.removeAttribute(ROTATING_KEY);
         request.removeAttribute(ROTATED_HASH_KEY);
+        forgetRotatedExpiry(request);
+    }
+
+    /**
+     * Forgets when the token which the given request rotated would have expired, so that the next token which it generates lasts the full max age. Call it for
+     * a login by other means than the cookie: such a login starts over.
+     *
+     * @param request The request.
+     */
+    static void forgetRotatedExpiry(HttpServletRequest request) {
+        request.removeAttribute(ROTATED_EXPIRES_KEY);
     }
 
     /**
@@ -311,8 +329,19 @@ public class RememberMeStore implements RememberMeIdentityStore {
         return rotation.isBefore(now.plus(ROTATION_GRACE)) && rotation.plus(ROTATION_GRACE).isAfter(now);
     }
 
-    private static Instant expires() {
-        return Instant.now().plus(SecuritySettings.current().getRememberMeMaxAge());
+    /**
+     * Returns when a new token of the given request expires. It takes over the expiry of a rotated token once: a later login of the same request starts over.
+     *
+     * @param request The request.
+     * @param maxAge How long a login with remember me lasts.
+     * @param sliding Whether a token which replaces a rotated one lasts the full max age as well.
+     * @return When a new token of the given request expires.
+     */
+    static Instant takeExpires(HttpServletRequest request, Duration maxAge, boolean sliding) {
+        var expires = Instant.now().plus(maxAge);
+        var rotatedExpires = request.getAttribute(ROTATED_EXPIRES_KEY) instanceof Instant rotated ? rotated : expires;
+        forgetRotatedExpiry(request);
+        return rotatedExpires.isBefore(expires) && !sliding ? rotatedExpires : expires;
     }
 
 }

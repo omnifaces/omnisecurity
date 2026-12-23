@@ -55,7 +55,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified; for MFA also change the secret and the last used time step |
 | Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | fully optional: hash and verify passwords by another algorithm than the built-in PBKDF2 |
-| Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Bean Validation of a password, based on NIST SP 800-63B; optional |
+| Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Jakarta Validation of a password, based on NIST SP 800-63B; optional |
 | Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me, email verification, password reset, magic links and MFA |
 | Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, magic links and MFA |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
@@ -374,7 +374,7 @@ public class PasswordResource {
 
 ### Password strength
 
-[`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) is a Bean Validation constraint for a new password, designed based on section 3.1.1.2 of [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
+[`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) is a Jakarta Validation constraint for a new password, designed based on section 3.1.1.2 of [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
 It has no composition rules, such as a minimum of digits, capital letters or special characters, because NIST forbids them.
 It refuses a password which:
 
@@ -413,7 +413,7 @@ OmniSecurity normalizes every password to NFC before hashing and verifying, so t
 A [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) of your application gets the normalized password.
 A password of more than 4,096 `char`s is not hashed, because normalizing it can take very long: a login by it fails, `@SecurePassword` refuses it as too long, and setting it without that check throws an `IllegalArgumentException`.
 
-The constraint runs as any other of Bean Validation:
+The constraint runs as any other of Jakarta Validation:
 
 - Faces runs it on the property to which the input is bound.
 - In a servlet, run it by the injected `Validator`: `validator.validateValue(SignUpForm.class, "password", password)`.
@@ -455,14 +455,15 @@ Pass the value of a checkbox as `rememberMe`, see the examples below.
 
 OmniSecurity then sets a cookie with a random token, and stores the hash of the token by the [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) of your application.
 When the session expired, the cookie logs in again.
-Each such login replaces the token by a new one, and the login lasts again as long as configured.
+Each such login replaces the token by a new one.
 The old token logs in for one more minute, for requests which were sent with it at the same time.
 When it is used after that, it is taken as stolen, and all remember me tokens of the user are deleted.
 That also happens when the response with the new token did not reach the browser, e.g. because the user navigated away: the user then logs in again by password.
 The old token stays in the token store until it expires, for this detection.
 Logout deletes the token; its cookie is removed on logout or on its next use.
 When another request replaced the token of that cookie already, a thief may have the new one, so logout then deletes all remember me tokens of the user.
-A login with remember me lasts 30 days by default.
+A login with remember me lasts 30 days by default, counted from the login itself: a login by the cookie does not extend it.
+A session which is open at that moment goes on until it expires.
 Configure it by `@SecurityConfig(rememberMeMaxAge)`, as `java.time.Duration` takes it, from one day to one year, e.g. 14 days.
 
 ```java
@@ -470,6 +471,11 @@ Configure it by `@SecurityConfig(rememberMeMaxAge)`, as `java.time.Duration` tak
 public class ApplicationConfig {
 }
 ```
+
+With `@SecurityConfig(rememberMeSliding = "true")`, each login by the cookie starts that time again.
+Whoever comes back in time then stays logged in, without an absolute maximum, and so does a thief of the cookie until it is noticed.
+NIST SP 800-63B-4 advises a new login after at most 30 days without MFA, so leave it off, and configure at most 30 days, when you want to follow that.
+With MFA it advises at most 24 hours, see [Turn MFA on and off](#turn-mfa-on-and-off).
 
 Let your token entity implement [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java); its javadoc shows the recommended table and JPA entity.
 Let your token service implement [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java); its javadoc shows the recommended JPA based implementation.
@@ -726,7 +732,7 @@ MyFaces skips it unless the constraint, `<f:validateWholeBean>` and an `<f:valid
 <details>
 <summary><b>Servlet</b></summary>
 
-Validate the form by the `Validator` of Bean Validation.
+Validate the form by the `Validator` of Jakarta Validation.
 
 ```java
 @WebServlet("/signup")

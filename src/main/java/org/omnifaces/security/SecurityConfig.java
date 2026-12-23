@@ -230,10 +230,11 @@ public @interface SecurityConfig {
      * years. The default is {@code P30D}, 30 days. It must be at least one day, longer than a usual session, and at most one year, {@code P365D}. A value
      * without {@code #{...}} is checked when the application starts. A login with remember me, e.g. by
      * {@link SecurityAuthenticator#login(String, String, boolean)}, stores a token by the {@link SecurityTokenStore} of the application, and sets it as cookie.
-     * When the session expired, the cookie logs in again, and replaces the token by a new one which lasts this long again, see
-     * {@link SecurityTokenType#REMEMBER_ME_ROTATED}. Logout deletes the token, or all those of the user when another request replaced it already; its cookie is
-     * removed on logout or on its next use. A {@code #{...}} in it must give the same value for all requests of a user: the replaced token is recognized by its
-     * expiry, so requests which are sent with one cookie at the same time and see different values are taken as theft.
+     * When the session expired, the cookie logs in again, and replaces the token by a new one, see {@link SecurityTokenType#REMEMBER_ME_ROTATED}. The new one
+     * expires when the old one would, so this time counts from the login itself, unless {@link #rememberMeSliding()} is {@code true}. Logout deletes the token,
+     * or all those of the user when another request replaced it already; its cookie is removed on logout or on its next use. A {@code #{...}} in it must give
+     * the same value for all requests of a user: the replaced token is recognized by its expiry, so requests which are sent with one cookie at the same time
+     * and see different values are taken as theft.
      * <p>
      * OmniSecurity does this by {@code jakarta.security.enterprise.authentication.mechanism.http.RememberMe} of Jakarta Security. Its cookie is
      * {@code JREMEMBERMEID}, {@code HttpOnly}, and {@code Secure} on a secure request, as {@code HttpServletRequest#isSecure()} tells. Behind a proxy which
@@ -244,6 +245,19 @@ public @interface SecurityConfig {
      * @return How long a login with remember me lasts.
      */
     String rememberMeMaxAge() default "P30D";
+
+    /**
+     * Returns whether each login by the remember me cookie starts the {@link #rememberMeMaxAge()} again: {@code true} or {@code false}, checked when the
+     * application starts unless it has {@code #{...}}. The default is {@code false}: the user must log in again when that time has passed since the login, as
+     * NIST SP 800-63B-4 advises after at most 30 days for a login without MFA. A session which is open at that moment goes on until it expires.
+     * <p>
+     * When {@code true}, whoever comes back within that time stays logged in, without an absolute maximum. That also holds for a thief of the cookie, until the
+     * user comes back with the replaced one, logs out, or changes the password.
+     *
+     * @return Whether each login by the remember me cookie starts the {@link #rememberMeMaxAge()} again.
+     * @implNote This is a string instead of a boolean, so that it can hold an expression.
+     */
+    String rememberMeSliding() default "false";
 
     /**
      * Returns the absolute URL of the application, e.g. {@code https://example.com/app}, which the links of

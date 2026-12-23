@@ -92,6 +92,14 @@ class SecuritySettingsTest {
     private static final class ELMaxAge {
     }
 
+    @SecurityConfig(rememberMeSliding = "true")
+    private static final class SlidingRememberMe {
+    }
+
+    @SecurityConfig(rememberMeSliding = "yes")
+    private static final class InvalidRememberMeSliding {
+    }
+
     @SecurityConfig(baseURL = "/app")
     private static final class RelativeBaseURL {
     }
@@ -760,6 +768,23 @@ class SecuritySettingsTest {
     void rememberMeMaxAgeWithELIsNotCheckedAtStartup() {
         var settings = register(servletContext(), ELMaxAge.class.getAnnotation(SecurityConfig.class));
         assertDoesNotThrow(() -> settings.resolve());
+    }
+
+    @Test
+    void rememberMeDoesNotSlideByDefault() {
+        assertFalse(register(servletContext(), null).isRememberMeSliding());
+    }
+
+    @Test
+    void rememberMeSlidingCanBeTurnedOn() {
+        assertTrue(register(servletContext(), SlidingRememberMe.class.getAnnotation(SecurityConfig.class)).isRememberMeSliding());
+    }
+
+    @Test
+    void invalidRememberMeSlidingFailsAtStartup() {
+        var settings = register(servletContext(), InvalidRememberMeSliding.class.getAnnotation(SecurityConfig.class));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
+        assertTrue(exception.getMessage().contains("rememberMeSliding"), exception.getMessage());
     }
 
     @Test

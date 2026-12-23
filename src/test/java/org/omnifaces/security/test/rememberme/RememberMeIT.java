@@ -12,6 +12,7 @@
  */
 package org.omnifaces.security.test.rememberme;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -21,11 +22,14 @@ import static org.omnifaces.security.test.rememberme.TestUsers.ALICE;
 import static org.omnifaces.security.test.rememberme.TestUsers.PASSWORD;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpClient.Version;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -45,7 +49,8 @@ import org.omnifaces.security.test.password.LoginForm;
  * A login with remember me sets a cookie which logs in again, with the groups of the user, when the session expired, by the token store of the application,
  * which holds only the hash of the token. Each login by cookie rotates the token: it sets a new cookie, and the old token logs in for a short grace period,
  * without rotating again, for requests which were sent with it at the same time. After that, the old token is taken as stolen, and revokes all tokens of the
- * user. Logout deletes the token and the cookie; forgetting remember me deletes the tokens of all devices. An expired or unknown token does not log in.
+ * user. The new token expires when the old one would; only a login by password starts the max age again. Logout deletes the token and the cookie; forgetting
+ * remember me deletes the tokens of all devices. An expired or unknown token does not log in.
  */
 public class RememberMeIT extends OmniSecurityIT {
 
@@ -55,6 +60,7 @@ public class RememberMeIT extends OmniSecurityIT {
     private static final String DEVICES_PAGE = "devices.xhtml";
     private static final long MAX_AGE_TOLERANCE_SECONDS = 60;
     private static final String PAST_GRACE = "PT1H";
+    private static final String ONE_DAY = "P1D";
     private static final int PARALLEL_REQUESTS = 5;
     private static final Pattern PATH = Pattern.compile("path=([^;]+)");
 
@@ -145,6 +151,29 @@ public class RememberMeIT extends OmniSecurityIT {
         expireSession();
         assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
         assertNotEquals(newToken, cookies().get(REMEMBER_ME_COOKIE));
+    }
+
+    @Test
+    void cookieLoginKeepsExpiryOfToken() {
+        login(true);
+        post(TOKENS, Map.of(TokensServlet.AGE_REMEMBER_ME, ONE_DAY));
+        var oldToken = cookies().get(REMEMBER_ME_COOKIE);
+        var expires = expires(oldToken);
+        expireSession();
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+        var newToken = cookies().get(REMEMBER_ME_COOKIE);
+        assertNotEquals(oldToken, newToken);
+        assertEquals(expires, expires(newToken));
+    }
+
+    @Test
+    void passwordLoginInRequestWithCookieStartsMaxAgeAgain() {
+        login(true);
+        post(TOKENS, Map.of(TokensServlet.AGE_REMEMBER_ME, ONE_DAY));
+        expireSession();
+        assertEquals(AuthenticationStatus.SUCCESS.name(), login(true).body());
+        var remaining = Duration.between(Instant.now(), expires(cookies().get(REMEMBER_ME_COOKIE)));
+        assertEquals(TestConfig.MAX_AGE_SECONDS, remaining.toSeconds(), MAX_AGE_TOLERANCE_SECONDS);
     }
 
     @Test
@@ -368,6 +397,10 @@ public class RememberMeIT extends OmniSecurityIT {
         var path = PATH.matcher(setCookie);
         assertTrue(path.find(), setCookie);
         return path.group(1);
+    }
+
+    private Instant expires(String token) {
+        return Instant.parse(get(TOKENS + "?" + TokensServlet.EXPIRES + "=" + URLEncoder.encode(sha256(token), UTF_8)).body());
     }
 
     private long tokens() {

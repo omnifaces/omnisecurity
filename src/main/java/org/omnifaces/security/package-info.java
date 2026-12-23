@@ -33,7 +33,7 @@
  * <li>The {@code security} bean in Faces pages, see {@link SecurityFacade}.</li>
  * <li>{@link SecurityAuthenticator} in code without Faces.</li>
  * <li>{@link SecurityPasswords} to hash a password to store, e.g. on sign-up.</li>
- * <li>{@link SecurePassword} to check the strength of a new password by Bean Validation.</li>
+ * <li>{@link SecurePassword} to check the strength of a new password by Jakarta Validation.</li>
  * </ul>
  */
 package org.omnifaces.security;

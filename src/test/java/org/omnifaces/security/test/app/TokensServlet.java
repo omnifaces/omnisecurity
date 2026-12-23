@@ -21,16 +21,21 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.omnifaces.security.SecurityTokenType;
+
 /**
- * Prints the number of unexpired tokens; of all tokens with parameter {@code all}; the hashes of the unexpired tokens with parameter {@code hashes}. Expires
- * them all on POST; with parameter {@code ageRotated}, a {@link Duration}, it moves the expiry of the rotated tokens back by it instead.
+ * Prints the number of unexpired tokens; of all tokens with parameter {@code all}; the hashes of the unexpired tokens with parameter {@code hashes}; when the
+ * token with the hash of parameter {@code expires} expires. Expires them all on POST; with parameter {@code ageRotated} or {@code ageRememberMe}, a
+ * {@link Duration}, it moves the expiry of the rotated tokens or of the remember me tokens back by it instead.
  */
 @WebServlet("/tokens")
 public class TokensServlet extends HttpServlet {
 
     public static final String ALL = "all";
     public static final String HASHES = "hashes";
+    public static final String EXPIRES = "expires";
     public static final String AGE_ROTATED = "ageRotated";
+    public static final String AGE_REMEMBER_ME = "ageRememberMe";
 
     private static final long serialVersionUID = 1L;
 
@@ -45,6 +50,9 @@ public class TokensServlet extends HttpServlet {
         else if (request.getParameter(HASHES) != null) {
             response.getWriter().print(String.join(",", tokenService.findUnexpiredHashes()));
         }
+        else if (request.getParameter(EXPIRES) != null) {
+            response.getWriter().print(tokenService.findExpires(request.getParameter(EXPIRES)));
+        }
         else {
             response.getWriter().print(tokenService.countUnexpired());
         }
@@ -52,10 +60,11 @@ public class TokensServlet extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) {
-        var ageRotated = request.getParameter(AGE_ROTATED);
-
-        if (ageRotated != null) {
-            tokenService.ageRotated(Duration.parse(ageRotated));
+        if (request.getParameter(AGE_ROTATED) != null) {
+            tokenService.age(SecurityTokenType.REMEMBER_ME_ROTATED, Duration.parse(request.getParameter(AGE_ROTATED)));
+        }
+        else if (request.getParameter(AGE_REMEMBER_ME) != null) {
+            tokenService.age(SecurityTokenType.REMEMBER_ME, Duration.parse(request.getParameter(AGE_REMEMBER_ME)));
         }
         else {
             tokenService.expireAll();

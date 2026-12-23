@@ -38,6 +38,8 @@ import java.util.function.Supplier;
 
 import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.security.enterprise.CallerPrincipal;
+import jakarta.security.enterprise.authentication.mechanism.http.AuthenticationParameters;
+import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageContext;
 import jakarta.security.enterprise.credential.Credential;
 import jakarta.security.enterprise.credential.RememberMeCredential;
 import jakarta.security.enterprise.identitystore.CredentialValidationResult;
@@ -63,7 +65,8 @@ import org.omnifaces.security.SecurityUserStore;
 
 /**
  * A password which changes while another request logs in or changes it as well: no login by the old password or by an old remember me cookie outlives the
- * change, the change is never undone, and the session which makes the change stays logged in. Turning MFA on or off keeps that session logged in as well.
+ * change, the change is never undone, and the session which makes the change stays logged in. Turning MFA on or off keeps that session logged in as well. A
+ * login by remember me cookie keeps the expiry of its token unless it slides; a login by other means starts the max age again.
  */
 class CredentialChangeTest {
 
@@ -77,6 +80,8 @@ class CredentialChangeTest {
     private static final String OUTDATED = "outdated:";
     private static final String CURRENT = "current:";
     private static final Duration MAX_AGE = Duration.ofDays(30);
+    private static final Duration REMAINING = Duration.ofDays(1);
+    private static final Duration TOLERANCE = Duration.ofMinutes(1);
 
     private final Map<String, Object> application = new HashMap<>();
     private final Map<String, Object> attributes = new HashMap<>();
@@ -135,6 +140,10 @@ class CredentialChangeTest {
 
     @SecurityConfig(refreshLoginOnUserChange = "false")
     private static class ConfigWithoutRefresh {
+    }
+
+    @SecurityConfig(rememberMeSliding = "true")
+    private static class ConfigWithSlidingRememberMe {
     }
 
     private record User(String email, String passwordHash, boolean emailVerified, String totpSecret, String stableId) implements SecurityUser {
@@ -886,6 +895,29 @@ class CredentialChangeTest {
         assertEquals(Set.of(Tokens.hash(OWN_TOKEN)), tokens.byHash.keySet());
     }
 
+    @Test
+    void loginByCookieKeepsExpiryOfItsToken() {
+        rotateExpiringAfter(REMAINING);
+        authenticate(null);
+        assertExpiresAfter(REMAINING, generate());
+    }
+
+    @Test
+    void loginByCookieStartsMaxAgeAgainWhenSliding() {
+        settings.unregister();
+        configure(ConfigWithSlidingRememberMe.class);
+        rotateExpiringAfter(REMAINING);
+        authenticate(null);
+        assertExpiresAfter(MAX_AGE, generate());
+    }
+
+    @Test
+    void loginByOtherMeansInRequestWithCookieStartsMaxAgeAgain() {
+        rotateExpiringAfter(REMAINING);
+        authenticate(new VerifiedUserCredential(users.user));
+        assertExpiresAfter(MAX_AGE, generate());
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     private void configure(Class<?> config) {
@@ -1017,9 +1049,31 @@ class CredentialChangeTest {
     }
 
     private void rotate() {
-        tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        rotateExpiringAfter(MAX_AGE);
+    }
+
+    private void rotateExpiringAfter(Duration remaining) {
+        tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(remaining));
         rememberMeStore.validate(new RememberMeCredential(TOKEN));
         assertTrue(RememberMeStore.getRotating(request).isPresent());
+    }
+
+    /**
+     * Lets the authentication mechanism log in by the given credential, or by the remember me cookie when it is {@code null}.
+     */
+    private void authenticate(Credential credential) {
+        var message = stub(HttpMessageContext.class, (method, args) -> switch (method) {
+            case "getAuthParameters" -> new AuthenticationParameters().credential(credential);
+            case "getRequest" -> request;
+            case "notifyContainerAboutLogin" -> AuthenticationStatus.SUCCESS;
+            default -> throw new UnsupportedOperationException(method);
+        });
+        assertEquals(AuthenticationStatus.SUCCESS, new LocalAuthenticationMechanism().validateRequest(request, null, message));
+    }
+
+    private void assertExpiresAfter(Duration expected, String token) {
+        var remaining = Duration.between(Instant.now(), tokens.byHash.get(Tokens.hash(token)).getExpires());
+        assertTrue(remaining.minus(expected).abs().compareTo(TOLERANCE) < 0, remaining::toString);
     }
 
     private String generate() {

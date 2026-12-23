@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -38,12 +39,16 @@ import org.omnifaces.security.SecurityUser;
  * A remember me token logs in, and is rotated, with the max age as expiry, by the request whose update changed it; a request whose update lost takes it as
  * rotated token, so it does not log in when it was deleted meanwhile. A rotated token logs in within its grace minute, also when its rotation lies seconds in
  * the future, and is taken as stolen after it, or when its rotation lies more than the grace in the future because the max age was lowered since: then all
- * remember me tokens of its user are deleted. An unknown token does not log in.
+ * remember me tokens of its user are deleted. An unknown token does not log in. The token which replaces a rotated one expires when that one would, or after
+ * the max age when that is earlier or when remember me slides; any other new token expires after the max age.
  */
 class RememberMeStoreTest {
 
     private static final String HASH = "hash";
     private static final Duration MAX_AGE = Duration.ofDays(30);
+    private static final Duration REMAINING = Duration.ofDays(1);
+    private static final boolean SLIDING = true;
+    private static final boolean NOT_SLIDING = false;
     private static final Duration WITHIN_GRACE = Duration.ofSeconds(59);
     private static final Duration PAST_GRACE = Duration.ofSeconds(61);
     private static final Duration CLOCK_DIFFERENCE = Duration.ofSeconds(5);
@@ -58,6 +63,7 @@ class RememberMeStoreTest {
     private final HttpServletRequest request = stub(HttpServletRequest.class, (method, args) -> switch (method) {
         case "getAttribute" -> attributes.get(args[0]);
         case "setAttribute" -> attributes.put((String) args[0], args[1]);
+        case "removeAttribute" -> attributes.remove(args[0]);
         default -> throw new UnsupportedOperationException(method);
     });
 
@@ -115,6 +121,54 @@ class RememberMeStoreTest {
         assertEquals(List.of(), calls);
     }
 
+    @Test
+    void replacingTokenTakesOverExpiryOnce() {
+        var expires = rotateExpiring(REMAINING);
+        assertEquals(expires, RememberMeStore.takeExpires(request, MAX_AGE, NOT_SLIDING));
+        assertExpiresAfter(MAX_AGE, NOT_SLIDING);
+    }
+
+    @Test
+    void replacingTokenLastsFullMaxAgeWhenSliding() {
+        rotateExpiring(REMAINING);
+        assertExpiresAfter(MAX_AGE, SLIDING);
+    }
+
+    @Test
+    void replacingTokenLastsNoLongerThanLoweredMaxAge() {
+        rotateExpiring(MAX_AGE);
+        assertExpiresAfter(REMAINING, NOT_SLIDING);
+    }
+
+    @Test
+    void newTokenLastsFullMaxAgeOnceRotatedExpiryIsForgotten() {
+        rotateExpiring(REMAINING);
+        RememberMeStore.forgetRotatedExpiry(request);
+        assertExpiresAfter(MAX_AGE, NOT_SLIDING);
+    }
+
+    @Test
+    void replacingTokenTakesOverExpiryFromBeforeUpdateOfSameEntity() {
+        var expires = Instant.now().plus(REMAINING);
+        updatedExpires = expires;
+        assertEquals(Optional.of(user), validate(store(token(() -> updatedExpires), null, true)));
+        assertEquals(expires, RememberMeStore.takeExpires(request, MAX_AGE, NOT_SLIDING));
+    }
+
+    private Instant rotateExpiring(Duration remaining) {
+        var expires = Instant.now().plus(remaining);
+        assertEquals(Optional.of(user), validate(store(token(expires), null, true)));
+        return expires;
+    }
+
+    private void assertExpiresAfter(Duration maxAge, boolean sliding) {
+        var start = Instant.now();
+        var expires = RememberMeStore.takeExpires(request, maxAge, sliding);
+        var end = Instant.now();
+        assertFalse(expires.isBefore(start.plus(maxAge)), expires::toString);
+        assertFalse(expires.isAfter(end.plus(maxAge)), expires::toString);
+    }
+
     private Optional<SecurityUser> validate(SecurityTokenStore<SecurityUser> store) {
         return RememberMeStore.validate(store, request, HASH, MAX_AGE);
     }
@@ -130,11 +184,15 @@ class RememberMeStoreTest {
         assertTrue(attributes.isEmpty(), attributes::toString);
     }
 
-    @SuppressWarnings("unchecked")
     private SecurityToken<SecurityUser> token(Instant expires) {
+        return token(() -> expires);
+    }
+
+    @SuppressWarnings("unchecked")
+    private SecurityToken<SecurityUser> token(Supplier<Instant> expires) {
         return stub(SecurityToken.class, (method, args) -> switch (method) {
             case "getUser" -> user;
-            case "getExpires" -> expires;
+            case "getExpires" -> expires.get();
             default -> throw new UnsupportedOperationException(method);
         });
     }
