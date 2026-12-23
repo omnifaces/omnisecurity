@@ -293,6 +293,7 @@ public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
      * the session at the same time.
      */
     private static boolean isFailedByLiberty(HttpResponse<String> response) {
+        // TODO: remove once fixed in every supported version: https://github.com/OpenLiberty/open-liberty/issues/36480
         return LIBERTY && response.statusCode() == 500 && response.body().contains("invalidated session")
             && response.body().contains("WeldInitialListener.requestInitialized");
     }

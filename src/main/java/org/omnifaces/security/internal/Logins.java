@@ -79,6 +79,7 @@ public class Logins {
 
         if (status != AuthenticationStatus.SUCCESS) {
             // Liberty work around: its SecurityContext reports a continued authentication as SEND_FAILURE, see HandlerIT.
+            // TODO: remove once fixed in every supported version: https://github.com/OpenLiberty/open-liberty/issues/36481
             if (response.isCommitted()) {
                 return AuthenticationStatus.SEND_CONTINUE;
             }
@@ -87,6 +88,8 @@ public class Logins {
         }
 
         // GlassFish and Payara work around: their SecurityContext reports a mechanism which did nothing as SUCCESS, see HandlerIT.
+        // TODO: remove once fixed in every supported version of both: https://github.com/eclipse-ee4j/glassfish/pull/26375
+        // and https://github.com/jakartaee/authentication/issues/252
         if (request.getUserPrincipal() == null) {
             return AuthenticationStatus.SEND_FAILURE;
         }
