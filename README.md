@@ -1806,6 +1806,7 @@ Do not keep the `uri` or the `secret` in the session either, also not by a `@Ses
 OmniSecurity removes its own copy from the session once MFA is on, but yours would stay there, unencrypted.
 Whoever can read the sessions, e.g. where the server stores them on disk or shares them in a cluster, could then make valid codes.
 Whoever sees or photographs the QR code can generate the same codes from then on.
+It is advisable to hide the QR code and the `secret` until the user asks for them, e.g. in a closed `<details>`, because somebody may look along or see a shared screen.
 Tell the user to scan it unobserved, and to turn MFA off and on again when somebody may have seen it.
 
 The recovery codes show once, in the response of the request which made them.
@@ -1836,8 +1837,12 @@ Do not draw the QR code by `<p:barcode type="qr">` of PrimeFaces: it keeps the `
 <h:panelGroup id="mfa" layout="block">
     <h:form>
         <ui:fragment rendered="#{not security.mfaEnabled and security.user.emailVerified and not security.user.mfaRequired}">
-            <o:qrCode value="#{security.totpSetup.uri}" alt="QR code for your authenticator app" />
-            <p>Or type this key: #{security.totpSetup.secret}</p>
+            <p>Show the QR code when you're ready to scan it, and make sure no other person or camera can see it.</p>
+            <details>
+                <summary>Show the QR code</summary>
+                <o:qrCode value="#{security.totpSetup.uri}" alt="QR code for your authenticator app" />
+                <p>Or type this key: #{security.totpSetup.secret}</p>
+            </details>
             <h:inputSecret value="#{mfaForm.password}" />
             <h:inputText value="#{mfaForm.enableCode}" autocomplete="one-time-code" />
             <h:commandButton value="Turn on" action="#{security.enableMfa(mfaForm.password, mfaForm.enableCode)}">
@@ -1990,8 +1995,12 @@ The user is then logged in, and sees the recovery codes; the last button goes to
 <h:panelGroup id="mfa" layout="block">
     <c:if test="#{security.mfaSetupPending}">
         <h:form rendered="#{empty security.recoveryCodes}">
-            <o:qrCode value="#{security.totpSetup.uri}" alt="QR code for your authenticator app" />
-            <p>Or type this key: #{security.totpSetup.secret}</p>
+            <p>Show the QR code when you're ready to scan it, and make sure no other person or camera can see it.</p>
+            <details>
+                <summary>Show the QR code</summary>
+                <o:qrCode value="#{security.totpSetup.uri}" alt="QR code for your authenticator app" />
+                <p>Or type this key: #{security.totpSetup.secret}</p>
+            </details>
             <h:inputText value="#{loginForm.code}" autocomplete="one-time-code" />
             <h:commandButton value="Turn on" action="#{security.enableMfa(loginForm.code)}">
                 <f:ajax execute="@form" render=":mfa :messages" />
