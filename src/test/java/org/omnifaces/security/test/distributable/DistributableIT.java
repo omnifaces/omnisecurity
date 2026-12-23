@@ -30,6 +30,7 @@ import org.omnifaces.security.test.OmniSecurityIT;
 /**
  * In an application which is {@code <distributable/>}, logins at the same time in one session all succeed.
  */
+// TODO: remove once fixed in every supported version: https://github.com/wildfly/wildfly/pull/20821
 @DisabledIfSystemProperty(
     named = "it.server", matches = "wildfly", disabledReason = "WildFly loses the session of a request when another request changes its ID, in a distributable application only."
 )
