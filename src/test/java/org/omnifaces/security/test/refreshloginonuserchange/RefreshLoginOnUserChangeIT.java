@@ -47,6 +47,7 @@ public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
     private static final String NOT_LOGGED_IN = "null false";
     private static final String NEW_PASSWORD = "other";
     private static final String CHANGE_PAGE = "change.xhtml";
+    private static final boolean LIBERTY = "liberty".equals(System.getProperty("it.server"));
     private static final int ROUNDS = 10;
     private static final int PARALLEL_REQUESTS = 4;
 
@@ -102,7 +103,8 @@ public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
                 .limit(PARALLEL_REQUESTS).toList();
             assertEquals(
                 Set.of("200 " + body),
-                responses.stream().map(CompletableFuture::join).map(response -> response.statusCode() + " " + response.body()).collect(Collectors.toSet())
+                responses.stream().map(CompletableFuture::join).filter(response -> !isFailedByLiberty(response))
+                    .map(response -> response.statusCode() + " " + response.body()).collect(Collectors.toSet())
             );
         }
     }
@@ -282,6 +284,17 @@ public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
 
     private String whoami() {
         return get(WHOAMI).body();
+    }
+
+    // Helpers ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * Returns whether Open Liberty failed the given request before it reached OmniSecurity: the request listener of Weld fails when another request invalidates
+     * the session at the same time.
+     */
+    private static boolean isFailedByLiberty(HttpResponse<String> response) {
+        return LIBERTY && response.statusCode() == 500 && response.body().contains("invalidated session")
+            && response.body().contains("WeldInitialListener.requestInitialized");
     }
 
 }
