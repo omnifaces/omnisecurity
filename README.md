@@ -55,7 +55,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users, change password hashes, mark emails verified; for MFA also change the secret and the last used time step |
 | Sign-up | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; optional |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | fully optional: hash and verify passwords by another algorithm than the built-in PBKDF2 |
-| Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Jakarta Validation of a password, based on NIST SP 800-63B; optional |
+| Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Jakarta Validation of a password, based on [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver); optional |
 | Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me, email verification, password reset, magic links and MFA |
 | Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, magic links and MFA |
 | Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
@@ -374,8 +374,8 @@ public class PasswordResource {
 
 ### Password strength
 
-[`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) is a Jakarta Validation constraint for a new password, designed based on section 3.1.1.2 of [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
-It has no composition rules, such as a minimum of digits, capital letters or special characters, because NIST forbids them.
+[`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) is a Jakarta Validation constraint for a new password, designed based on section 3.1.1.2 of [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver).
+It has no composition rules, such as a minimum of digits, capital letters or special characters, because [NIST](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver) forbids them.
 It refuses a password which:
 
 - has fewer than `@SecurePassword(min)` Unicode code points, by default 8, or more than `@SecurePassword(max)`, by default 64 and at most 256;
@@ -394,7 +394,7 @@ A `null` password is valid, so add `@NotNull` when it is required.
 In Faces, an empty input gives an empty string, which `@NotNull` accepts, unless the context parameter `jakarta.faces.INTERPRET_EMPTY_STRING_SUBMITTED_VALUES_AS_NULL` is `true` in `web.xml`.
 `@SecurePassword` refuses an empty password as too short, so `@NotNull` is enough next to it.
 On any other required property, use `@NotBlank`: it refuses an empty string as well, with and without that parameter.
-NIST also asks to compare the password with a blocklist of breached passwords and dictionary words.
+[NIST](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver) also asks to compare the password with a blocklist of breached passwords and dictionary words.
 The common words are a short list of base words, not such a blocklist: add a constraint of your own for that, e.g. a check against a breach service.
 
 ```java
@@ -402,11 +402,11 @@ The common words are a short list of base words, not such a blocklist: add a con
 private String newPassword;
 ```
 
-The default `@SecurePassword(min)` of 8 is what NIST allows when you use [MFA](#mfa), which OmniSecurity supports.
-Set `@SecurePassword(min = 15)`, as NIST requires, when you don't use MFA, or when it is [not required](#require-mfa) for every user.
+The default `@SecurePassword(min)` of 8 is what [NIST](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver) allows when you use [MFA](#mfa), which OmniSecurity supports.
+Set `@SecurePassword(min = 15)`, as [NIST](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver) requires, when you don't use MFA, or when it is [not required](#require-mfa) for every user.
 Use it on the forms which set a password: sign-up, password change and password reset, never on the login form.
 
-NIST also asks to guide the user to a strong password.
+[NIST](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver) also asks to guide the user to a strong password.
 Say next to the field that a long phrase of several unrelated words works well, and let password managers fill it in: no `autocomplete="off"`, and no block on paste.
 
 OmniSecurity normalizes every password to NFC before hashing and verifying, so that the same characters typed on another device give the same hash.
@@ -474,8 +474,8 @@ public class ApplicationConfig {
 
 With `@SecurityConfig(rememberMeSliding = "true")`, each login by the cookie starts that time again.
 Whoever comes back in time then stays logged in, without an absolute maximum, and so does a thief of the cookie until it is noticed.
-NIST SP 800-63B-4 advises a new login after at most 30 days when one factor is enough, so leave it off, and configure at most 30 days, when you want to follow that.
-When your application needs two factors for everyone, see [Require MFA](#require-mfa), it advises at most 24 hours: set `rememberMeMaxAge = "P1D"` then.
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal1reauth) advises a new login after at most 30 days when one factor is enough, so leave it off, and configure at most 30 days, when you want to follow that.
+When your application needs two factors for everyone, see [Require MFA](#require-mfa), it advises [at most 24 hours](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal2reauth): set `rememberMeMaxAge = "P1D"` then.
 
 Let your token entity implement [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java); its javadoc shows the recommended table and JPA entity.
 Let your token service implement [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java); its javadoc shows the recommended JPA based implementation.
@@ -1671,7 +1671,7 @@ A recovery code goes in the same field as a code of the app.
 After the code, it returns to the page which asked for login, as any login does.
 
 The codes have a limit of their own, `@SecurityConfig(mfaRateLimit)`, see [Rate limits](#rate-limits).
-It slows down guessing, but does not turn MFA off after a number of failures, as NIST SP 800-63B-4 asks after 100 in a row.
+It slows down guessing, but does not turn MFA off after a number of failures, as [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#throttle) asks after 100 in a row.
 Whoever knows the password can use it up, and so keep the user out; a password reset ends that.
 
 <details open>
@@ -1822,7 +1822,7 @@ A user who must have MFA is logged out by turning it off, and sets up the new ph
 Turning MFA on or off logs out the other sessions of the user, see [Logged-in sessions](#logged-in-sessions).
 Turning it on also forgets every remember me, the one of the current device included.
 A login by remember me cookie asks for no code, because the cookie only comes with a login by code or by [your own check](#login-by-your-own-check).
-When your application needs two factors for everyone, NIST SP 800-63B-4 advises a full login at least every 24 hours, see [Remember me](#remember-me).
+When your application needs two factors for everyone, [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal2reauth) advises a full login at least every 24 hours, see [Remember me](#remember-me).
 A password reset leaves MFA on, and neither the reset nor the email verification logs in a user with MFA, whatever `@SecurityConfig(passwordResetAutoLogin)` and `@SecurityConfig(emailVerificationAutoLogin)` say.
 When a user lost both the phone and the recovery codes, let an administrator check who it is, and delete the secret.
 
