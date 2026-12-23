@@ -549,6 +549,7 @@ Email verification, password reset and magic links are links with a one-time tok
 Configure the absolute URL of your application by `@SecurityConfig(baseURL)`.
 OmniSecurity builds the links from it, never from the request.
 Use `https` in production, because a link proves control of the email, and a magic link logs in; `http` on a host which is not local logs a warning.
+Configuring `baseURL` also makes OmniSecurity refuse posts from another site, see [Cross-site requests](#cross-site-requests).
 
 ```java
 @SecurityConfig(…, baseURL = "https://example.com")
@@ -1325,6 +1326,7 @@ Set another name to have two providers of one type, such as two tenants of Micro
 The name is case sensitive, does not support expressions, and must not change, because it is stored with each user who logs in by it.
 
 Register the redirect URI at the provider: `@SecurityConfig(baseURL)`, `/oauth/` and the name, here `https://example.com/oauth/google`.
+With `baseURL`, OmniSecurity also refuses posts from another site, see [Cross-site requests](#cross-site-requests).
 For another path, set `@SecurityConfig(oauthCallbackPath)`, by default `/oauth/{name}`; it must contain `{name}`.
 OmniSecurity handles that path itself, so your application needs no page there.
 Keep the path out of the security constraints of `web.xml`, and do not give the session cookie `SameSite=Strict`, because the browser then leaves the session out when the provider sends the user back.
@@ -2190,33 +2192,39 @@ An email or caller name in its keys is hashed by unsalted SHA-256: pseudonymized
 Another site can let the browser of a logged-in user post a form to your application, e.g. to log out or to unlink a provider (CSRF).
 Faces refuses such a post of a form by its view state, unless the view is stateless (`<f:view transient="true">`), or the application saves the state at the client (`jakarta.faces.STATE_SAVING_METHOD` is `client`): that state is not bound to a session, so an attacker can use one of their own.
 Such a view or application, a servlet and a REST endpoint have no such protection, also those in the examples above, and neither has the login itself.
-OmniSecurity refuses such requests when you say so:
+OmniSecurity refuses such requests when it knows the URL of your application:
 
 ```java
-@SecurityConfig(…,
-    baseURL = "https://example.com",
-    refuseCrossSiteRequests = "true")
+@SecurityConfig(…, baseURL = "https://example.com")
 public class ApplicationConfig {
 }
 ```
 
 Each `POST`, `PUT`, `PATCH`, `DELETE` and the like from another site then gets status 403, before any filter of your application runs.
-It is off by default, and needs [`baseURL`](#links-by-mail): without it, your application fails to start.
+Without [`baseURL`](#links-by-mail), nothing is refused, and OmniSecurity logs a warning when your application starts.
+With `refuseCrossSiteRequests = "true"` but no `baseURL`, your application fails to start.
+To allow such requests with `baseURL` as well, set `refuseCrossSiteRequests = "false"`.
 With `baseURL`, your application also needs a `SecurityTokenStore`, unless it only has it for its providers, see [Links by mail](#links-by-mail).
 The origin of `baseURL` is always allowed.
-A subdomain is another origin, so when you have a frontend on another host, allow it on top of `baseURL`:
+A subdomain is another origin, so when you have a frontend on another host, allow it on top of `baseURL`.
+Do the same for another site which has to post to your application via the browser, such as the payment page of a provider:
 
 ```java
 @SecurityConfig(…,
     baseURL = "https://example.com",
-    refuseCrossSiteRequests = "true",
-    additionalAllowedOrigins = "https://app.example.com")
+    additionalAllowedOrigins = { "https://app.example.com", "https://pay.example.org" })
 public class ApplicationConfig {
 }
 ```
 
+Whoever controls such an origin can act for each logged-in user, so allow only your own, or one which you trust to do so.
+A page which sends the `Origin` header `null`, e.g. by `Referrer-Policy: no-referrer`, cannot be allowed.
+
 A browser tells by the `Sec-Fetch-Site` header whether a request comes from your application itself, so it also works at `localhost` during development.
 An old browser does not send it, and no browser does over `http` on another host than `localhost`; the `Origin` header must then be one of the allowed origins.
+So when you test over `http` on the address of your computer, e.g. with a phone, allow that origin as well, or let `baseURL` be that address.
+Do not send `Referrer-Policy: no-referrer` with your own pages: such a browser then sends `Origin: null`, which is refused.
+`same-origin` and `strict-origin` work.
 A request without both headers comes from another client than a browser, such as `curl` or a native app, and is let through.
 
 It does not protect a `GET`, so never let a `GET` change anything.

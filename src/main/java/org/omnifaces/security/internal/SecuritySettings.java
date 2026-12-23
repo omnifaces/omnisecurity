@@ -93,8 +93,8 @@ public final class SecuritySettings {
         + " port, such as https://app.example.com: %s";
     private static final String UNKNOWN_PROVIDER = "@SecurityConfig(oauthProviders) has no provider with name %s, only: %s";
     private static final String NO_BASE_URL = "@SecurityConfig(baseURL) is not set, so no email verification link, no password reset link and no magic link"
-        + " can be created, and a user whose email is not verified cannot log in unless emailVerificationRequired is false. Set it to the absolute URL of the"
-        + " application, such as "
+        + " can be created, and a user whose email is not verified cannot log in unless emailVerificationRequired is false. Cross-site"
+        + " requests are not refused either. Set it to the absolute URL of the application, such as "
         + EXAMPLE_BASE_URL + ".";
     private static final String HTTP_BASE_URL = "@SecurityConfig(baseURL) is http on a host which is not local, so links go out without TLS: %s";
     private static final String INVALID_PAGE = "@SecurityConfig(%s) must be a normalized path which starts with one slash, without fragment: %s";
@@ -320,8 +320,8 @@ public final class SecuritySettings {
      * @throws IllegalStateException When a {@code ${...}} expression has no value, or when a bean of a {@code ${...}} expression uses these settings while they
      * are resolved, or when a page, a max age, a rate limit, the most rate limit counters, the password hash iterations, a true or false attribute, the
      * {@link SecurityConfig#tokenParameter()}, a non-empty {@link SecurityConfig#totpSecretKey()}, or a non-empty {@link SecurityConfig#baseURL()} with the
-     * pages of the links, without {@code #{...}}, is invalid, or when {@link SecurityConfig#refuseCrossSiteRequests()} is configured without it, or when a
-     * provider is invalid, or configured without {@link SecurityConfig#baseURL()}.
+     * pages of the links, without {@code #{...}}, is invalid, or when {@link SecurityConfig#refuseCrossSiteRequests()} is turned on, or has {@code #{...}},
+     * without it, or when a provider is invalid, or configured without {@link SecurityConfig#baseURL()}.
      */
     void resolve() {
         var resolved = expressions();
@@ -657,12 +657,14 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns whether to refuse a cross-site request, see {@link SecurityConfig#refuseCrossSiteRequests()}.
+     * Returns whether to refuse a cross-site request, see {@link SecurityConfig#refuseCrossSiteRequests()}: when that is empty, whether
+     * {@link SecurityConfig#baseURL()} has {@code #{...}} or is not empty.
      *
      * @return Whether to refuse a cross-site request.
      */
     boolean isRefuseCrossSiteRequests() {
-        return parseBoolean("refuseCrossSiteRequests", expressions().refuseCrossSiteRequests().evaluate());
+        var value = expressions().refuseCrossSiteRequests().evaluate();
+        return value.isEmpty() ? hasLinks() : parseBoolean("refuseCrossSiteRequests", value);
     }
 
     /**

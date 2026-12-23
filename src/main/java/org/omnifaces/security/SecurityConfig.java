@@ -266,18 +266,20 @@ public @interface SecurityConfig {
      * {@link #refuseCrossSiteRequests()} allows. There is none by default. OmniSecurity never takes it from the request, whose {@code Host} header the client
      * chooses. A {@code #{...}} in it is evaluated on the thread which calls them, which may handle no request. It must be an absolute {@code http} or
      * {@code https} URL without query, fragment or user info; trailing slashes are dropped. A value without {@code #{...}} is checked when the application
-     * starts. Without it, no link can be created. With it, the application must have a {@link SecurityTokenStore}, which is checked when the application
-     * starts, unless it has {@link #oauthProviders()} and no {@link SecurityMailer}. Use {@code https} in production: a magic link logs in, so it must not
-     * travel in clear text. An {@code http} URL on a host which is not local, such as {@code localhost} or a private network address, logs a warning.
+     * starts. Without it, no link can be created, and no cross-site request is refused. With it, the application must have a {@link SecurityTokenStore}, which
+     * is checked when the application starts, unless it has {@link #oauthProviders()} and no {@link SecurityMailer}. Use {@code https} in production: a magic
+     * link logs in, so it must not travel in clear text. An {@code http} URL on a host which is not local, such as {@code localhost} or a private network
+     * address, logs a warning.
      *
      * @return The absolute URL of the application.
      */
     String baseURL() default "";
 
     /**
-     * Returns whether to refuse a cross-site request: {@code true} or {@code false}, checked when the application starts unless it has {@code #{...}}. Another
-     * site can let the browser of a logged-in user send one, e.g. to log out or to unlink a provider (CSRF). Faces protects its forms by the view state, but
-     * only when that is saved at the server, and the view is not stateless; a servlet and a REST endpoint have no such protection.
+     * Returns whether to refuse a cross-site request: {@code true} or {@code false}, checked when the application starts unless it has {@code #{...}}. The
+     * default, empty, is {@code true} with a {@link #baseURL()}, and {@code false} without one. Another site can let the browser of a logged-in user send such
+     * a request, e.g. to log out or to unlink a provider (CSRF). Faces protects its forms by the view state, but only when that is saved at the server, and the
+     * view is not stateless; a servlet and a REST endpoint have no such protection.
      * <p>
      * When {@code true}, each request but {@code GET}, {@code HEAD}, {@code OPTIONS} and {@code TRACE} gets status 403, before any filter of the application
      * runs, unless one of these applies:
@@ -288,14 +290,15 @@ public @interface SecurityConfig {
      * browser, and over {@code http} on another host than {@code localhost}, where a browser sends no {@code Sec-Fetch-Site}.</li>
      * <li>It has neither header: it comes from another client than a browser.</li>
      * </ul>
-     * It needs the {@link #baseURL()}: without it, the deployment fails, also when this has {@code #{...}}. With it, the application must have a
-     * {@link SecurityTokenStore}, see there. It does not protect a {@code GET}, so never let one change anything. Some servers forward a refused {@code POST}
-     * as a {@code POST} to the error page of the application for status 403; the response is then empty, without that page.
+     * An explicit {@code true} needs the {@link #baseURL()}: without it, the deployment fails, also when this has {@code #{...}}. When another site has to post
+     * to the application via the browser, e.g. the payment page of a provider, add its origin to the {@link #additionalAllowedOrigins()}. It does not protect a
+     * {@code GET}, so never let one change anything. Some servers forward a refused {@code POST} as a {@code POST} to the error page of the application for
+     * status 403; the response is then empty, without that page.
      *
      * @return Whether to refuse a cross-site request.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
      */
-    String refuseCrossSiteRequests() default "false";
+    String refuseCrossSiteRequests() default "";
 
     /**
      * Returns the origins which {@link #refuseCrossSiteRequests()} allows <strong>on top of</strong> the one of the {@link #baseURL()}, e.g.
@@ -304,7 +307,8 @@ public @interface SecurityConfig {
      * <p>
      * Each must be an {@code http} or {@code https} URL of only a scheme, a host and optionally a port, which is checked when the application starts unless it
      * has {@code #{...}}. A subdomain is another origin, and there are no wildcards. Whoever controls such an origin can act for each logged-in user, so name
-     * only your own. This does not let a script there read the response: for that, the application needs CORS headers as well.
+     * only your own, or one which you trust to act for each logged-in user. A page which sends the {@code Origin} header {@code null}, e.g. by the referrer
+     * policy {@code no-referrer}, cannot be allowed. This does not let a script there read the response: for that, the application needs CORS headers as well.
      *
      * @return The origins which are allowed on top of the one of the {@link #baseURL()}.
      */

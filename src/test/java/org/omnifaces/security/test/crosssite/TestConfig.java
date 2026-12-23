@@ -14,7 +14,7 @@ package org.omnifaces.security.test.crosssite;
 
 import org.omnifaces.security.SecurityConfig;
 
-@SecurityConfig(baseURL = TestConfig.ORIGIN + "/app", refuseCrossSiteRequests = "true", additionalAllowedOrigins = TestConfig.ADDITIONAL_ORIGIN)
+@SecurityConfig(baseURL = TestConfig.ORIGIN + "/app", additionalAllowedOrigins = TestConfig.ADDITIONAL_ORIGIN)
 public class TestConfig {
 
     static final String ORIGIN = "https://example.com";

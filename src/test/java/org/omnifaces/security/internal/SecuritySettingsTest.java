@@ -997,27 +997,29 @@ class SecuritySettingsTest {
 
     @Test
     void httpBaseURLOnPublicHostLogsWarning() {
-        assertEquals(1, warningsOf(PublicHttpBaseURL.class));
+        assertEquals(1, warningsOf(PublicHttpBaseURL.class).size());
     }
 
     @Test
     void missingBaseURLLogsWarningAtStartup() {
-        assertEquals(1, warningsOf(OwnLoginPage.class, SecuritySettings::resolve));
+        var warnings = warningsOf(OwnLoginPage.class, SecuritySettings::resolve);
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).contains("Cross-site requests are not refused"), warnings.get(0));
     }
 
     @Test
     void baseURLLogsNoWarningAtStartup() {
-        assertEquals(0, warningsOf(LocalHttpBaseURL.class, SecuritySettings::resolve));
+        assertEquals(0, warningsOf(LocalHttpBaseURL.class, SecuritySettings::resolve).size());
     }
 
     @Test
     void fewerPasswordHashIterationsThanDefaultLogWarningAtStartup() {
-        assertEquals(1, warningsOf(FewPasswordHashIterations.class, SecuritySettings::resolve));
+        assertEquals(1, warningsOf(FewPasswordHashIterations.class, SecuritySettings::resolve).size());
     }
 
     @Test
     void httpBaseURLOnLocalHostLogsNoWarning() {
-        assertEquals(0, warningsOf(LocalHttpBaseURL.class));
+        assertEquals(0, warningsOf(LocalHttpBaseURL.class).size());
     }
 
     @Test
@@ -1071,15 +1073,15 @@ class SecuritySettingsTest {
         assertDoesNotThrow(() -> settings.resolve());
     }
 
-    private long warningsOf(Class<?> type) {
+    private List<String> warningsOf(Class<?> type) {
         return warningsOf(type, settings -> {
             settings.getBaseURL();
             settings.getBaseURL();
         });
     }
 
-    private long warningsOf(Class<?> type, Consumer<SecuritySettings> action) {
-        return RecordedLog.of(SecuritySettings.class, () -> action.accept(register(servletContext(), type.getAnnotation(SecurityConfig.class)))).size();
+    private List<String> warningsOf(Class<?> type, Consumer<SecuritySettings> action) {
+        return RecordedLog.of(SecuritySettings.class, () -> action.accept(register(servletContext(), type.getAnnotation(SecurityConfig.class))));
     }
 
 }

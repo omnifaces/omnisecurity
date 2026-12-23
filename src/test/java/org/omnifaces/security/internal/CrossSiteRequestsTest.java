@@ -55,12 +55,20 @@ class CrossSiteRequestsTest {
     private int status;
     private boolean errorPage;
 
-    @SecurityConfig(baseURL = "https://EXAMPLE.com:443/app", refuseCrossSiteRequests = "true", additionalAllowedOrigins = "https://App.example.com:8443")
+    @SecurityConfig(baseURL = "https://EXAMPLE.com:443/app", additionalAllowedOrigins = "https://App.example.com:8443")
     private static class Refusing {
     }
 
-    @SecurityConfig(baseURL = "https://example.com")
-    private static class Default {
+    @SecurityConfig(baseURL = "https://example.com", refuseCrossSiteRequests = "true")
+    private static class ExplicitlyRefusing {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", refuseCrossSiteRequests = "false")
+    private static class NotRefusing {
+    }
+
+    @SecurityConfig(baseURL = "#{config.baseURL}")
+    private static class ELBaseURL {
     }
 
     @SecurityConfig(refuseCrossSiteRequests = "true")
@@ -159,16 +167,35 @@ class CrossSiteRequestsTest {
     }
 
     @Test
-    void nothingIsRefusedByDefault() throws IOException {
-        configure(Default.class);
+    void refusingCanBeTurnedOnExplicitly() throws IOException {
+        configure(ExplicitlyRefusing.class);
+        assertRefused("POST", Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+    }
+
+    @Test
+    void refusingCanBeTurnedOff() throws IOException {
+        configure(NotRefusing.class);
         assertAllowed("POST", Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+    }
+
+    @Test
+    void nothingIsRefusedWithoutBaseURL() throws IOException {
+        configure(NotRefusingWithoutBaseURL.class);
+        assertAllowed("POST", Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+    }
+
+    @Test
+    void baseURLWithELIsEvaluatedOnlyForForeignRequest() throws IOException {
+        configure(ELBaseURL.class);
+        assertAllowed("POST", Map.of(SITE, "same-origin", ORIGIN, BASE_ORIGIN));
+        assertAllowed("POST", Map.of());
+        assertThrows(Throwable.class, () -> refuse("POST", Map.of(ORIGIN, FOREIGN_ORIGIN))); // Unit tests have no EL, so evaluating fails.
     }
 
     @Test
     void needsBaseURL() {
         assertInvalid(WithoutBaseURL.class, "refuseCrossSiteRequests");
         assertInvalid(ELWithoutBaseURL.class, "refuseCrossSiteRequests");
-        configure(NotRefusingWithoutBaseURL.class);
     }
 
     @Test

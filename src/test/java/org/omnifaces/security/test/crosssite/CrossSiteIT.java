@@ -24,8 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 /**
- * With {@code refuseCrossSiteRequests}, a POST for another site does not reach the servlet, also not as error page: neither when OmniSecurity refuses it, nor
- * when the server does because of a security constraint.
+ * With a {@code baseURL}, a POST for another site does not reach the servlet, also not as error page: neither when OmniSecurity refuses it, nor when the server
+ * does because of a security constraint.
  */
 public class CrossSiteIT extends OmniSecurityIT {
 
