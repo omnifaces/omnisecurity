@@ -27,7 +27,9 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
@@ -306,6 +308,12 @@ class SecuritySettingsTest {
 
     @SecurityConfig(mfaPage = "mfa.xhtml")
     private static final class MfaPageWithoutSlash {
+    }
+
+    @SecurityConfig(
+        loginPage = "${pages.login}", landingPage = "${pages.other}", logoutPage = "${pages.other}", providerLinkPage = "${pages.other}", mfaPage = "${pages.other}"
+    )
+    private static final class BeanPages {
     }
 
     @SecurityConfig(landingPage = "/user/#top", mfaPage = "#{pages.mfa}")
@@ -727,6 +735,36 @@ class SecuritySettingsTest {
             assertTrue(exception.getMessage().contains("must be a path which starts with one slash"), exception.getMessage());
             settings.unregister();
         }
+    }
+
+    @Test
+    void evaluatedPageWhichDoesNotStartWithOneSlashFailsOnUse() {
+        var pages = Map.<String, Function<SecuritySettings, String>>of(
+            "loginPage", SecuritySettings::getLoginPage, "landingPage", SecuritySettings::getLandingPage, "logoutPage", SecuritySettings::getLogoutPage,
+            "providerLinkPage", SecuritySettings::getProviderLinkPage, "mfaPage", SecuritySettings::getMfaPage
+        );
+
+        for (var invalid : List.of("page.xhtml", "//example.org", "/\\example.org", "/\t/example.org", "/\r\n\\example.org", "https://example.org")) {
+            var settings = register(servletContext(), BeanPages.class.getAnnotation(SecurityConfig.class));
+            settings.resolve(expression -> invalid);
+
+            pages.forEach((attribute, page) -> {
+                var exception = assertThrows(IllegalStateException.class, () -> page.apply(settings), attribute);
+                assertEquals("@SecurityConfig(" + attribute + ") must be a path which starts with one slash: " + invalid, exception.getMessage());
+            });
+
+            settings.unregister();
+        }
+    }
+
+    @Test
+    void onlyOptionalPageMayEvaluateToEmpty() {
+        var settings = register(servletContext(), BeanPages.class.getAnnotation(SecurityConfig.class));
+        settings.resolve(expression -> expression.contains("login") ? "/signin" : "");
+        assertThrows(IllegalStateException.class, () -> settings.getLandingPage());
+        assertThrows(IllegalStateException.class, () -> settings.getLogoutPage());
+        assertEquals("/signin", settings.getProviderLinkPage());
+        assertEquals("/signin", settings.getMfaPage());
     }
 
     @Test

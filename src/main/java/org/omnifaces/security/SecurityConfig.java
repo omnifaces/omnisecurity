@@ -45,7 +45,8 @@ import jakarta.servlet.http.HttpServletRequest;
  * </ul>
  * A {@code ${...}} expression is resolved once, at the latest when the application starts, so a missing value fails the deployment. Its value is cached, and
  * never scanned for expressions. A {@code #{...}} expression is evaluated on every use, so it can follow the request. Only {@link #beanName()} does not support
- * EL, and {@link #oauthCallbackPath()} does not support {@code #{...}}.
+ * EL, and {@link #oauthCallbackPath()} does not support {@code #{...}}. An invalid value fails the deployment. An invalid value of a {@code #{...}} expression
+ * throws {@link IllegalStateException} on use, except in a message, which then shows its default.
  * <p>
  * Without this annotation, the defaults of its attributes apply. With it on more than one class, the deployment fails.
  */
@@ -73,7 +74,9 @@ public @interface SecurityConfig {
      * returns to its page, by {@code Referer}, after login. {@link HttpServletRequest#authenticate} without login asks for login the same way; when it returns
      * {@code false}, the response is written already, so a Faces action must then call {@code FacesContext#responseComplete()}.
      * <p>
-     * The deployment fails when it does not start with one slash, unless it has a {@code #{...}} expression.
+     * It must start with one slash.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The path of the login page.
      */
@@ -89,7 +92,9 @@ public @interface SecurityConfig {
      * <p>
      * Declare the role, by {@code <security-role>} in {@code web.xml} or by {@code @DeclareRoles}.
      * <p>
-     * The deployment fails when it does not start with one slash, unless it has a {@code #{...}} expression.
+     * It must start with one slash.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The path to redirect to after login.
      */
@@ -99,7 +104,9 @@ public @interface SecurityConfig {
      * Returns the path to redirect to after logout by the {@code security} bean or by {@link SecurityAuthenticator#logoutAndRedirect}, relative to the context
      * root. The default is {@code /}.
      * <p>
-     * The deployment fails when it does not start with one slash, unless it has a {@code #{...}} expression.
+     * It must start with one slash.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The path to redirect to after logout.
      */
@@ -110,6 +117,8 @@ public @interface SecurityConfig {
      * shown, and a warning is logged the first time.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.loginFailed}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows when login fails.
      */
@@ -122,6 +131,8 @@ public @interface SecurityConfig {
      * fails, the default is shown, and a warning is logged the first time.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.tooManyAttempts}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows when a rate limit refuses an attempt.
      */
@@ -129,7 +140,7 @@ public @interface SecurityConfig {
 
     /**
      * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default is
-     * {@code 600000}, after OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login. It must be at
+     * {@code 600000}, as per OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login. It must be at
      * least 1,024, as Jakarta Security requires of {@code Pbkdf2PasswordHash}; this is checked when the application starts, also when the application has its
      * own {@link SecurityPasswordHasher}. Fewer than the default logs a warning when the application starts: use fewer only in tests.
      *
@@ -138,18 +149,22 @@ public @interface SecurityConfig {
     int passwordHashIterations() default 600_000;
 
     /**
-     * Returns whether every request of a logged-in session finds the user again, by {@link SecurityUserStore#findByCallerName(String)}: {@code true} or
-     * {@code false}, checked when the application starts unless it has {@code #{...}}. When {@code true}, the default, a change of the groups of a user applies
-     * from the next request of each of its sessions, and a session is logged out on its next request when its user is gone, is another one by
-     * {@link SecurityUser#getStableId()}, has another password hash or MFA secret, has an email which is no longer verified while
-     * {@link #emailVerificationRequired()}, or must have MFA and has none; that last reason does not apply to a login by
+     * Returns whether every request of a logged-in session finds the user again, by {@link SecurityUserStore#findByCallerName(String)}. It must be {@code true}
+     * or {@code false}.
+     * <p>
+     * When {@code true}, the default, a change of the groups of a user applies from the next request of each of its sessions, and a session is logged out on
+     * its next request when its user is gone, is another one by {@link SecurityUser#getStableId()}, has another password hash or MFA secret, has an email which
+     * is no longer verified while {@link #emailVerificationRequired()}, or must have MFA and has none; that last reason does not apply to a login by
      * {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. So a password change or reset logs out the other sessions of the user. That costs
      * one lookup per request of a logged-in session, so keep the column of the caller name indexed; when the application caches the lookup, use a cache which
      * every node sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password change
      * until then. The password hash changes also when a login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the user
      * are then logged out as well. The caller name changes with the email by default, see {@link SecurityUser#getCallerName()}: every session of the user, its
-     * own included, is then logged out. When {@code false}, a session keeps the groups of its login until it is logged out or expires, and checks none of
-     * these. A {@code #{...}} in it is evaluated on every request of a logged-in session.
+     * own included, is then logged out.
+     * <p>
+     * When {@code false}, a session keeps the groups of its login until it is logged out or expires, and checks none of these.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return Whether every request of a logged-in session finds the user again.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
@@ -161,6 +176,8 @@ public @interface SecurityConfig {
      * is {@code Your password is changed.} When evaluating it fails, the default is shown, and a warning is logged the first time.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordChanged}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows after the password is changed.
      */
@@ -171,6 +188,8 @@ public @interface SecurityConfig {
      * is wrong. The default is {@code The current password is wrong.} When evaluating it fails, the default is shown, and a warning is logged the first time.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordChangeFailed}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows when the password change failed.
      */
@@ -186,11 +205,11 @@ public @interface SecurityConfig {
      * IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4 address. It caps the work which one client causes: a password
      * check costs a lot of CPU on purpose, see {@link #passwordHashIterations()}. Users behind one router share one IP address, so keep it generous.
      * <p>
-     * OmniSecurity never reads the {@code X-Forwarded-For} header itself: the client chooses it. Behind a reverse proxy, let the server take the IP address of
-     * the client from that header, and let the proxy overwrite the header rather than append to it, else all clients share the address of the proxy, or a
-     * client chooses its own. A call outside a request has no client, and only counts by email. The window must be at least one second and at most one day; a
-     * value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on every attempt. See
-     * {@link SecurityRateLimiter} for where it counts.
+     * OmniSecurity never reads the {@code X-Forwarded-For} header itself as this is tamperable. Behind a reverse proxy, let the server take the IP address of
+     * the client from that header, and let the proxy overwrite the header rather than append to it. A call outside a request has no IP address, and only counts
+     * by email. The window must be at least one second and at most one day. See {@link SecurityRateLimiter} for where it counts.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The most attempts per client within a time window.
      */
@@ -206,8 +225,9 @@ public @interface SecurityConfig {
      * so that the aliases of a mailbox count together, e.g. {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the exact
      * email. It refuses only the password login: a login by remember me, by magic link, by a provider or by a check of the application goes on, so whoever
      * exhausts it cannot lock the user out. The {@code security} bean shows the {@link #tooManyAttemptsMessage()};
-     * {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password. A {@code #{...}} in it is evaluated
-     * on every attempt.
+     * {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The most password logins per email within a time window.
      */
@@ -227,32 +247,36 @@ public @interface SecurityConfig {
 
     /**
      * Returns how long a login with remember me lasts, as {@link Duration#parse(CharSequence)} takes it: in days, hours, minutes and seconds, without months or
-     * years. The default is {@code P30D}, 30 days. It must be at least one day, longer than a usual session, and at most one year, {@code P365D}. A value
-     * without {@code #{...}} is checked when the application starts. A login with remember me, e.g. by
-     * {@link SecurityAuthenticator#login(String, String, boolean)}, stores a token by the {@link SecurityTokenStore} of the application, and sets it as cookie.
-     * When the session expired, the cookie logs in again, and replaces the token by a new one, see {@link SecurityTokenType#REMEMBER_ME_ROTATED}. The new one
-     * expires when the old one would, so this time counts from the login itself, unless {@link #rememberMeSliding()} is {@code true}. Logout deletes the token,
-     * or all those of the user when another request replaced it already; its cookie is removed on logout or on its next use. A {@code #{...}} in it must give
-     * the same value for all requests of a user: the replaced token is recognized by its expiry, so requests which are sent with one cookie at the same time
-     * and see different values are taken as theft.
+     * years. The default is {@code P30D}, 30 days. It must be at least one day, longer than a usual session, and at most one year, {@code P365D}. A login with
+     * remember me, e.g. by {@link SecurityAuthenticator#login(String, String, boolean)}, stores a token by the {@link SecurityTokenStore} of the application,
+     * and sets it as cookie. When the session expired, the cookie logs in again, and replaces the token by a new one, see
+     * {@link SecurityTokenType#REMEMBER_ME_ROTATED}. The new one expires when the old one would, so this time counts from the login itself, unless
+     * {@link #rememberMeSliding()} is {@code true}. Logout deletes the token, or all those of the user when another request replaced it already; its cookie is
+     * removed on logout or on its next use. A {@code #{...}} in it must give the same value for all requests of a user: the replaced token is recognized by its
+     * expiry, so requests which are sent with one cookie at the same time and see different values are taken as theft.
      * <p>
      * OmniSecurity does this by {@code jakarta.security.enterprise.authentication.mechanism.http.RememberMe} of Jakarta Security. Its cookie is
      * {@code JREMEMBERMEID}, {@code HttpOnly}, and {@code Secure} on a secure request, as {@code HttpServletRequest#isSecure()} tells. Behind a proxy which
      * terminates TLS, configure the server to take the forwarded protocol, else the cookie goes out without {@code Secure}. Jakarta Security offers no
      * {@code SameSite} for it, so the default of the browser applies. OmniSecurity provides the {@code RememberMeIdentityStore} for it: an application with its
      * own fails to start.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return How long a login with remember me lasts.
      */
     String rememberMeMaxAge() default "P30D";
 
     /**
-     * Returns whether each login by the remember me cookie starts the {@link #rememberMeMaxAge()} again: {@code true} or {@code false}, checked when the
-     * application starts unless it has {@code #{...}}. The default is {@code false}: the user must log in again when that time has passed since the login, as
-     * NIST SP 800-63B-4 advises after at most 30 days when one factor is enough. A session which is open at that moment goes on until it expires.
+     * Returns whether each login by the remember me cookie starts the {@link #rememberMeMaxAge()} again. It must be {@code true} or {@code false}.
+     * <p>
+     * The default is {@code false}: the user must log in again when that time has passed since the login, as NIST SP 800-63B-4 advises after at most 30 days
+     * when one factor is enough. A session which is open at that moment goes on until it expires.
      * <p>
      * When {@code true}, whoever comes back within that time stays logged in, without an absolute maximum. That also holds for a thief of the cookie, until the
      * user comes back with the replaced one, logs out, or changes the password.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return Whether each login by the remember me cookie starts the {@link #rememberMeMaxAge()} again.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
@@ -264,22 +288,24 @@ public @interface SecurityConfig {
      * {@link SecurityAuthenticator#sendEmailVerification(String)}, {@link SecurityAuthenticator#sendPasswordReset(String)} and
      * {@link SecurityAuthenticator#sendMagicLink(String)}, and the redirect URIs of the {@link #oauthProviders()}, start with, and whose origin
      * {@link #refuseCrossSiteRequests()} allows. There is none by default. OmniSecurity never takes it from the request, whose {@code Host} header the client
-     * chooses. A {@code #{...}} in it is evaluated on the thread which calls them, which may handle no request. It must be an absolute {@code http} or
-     * {@code https} URL without query, fragment or user info; trailing slashes are dropped. A value without {@code #{...}} is checked when the application
-     * starts. Without it, no link can be created, and no cross-site request is refused. With it, the application must have a {@link SecurityTokenStore}, which
-     * is checked when the application starts, unless it has {@link #oauthProviders()} and no {@link SecurityMailer}. Use {@code https} in production: a magic
-     * link logs in, so it must not travel in clear text. An {@code http} URL on a host which is not local, such as {@code localhost} or a private network
-     * address, logs a warning.
+     * chooses. A {@code #{...}} in it is evaluated on the thread which calls them. It must be an absolute {@code http} or {@code https} URL without query,
+     * fragment or user info; trailing slashes are dropped. Without it, no link can be created, and no cross-site request is refused. With it, the application
+     * must have a {@link SecurityTokenStore}, which is checked when the application starts, unless it has {@link #oauthProviders()} and no
+     * {@link SecurityMailer}. Use {@code https} in production: a magic link logs in, so it must not travel in clear text. An {@code http} URL on a host which
+     * is not local, such as {@code localhost} or a private network address, logs a warning.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The absolute URL of the application.
      */
     String baseURL() default "";
 
     /**
-     * Returns whether to refuse a cross-site request: {@code true} or {@code false}, checked when the application starts unless it has {@code #{...}}. The
-     * default, empty, is {@code true} with a {@link #baseURL()}, and {@code false} without one. Another site can let the browser of a logged-in user send such
-     * a request, e.g. to log out or to unlink a provider (CSRF). Faces protects its forms by the view state, but only when that is saved at the server, and the
-     * view is not stateless; a servlet and a REST endpoint have no such protection.
+     * Returns whether to refuse a cross-site request. When not empty, it must be {@code true} or {@code false}.
+     * <p>
+     * The default, empty, is {@code true} when {@link #baseURL()} is not empty, and {@code false} when it is empty. Another site can let the browser of a
+     * logged-in user send such a request, e.g. to log out or to unlink a provider (CSRF). Faces protects its forms by the view state, but only when that is
+     * saved at the server, and the view is not stateless; a servlet and a REST endpoint have no such protection.
      * <p>
      * When {@code true}, each request but {@code GET}, {@code HEAD}, {@code OPTIONS} and {@code TRACE} gets status 403, before any filter of the application
      * runs, unless one of these applies:
@@ -290,10 +316,12 @@ public @interface SecurityConfig {
      * browser, and over {@code http} on another host than {@code localhost}, where a browser sends no {@code Sec-Fetch-Site}.</li>
      * <li>It has neither header: it comes from another client than a browser.</li>
      * </ul>
-     * An explicit {@code true} needs the {@link #baseURL()}: without it, the deployment fails, also when this has {@code #{...}}. When another site has to post
-     * to the application via the browser, e.g. the payment page of a provider, add its origin to the {@link #additionalAllowedOrigins()}. It does not protect a
-     * {@code GET}, so never let one change anything. Some servers forward a refused {@code POST} as a {@code POST} to the error page of the application for
-     * status 403; the response is then empty, without that page.
+     * An explicit {@code true} needs a non-empty {@link #baseURL()}: when it is empty, the deployment fails, also when this has {@code #{...}}. When another
+     * site has to post to the application via the browser, e.g. the payment page of a provider, add its origin to the {@link #additionalAllowedOrigins()}. It
+     * does not protect a {@code GET}, so never let one change anything. Some servers forward a refused {@code POST} as a {@code POST} to the error page of the
+     * application for status 403; the response is then empty, without that page.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return Whether to refuse a cross-site request.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
@@ -305,10 +333,12 @@ public @interface SecurityConfig {
      * {@code https://app.example.com} for a frontend of your own on another host. The origin of the {@link #baseURL()} is always allowed, so do not repeat it
      * here. The default is none: only the {@link #baseURL()}.
      * <p>
-     * Each must be an {@code http} or {@code https} URL of only a scheme, a host and optionally a port, which is checked when the application starts unless it
-     * has {@code #{...}}. A subdomain is another origin, and there are no wildcards. Whoever controls such an origin can act for each logged-in user, so name
-     * only your own, or one which you trust to act for each logged-in user. A page which sends the {@code Origin} header {@code null}, e.g. by the referrer
-     * policy {@code no-referrer}, cannot be allowed. This does not let a script there read the response: for that, the application needs CORS headers as well.
+     * Each must be an {@code http} or {@code https} URL of only a scheme, a host and optionally a port. A subdomain is another origin, and there are no
+     * wildcards. Whoever controls such an origin can act for each logged-in user, so name only your own, or one which you trust to act for each logged-in user.
+     * A page which sends the {@code Origin} header {@code null}, e.g. by the referrer policy {@code no-referrer}, cannot be allowed. This does not let a script
+     * there read the response: for that, the application needs CORS headers as well.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The origins which are allowed on top of the one of the {@link #baseURL()}.
      */
@@ -317,15 +347,17 @@ public @interface SecurityConfig {
     /**
      * Returns the name of the request parameter with the token of a link: of an email verification link, see {@link #emailVerificationPage()}, of a password
      * reset link, see {@link #passwordResetPage()}, and of a magic link, see {@link #magicLinkPage()}. It is {@code token} by default. Change it when such a
-     * page has a request parameter {@code token} of its own. It must consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}. A value without
-     * {@code #{...}} is checked when the application starts. The page reads the token by this name, e.g. {@code #{param.code}} for {@code code}.
+     * page has a request parameter {@code token} of its own. It must consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}. The page reads
+     * the token by this name, e.g. {@code #{param.code}} for {@code code}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      * <p>
      * A fixed name or a {@code ${...}} is strongly recommended. Use {@code #{...}} only for application scoped configuration which differs per tenant, by a CDI
-     * bean or {@code request}. It is evaluated on the thread which calls the {@code send...} method, which may handle no request; when {@link SecurePassword}
-     * checks a password; and on every GET request with a query string, before the filters of the application and outside Faces. When it fails there, or gives
-     * an invalid name, the request fails. The link and the request which opens it must get the same name, else the link is not recognized: it does not log in
-     * by itself, and its page lacks the headers which protect the token. The page reads the token by the same expression, e.g.
-     * {@code #{param[tenant.tokenParameter]}}, and the hidden input of its form has that name.
+     * bean or {@code request}. It is evaluated on the thread which calls the {@code send...} method; when {@link SecurePassword} checks a password; and on
+     * every GET request with a query string, before the filters of the application and outside Faces. When it fails there, or gives an invalid name, the
+     * request fails. The link and the request which opens it must get the same name, else the link is not recognized: it does not log in by itself, and its
+     * page lacks the headers which protect the token. The page reads the token by the same expression, e.g. {@code #{param[tenant.tokenParameter]}}, and the
+     * hidden input of its form has that name.
      *
      * @return The name of the request parameter with the token of a link.
      */
@@ -338,22 +370,28 @@ public @interface SecurityConfig {
      * block the password login of the user, nor the other way round. It counts by the given email, and in the background also by the email of the user it
      * finds, where it sends nothing more once over the limit, without telling. Unknown emails count as well; only a well-formed email gets a counter. A
      * {@code +tag} does not count, as with {@link #loginRateLimit()}. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the
-     * {@code send...} methods of {@link SecurityAuthenticator} return {@code false}. A {@code #{...}} in it is evaluated on the thread which calls the
-     * {@code send...} method.
+     * {@code send...} methods of {@link SecurityAuthenticator} return {@code false}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, on the thread which calls the {@code send...} method; any other only once when the application starts.
      *
      * @return The most links sent per email within a time window.
      */
     String linkRateLimit() default "3/PT15M";
 
     /**
-     * Returns whether a login needs a verified email, see {@link SecurityUser#isEmailVerified()}: {@code true} or {@code false}, checked when the application
-     * starts unless it has {@code #{...}}. When {@code true}, the default, a user whose email is not verified cannot log in: a password login fails, also when
-     * the password matches, and only then the {@code security} bean shows the {@link #emailNotVerifiedMessage()} instead of the {@link #loginFailedMessage()};
-     * such a user gets no magic link, and a login by magic link, by a provider, by a check of the application or by remember me fails. Someone who signs up
-     * with the email of another person thus cannot log in, as long as that person does not verify the email. With {@link #refreshLoginOnUserChange()}, a
-     * logged-in session of a user whose email is no longer verified is logged out on its next request. When {@code false}, the application decides what a user
-     * whose email is not verified may do; only turning MFA on always needs a verified email, see {@link SecurityAuthenticator#enableMfa(String, String)}. A
-     * {@code #{...}} in it is evaluated on the thread which logs in, and on the thread which calls {@link SecurityAuthenticator#sendMagicLink(String)}.
+     * Returns whether a login needs a verified email, see {@link SecurityUser#isEmailVerified()}. It must be {@code true} or {@code false}.
+     * <p>
+     * When {@code true}, the default, a user whose email is not verified cannot log in: a password login fails, also when the password matches, and only then
+     * the {@code security} bean shows the {@link #emailNotVerifiedMessage()} instead of the {@link #loginFailedMessage()}; such a user gets no magic link, and
+     * a login by magic link, by a provider, by a check of the application or by remember me fails. Someone who signs up with the email of another person thus
+     * cannot log in, as long as that person does not verify the email. With {@link #refreshLoginOnUserChange()}, a logged-in session of a user whose email is
+     * no longer verified is logged out on its next request.
+     * <p>
+     * When {@code false}, the application decides what a user whose email is not verified may do; only turning MFA on always needs a verified email, see
+     * {@link SecurityAuthenticator#enableMfa(String, String)}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, on the thread which logs in, and on the thread which calls
+     * {@link SecurityAuthenticator#sendMagicLink(String)}; any other only once when the application starts.
      *
      * @return Whether a login needs a verified email.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
@@ -374,8 +412,10 @@ public @interface SecurityConfig {
      * </pre>
      * <p>
      * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
-     * slash, without fragment; a value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on every such
-     * request, and also by {@link SecurityAuthenticator#sendEmailVerification(String)}, on the thread which calls it, which may handle no request.
+     * slash, without fragment.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendEmailVerification(String)}, on the
+     * thread which calls it; any other only once when the application starts.
      * <p>
      * It may be a folder with a welcome file, e.g. {@code /verify/}.
      *
@@ -385,8 +425,10 @@ public @interface SecurityConfig {
 
     /**
      * Returns how long an email verification link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code P1D}, one day. It must be at
-     * least one minute, and at most seven days. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on
-     * the thread which calls {@link SecurityAuthenticator#sendEmailVerification(String)}, which may handle no request.
+     * least one minute, and at most seven days.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, on the thread which calls {@link SecurityAuthenticator#sendEmailVerification(String)}; any other only
+     * once when the application starts.
      *
      * @return How long an email verification link works.
      */
@@ -398,6 +440,8 @@ public @interface SecurityConfig {
      * {@code When the email is registered and not verified yet, a verification link is on its way.}
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailVerificationSent}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows after it sends an email verification link.
      */
@@ -408,6 +452,8 @@ public @interface SecurityConfig {
      * {@code Your email is verified.}
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailVerified}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows after it verified the email.
      */
@@ -421,16 +467,19 @@ public @interface SecurityConfig {
      * {@link SecurityMailer}, whether the email is registered or not.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailNotVerified}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows when the email is not verified.
      */
     String emailNotVerifiedMessage() default "Your email is not verified yet. Open the link in the verification mail.";
 
     /**
-     * Returns whether verifying the email by a link also logs in: {@code true} or {@code false}, checked when the application starts unless it has
-     * {@code #{...}}. When {@code true}, {@link SecurityAuthenticator#verifyEmail(String)} logs in as {@link SecurityAuthenticator#loginByMagicLink(String)}
-     * does, and the {@code security} bean then redirects as after login. A caller who is logged in already is logged out first; with an invalid token, the
-     * caller stays logged in, unless the same link is used up at the same time. A {@code #{...}} in it is evaluated on the thread which verifies.
+     * Returns whether verifying the email by a link also logs in. It must be {@code true} or {@code false}.
+     * <p>
+     * When {@code true}, {@link SecurityAuthenticator#verifyEmail(String)} logs in as {@link SecurityAuthenticator#loginByMagicLink(String)} does, and the
+     * {@code security} bean then redirects as after login. A caller who is logged in already is logged out first; with an invalid token, the caller stays
+     * logged in, unless the same link is used up at the same time.
      * <p>
      * {@code false}, the default, is recommended. With {@code true}, the link becomes a login link of its own, with these risks:
      * <ul>
@@ -441,6 +490,8 @@ public @interface SecurityConfig {
      * <li>The login skips the login form, and with it whatever the application adds there, such as a captcha or a second factor of its own. A user who has MFA
      * by {@link #mfaPage()}, or must have it, is not logged in.</li>
      * </ul>
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, on the thread which verifies; any other only once when the application starts.
      *
      * @return Whether verifying the email by a link also logs in.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
@@ -462,8 +513,10 @@ public @interface SecurityConfig {
      * </pre>
      * <p>
      * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
-     * slash, without fragment; a value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on every such
-     * request, and also by {@link SecurityAuthenticator#sendPasswordReset(String)}, on the thread which calls it, which may handle no request.
+     * slash, without fragment.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendPasswordReset(String)}, on the
+     * thread which calls it; any other only once when the application starts.
      * <p>
      * It may be a folder with a welcome file, e.g. {@code /reset/}.
      *
@@ -473,8 +526,10 @@ public @interface SecurityConfig {
 
     /**
      * Returns how long a password reset link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code PT1H}, one hour. It must be at
-     * least one minute, and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the
-     * thread which calls {@link SecurityAuthenticator#sendPasswordReset(String)}, which may handle no request.
+     * least one minute, and at most one day.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, on the thread which calls {@link SecurityAuthenticator#sendPasswordReset(String)}; any other only once
+     * when the application starts.
      *
      * @return How long a password reset link works.
      */
@@ -486,6 +541,8 @@ public @interface SecurityConfig {
      * {@code When the email is registered, a password reset link is on its way.}
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordResetSent}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows after it sends a password reset link.
      */
@@ -496,17 +553,19 @@ public @interface SecurityConfig {
      * {@code Your password is reset.}
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordReset}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows after it set the new password.
      */
     String passwordResetMessage() default "Your password is reset.";
 
     /**
-     * Returns whether setting a new password by a link also logs in: {@code true} or {@code false}, checked when the application starts unless it has
-     * {@code #{...}}. When {@code true}, {@link SecurityAuthenticator#resetPassword(String, String)} logs in as
-     * {@link SecurityAuthenticator#loginByMagicLink(String)} does, and the {@code security} bean then redirects as after login. A caller who is logged in
-     * already is logged out first; with an invalid token, the caller stays logged in, unless the same link is used up at the same time. A {@code #{...}} in it
-     * is evaluated on the thread which resets.
+     * Returns whether setting a new password by a link also logs in. It must be {@code true} or {@code false}.
+     * <p>
+     * When {@code true}, {@link SecurityAuthenticator#resetPassword(String, String)} logs in as {@link SecurityAuthenticator#loginByMagicLink(String)} does,
+     * and the {@code security} bean then redirects as after login. A caller who is logged in already is logged out first; with an invalid token, the caller
+     * stays logged in, unless the same link is used up at the same time.
      * <p>
      * {@code false}, the default, is recommended, as the OWASP Forgot Password Cheat Sheet advises. With {@code true}, the link becomes a login link of its
      * own, with these risks:
@@ -517,6 +576,8 @@ public @interface SecurityConfig {
      * <li>It adds a login path next to the login form, with its own handling of the session.</li>
      * </ul>
      * With {@code false}, the user logs in by the login form with the new password, which also lets the browser offer to save it.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, on the thread which resets; any other only once when the application starts.
      *
      * @return Whether setting a new password by a link also logs in.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
@@ -539,9 +600,10 @@ public @interface SecurityConfig {
      * Its response to a GET request with a token has {@code Referrer-Policy: strict-origin}, so the token does not leak to another site by {@code Referer}, and
      * forbids any page, also of the application, to show it in a frame, by {@code Content-Security-Policy: frame-ancestors 'none'} and
      * {@code X-Frame-Options: DENY}, so the button cannot be clicked through a disguise, and has {@code Cache-Control: no-store}, so no cache keeps the token.
-     * It must be a normalized path which starts with one slash, without fragment; a value without {@code #{...}} is checked when the application starts. A
-     * {@code #{...}} in it is evaluated on every such request, and also by {@link SecurityAuthenticator#sendMagicLink(String)}, on the thread which calls it,
-     * which may handle no request.
+     * It must be a normalized path which starts with one slash, without fragment.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendMagicLink(String)}, on the thread
+     * which calls it; any other only once when the application starts.
      * <p>
      * It may be a folder with a welcome file, e.g. {@code /magic/}.
      *
@@ -551,8 +613,10 @@ public @interface SecurityConfig {
 
     /**
      * Returns how long a magic link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code PT15M}, 15 minutes. It must be at least one
-     * minute, and at most one day. A value without {@code #{...}} is checked when the application starts. A {@code #{...}} in it is evaluated on the thread
-     * which calls {@link SecurityAuthenticator#sendMagicLink(String)}, which may handle no request.
+     * minute, and at most one day.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, on the thread which calls {@link SecurityAuthenticator#sendMagicLink(String)}; any other only once when
+     * the application starts.
      *
      * @return How long a magic link works.
      */
@@ -563,13 +627,16 @@ public @interface SecurityConfig {
      * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}. The default is {@code When the email is registered, a login link is on its way.}
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.magicLinkSent}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows after it sends a magic link.
      */
     String magicLinkSentMessage() default "When the email is registered, a login link is on its way.";
 
     /**
-     * Returns whether opening a magic link logs in by itself: {@code true} or {@code false}, checked when the application starts unless it has {@code #{...}}.
+     * Returns whether opening a magic link logs in by itself. It must be {@code true} or {@code false}.
+     * <p>
      * When {@code true}, a GET of the {@link #magicLinkPage()} with a valid token logs in as {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}
      * does: a caller who is logged in already is logged out first; the session ID changes, and it redirects. With an invalid token, the page renders, and a
      * caller who is logged in stays logged in, unless the same link is used up at the same time. The page also renders, with the link used up, when
@@ -579,6 +646,8 @@ public @interface SecurityConfig {
      * the token before the user does, and one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker
      * (login CSRF). Do not give the session cookie {@code SameSite=Strict} when {@code true}: after a click on another site, such as webmail, the browser
      * leaves the cookie out of the redirect, so the user looks logged out while the link is used up.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return Whether opening a magic link logs in by itself.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
@@ -618,7 +687,9 @@ public @interface SecurityConfig {
      * the context root. The redirect after login goes to it when a login waits for that. The default, empty, is the {@link #loginPage()}, which then does that
      * itself.
      * <p>
-     * The deployment fails when it does not start with one slash, unless it has a {@code #{...}} expression.
+     * When not empty, it must start with one slash.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The page which asks whether to link a login by a provider.
      */
@@ -630,6 +701,8 @@ public @interface SecurityConfig {
      * the default is shown, and a warning is logged the first time. It may not tell whether a user has the email of the login.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.providerNotLinked}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows when a login by a provider is linked to no user.
      */
@@ -640,6 +713,8 @@ public @interface SecurityConfig {
      * linked to your account.} When evaluating it fails, the default is shown, and a warning is logged the first time.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.providerLinked}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows when a login by a provider is linked.
      */
@@ -650,6 +725,8 @@ public @interface SecurityConfig {
      * login could not be linked to your account.} When evaluating it fails, the default is shown, and a warning is logged the first time.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.providerLinkFailed}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows when a login by a provider cannot be linked.
      */
@@ -659,7 +736,9 @@ public @interface SecurityConfig {
      * Returns the page for the second step of a login, relative to the context root: it asks for the code when {@link SecurityFacade#isMfaPending()}, and
      * offers the setup of MFA when {@link SecurityFacade#isMfaSetupPending()}. The default, empty, is the {@link #loginPage()}, which then does that itself.
      * <p>
-     * The deployment fails when it does not start with one slash, unless it has a {@code #{...}} expression.
+     * When not empty, it must start with one slash.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The page for the second step of a login.
      */
@@ -667,8 +746,9 @@ public @interface SecurityConfig {
 
     /**
      * Returns how long a login waits for its second step, as {@link Duration#parse(CharSequence)} takes it, from 1 minute to 1 hour. The default is
-     * {@code PT10M}, 10 minutes. After that, the user starts again by password, magic link or provider. A value without {@code #{...}} is checked when the
-     * application starts.
+     * {@code PT10M}, 10 minutes. After that, the user starts again by password, magic link or provider.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return How long a login waits for its second step.
      */
@@ -682,6 +762,8 @@ public @interface SecurityConfig {
      * Each guess of a code of 6 digits has a chance of 3 in a million, as three codes are valid at a time. By default, someone who knows the password can try
      * 480 a day: a chance of about 0.14 percent a day. The limit slows guessing down; it does not turn MFA off after a number of failures. Whoever knows the
      * password can use it up, and so keep the user out: a password reset ends that.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return How many codes a user may try.
      */
@@ -692,6 +774,8 @@ public @interface SecurityConfig {
      * The default is {@code The code is wrong or expired.}
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.mfaFailed}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows when a code is refused.
      */
@@ -705,6 +789,8 @@ public @interface SecurityConfig {
      * the bean shows no message when the link is opened: let the page show a hint when {@link SecurityFacade#isMfaSetupRefused()}.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.mfaSetupRefused}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The message which the {@code security} bean shows when the user may not set up MFA at login.
      */
@@ -714,8 +800,9 @@ public @interface SecurityConfig {
      * Returns the key which encrypts the TOTP (time-based one-time password) secrets of MFA before the {@link SecurityUserStore} gets them: 32 random bytes as
      * Base64, e.g. of {@code openssl rand -base64 32}. MFA needs it: without it, the default, setting up MFA and checking a code of an authenticator app throw
      * an {@link IllegalStateException}. Keep it out of the database and the source code, e.g. by <code>${config:totp.key}</code> or a bean. With another key,
-     * the stored secrets cannot be decrypted any more, and only recovery codes work. A value which is not empty and has no {@code #{...}} is checked when the
-     * application starts.
+     * the stored secrets cannot be decrypted any more, and only recovery codes work.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      * <p>
      * A {@code ${...}} is strongly recommended. Use {@code #{...}} only for application scoped configuration which differs per tenant: it is evaluated whenever
      * a secret is encrypted or decrypted, and a user must always get the same key.
@@ -727,6 +814,8 @@ public @interface SecurityConfig {
     /**
      * Returns the name of the application which an authenticator app shows with its codes. The default, empty, is the host of {@link #baseURL()}, else the one
      * of the request.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The name of the application which an authenticator app shows with its codes.
      */

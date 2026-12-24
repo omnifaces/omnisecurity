@@ -44,8 +44,14 @@ public final class PasswordRules {
     /** The highest {@link SecurePassword#max()}: the time to look for runs and words grows with the cube of the length. */
     public static final int HIGHEST_MAX_LENGTH = 256;
 
-    /** The most {@code char}s of a password: the time to normalize a longer one can grow with the square of its length. */
-    public static final int MAX_CHARS = 4096;
+    /** The most {@code char}s which NFC normalization composes to one code point, e.g. for U+1F82. */
+    private static final int MAX_CHARS_PER_CODE_POINT = 4;
+
+    /**
+     * The most {@code char}s of a password: the time to normalize a longer one can grow with the square of its length. A password within
+     * {@link #HIGHEST_MAX_LENGTH} always fits, however it is typed.
+     */
+    public static final int MAX_CHARS = HIGHEST_MAX_LENGTH * MAX_CHARS_PER_CODE_POINT;
 
     /** The default message for a password which is made of runs and words. */
     public static final String GUESSABLE_MESSAGE = "This password is too easy to guess.";

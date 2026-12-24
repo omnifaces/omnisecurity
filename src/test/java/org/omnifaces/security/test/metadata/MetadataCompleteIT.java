@@ -24,6 +24,7 @@ import org.omnifaces.security.test.OmniSecurityIT;
  * When {@code web.xml} is {@code metadata-complete}, OmniSecurity still starts, and a page and a Jakarta REST resource which need login still get the redirect
  * and status 401.
  */
+// TODO: remove once fixed in every supported version: https://issues.apache.org/jira/browse/TOMEE-4776
 @DisabledIfSystemProperty(
     named = "it.server", matches = "tomee", disabledReason = "TomEE switches off CDI for a metadata-complete web.xml, and with it Jakarta Security."
 )

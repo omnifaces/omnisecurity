@@ -16,6 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.text.Normalizer;
+import java.text.Normalizer.Form;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -40,6 +42,14 @@ class PasswordRulesTest {
     @Test
     void normalizeComposes() {
         assertEquals("caf\u00e9", PasswordRules.normalize("cafe\u0301"));
+    }
+
+    @Test
+    void longestSecurePasswordIsNotTooLongWhenTypedDecomposed() {
+        var composed = "\u1F82".repeat(PasswordRules.HIGHEST_MAX_LENGTH);
+        var decomposed = Normalizer.normalize(composed, Form.NFD);
+        assertEquals(PasswordRules.MAX_CHARS, decomposed.length());
+        assertEquals(composed, PasswordRules.normalize(decomposed));
     }
 
     @Test

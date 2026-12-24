@@ -13,6 +13,9 @@
 package org.omnifaces.security.test.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Optional;
 
 import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
@@ -25,6 +28,8 @@ import org.omnifaces.security.test.OmniSecurityIT;
  * {@code security} bean. A bean which first needs the settings during a request finds them.
  */
 public class ConfigIT extends OmniSecurityIT {
+
+    private static final int FIRST_ERROR_STATUS = 400;
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
@@ -43,6 +48,13 @@ public class ConfigIT extends OmniSecurityIT {
         assertEquals(TestPages.LOGIN_PAGE, redirectPath(get("user/page")));
         assertEquals("/a" + TestPages.LOGIN_PAGE, redirectPath(get("user/page?" + TestPages.TENANT + "=a")));
         assertEquals("/b" + TestPages.LOGIN_PAGE, redirectPath(get("user/page?" + TestPages.TENANT + "=b")));
+    }
+
+    @Test
+    void loginPageELWhichGivesTwoSlashesFailsWithoutRedirect() {
+        var response = get("user/page?" + TestPages.TENANT + "=");
+        assertTrue(response.statusCode() >= FIRST_ERROR_STATUS, () -> "Status " + response.statusCode());
+        assertEquals(Optional.empty(), response.headers().firstValue("Location"));
     }
 
     @Test

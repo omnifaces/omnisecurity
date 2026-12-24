@@ -99,7 +99,7 @@ public final class SecuritySettings {
     private static final String HTTP_BASE_URL = "@SecurityConfig(baseURL) is http on a host which is not local, so links go out without TLS: %s";
     private static final String INVALID_PAGE = "@SecurityConfig(%s) must be a normalized path which starts with one slash, without fragment: %s";
     private static final String INVALID_PAGE_START = "@SecurityConfig(%s) must be a path which starts with one slash: %s";
-    private static final Pattern PAGE_START = Pattern.compile("/(?![/\\\\])");
+    private static final Pattern PAGE_START = Pattern.compile("/(?![\\t\\n\\r]*[/\\\\])"); // Browsers drop tabs and newlines in a URL.
     private static final String INVALID_TOKEN_PARAMETER = "@SecurityConfig(tokenParameter) must be a name of letters, digits, -, ., _ or ~: %s";
     private static final Pattern TOKEN_PARAMETER = Pattern.compile("[A-Za-z0-9._~-]+");
     private static final String INVALID_BOOLEAN = "@SecurityConfig(%s) must be true or false: %s";
@@ -412,14 +412,8 @@ public final class SecuritySettings {
     }
 
     private static void checkPage(String attribute, Expression page) {
-        if (page.hasEL()) {
-            return;
-        }
-
-        var path = page.evaluate();
-
-        if (!PAGE_START.matcher(path).lookingAt()) {
-            throw new IllegalStateException(String.format(INVALID_PAGE_START, attribute, path));
+        if (!page.hasEL()) {
+            requirePageStart(attribute, page.evaluate());
         }
     }
 
@@ -457,27 +451,30 @@ public final class SecuritySettings {
      * Returns the evaluated {@link SecurityConfig#loginPage()}.
      *
      * @return The evaluated {@link SecurityConfig#loginPage()}.
+     * @throws IllegalStateException When it does not start with one slash.
      */
     public String getLoginPage() {
-        return expressions().loginPage().evaluate();
+        return requirePageStart("loginPage", expressions().loginPage().evaluate());
     }
 
     /**
      * Returns the evaluated {@link SecurityConfig#landingPage()}.
      *
      * @return The evaluated {@link SecurityConfig#landingPage()}.
+     * @throws IllegalStateException When it does not start with one slash.
      */
     public String getLandingPage() {
-        return expressions().landingPage().evaluate();
+        return requirePageStart("landingPage", expressions().landingPage().evaluate());
     }
 
     /**
      * Returns the evaluated {@link SecurityConfig#logoutPage()}.
      *
      * @return The evaluated {@link SecurityConfig#logoutPage()}.
+     * @throws IllegalStateException When it does not start with one slash.
      */
     public String getLogoutPage() {
-        return expressions().logoutPage().evaluate();
+        return requirePageStart("logoutPage", expressions().logoutPage().evaluate());
     }
 
     /**
@@ -714,6 +711,7 @@ public final class SecuritySettings {
      *
      * @param kind The kind of link.
      * @return The evaluated page which a link of the given kind opens.
+     * @throws IllegalStateException When it is the login page, and that does not start with one slash.
      */
     String getLinkPage(LinkKind kind) {
         var page = linkExpressions(expressions(), kind).page().evaluate();
@@ -930,10 +928,10 @@ public final class SecuritySettings {
      * Returns the evaluated {@link SecurityConfig#providerLinkPage()}, else the {@link SecurityConfig#loginPage()}.
      *
      * @return The evaluated page which asks whether to link a login by a provider.
+     * @throws IllegalStateException When it does not start with one slash.
      */
     public String getProviderLinkPage() {
-        var page = expressions().providerLinkPage().evaluate();
-        return page.isEmpty() ? getLoginPage() : page;
+        return getPageOrLoginPage("providerLinkPage", expressions().providerLinkPage());
     }
 
     /**
@@ -969,10 +967,15 @@ public final class SecuritySettings {
      * Returns the evaluated {@link SecurityConfig#mfaPage()}, else the {@link SecurityConfig#loginPage()}.
      *
      * @return The evaluated page for the second step of a login.
+     * @throws IllegalStateException When it does not start with one slash.
      */
     public String getMfaPage() {
-        var page = expressions().mfaPage().evaluate();
-        return page.isEmpty() ? getLoginPage() : page;
+        return getPageOrLoginPage("mfaPage", expressions().mfaPage());
+    }
+
+    private String getPageOrLoginPage(String attribute, Expression optionalPage) {
+        var page = optionalPage.evaluate();
+        return page.isEmpty() ? getLoginPage() : requirePageStart(attribute, page);
     }
 
     /**
@@ -1072,6 +1075,7 @@ public final class SecuritySettings {
      * @param request The request.
      * @param page The page of the settings, e.g. {@code SecuritySettings::getLoginPage}.
      * @return The URL of the given page.
+     * @throws IllegalStateException When the page does not start with one slash.
      */
     public static String urlOf(HttpServletRequest request, Function<SecuritySettings, String> page) {
         return request.getContextPath() + page.apply(of(request.getServletContext()));
@@ -1188,6 +1192,19 @@ public final class SecuritySettings {
     private static boolean hasLinkPageEL(Expressions resolved, LinkKind kind) {
         var page = linkExpressions(resolved, kind).page();
         return page.hasEL() || page.evaluate().isEmpty() && resolved.loginPage().hasEL();
+    }
+
+    /**
+     * Returns the given evaluated page of the given attribute.
+     *
+     * @throws IllegalStateException When the page does not start with one slash.
+     */
+    private static String requirePageStart(String attribute, String page) {
+        if (!PAGE_START.matcher(page).lookingAt()) {
+            throw new IllegalStateException(String.format(INVALID_PAGE_START, attribute, page));
+        }
+
+        return page;
     }
 
     /**

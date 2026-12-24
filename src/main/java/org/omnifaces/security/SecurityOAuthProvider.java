@@ -36,8 +36,8 @@ import java.lang.annotation.Target;
  * {@link SecurityConfig#baseURL()} with the {@link SecurityConfig#oauthCallbackPath()}, e.g. {@code https://example.com/oauth/google}. OmniSecurity handles
  * that path itself; keep it out of the security constraints of the application.
  * <p>
- * Every attribute but {@link #type()} and {@link #name()} may hold the expressions of {@link SecurityConfig}. A value without {@code #{...}} is checked when
- * the application starts.
+ * Every attribute but {@link #type()} and {@link #name()} may hold the expressions of {@link SecurityConfig}. A {@code #{...}} value is evaluated on every use,
+ * any other only once when the application starts.
  */
 @Documented
 @Retention(RUNTIME)

@@ -42,7 +42,7 @@ public class SecurityPasswords {
      *
      * @param password The password as the user typed it.
      * @return A new hash of the given password.
-     * @throws IllegalArgumentException When the password is {@code null}, empty, or longer than 4,096 {@code char}s. {@link SecurePassword} refuses such a
+     * @throws IllegalArgumentException When the password is {@code null}, empty, or longer than 1,024 {@code char}s. {@link SecurePassword} refuses such a
      * password, except {@code null}, which {@code NotNull} refuses.
      */
     public String hash(String password) {

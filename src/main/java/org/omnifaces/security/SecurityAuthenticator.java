@@ -165,7 +165,7 @@ public class SecurityAuthenticator {
      * {@link SecurityConfig#oauthProviders()}, check {@link #getProviderLink()} first: a login by a provider may wait to be linked.
      *
      * @return The URL to continue to after login.
-     * @throws IllegalStateException When the current thread handles no request.
+     * @throws IllegalStateException When the current thread handles no request, or when the landing page does not start with one slash.
      */
     public String consumeContinueURL() {
         return SavedRequest.consumeContinueURL(CurrentExchange.request());
@@ -184,7 +184,7 @@ public class SecurityAuthenticator {
      * {@code false} when the login failed, with the response left alone, so the caller can show the login form again.
      * @throws IOException When the redirect fails.
      * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, or when the current thread handles no
-     * request.
+     * request, or when the page to redirect to does not start with one slash; the user is logged in then, unless the login waits for its second step.
      */
     public boolean loginAndRedirect(String email, String password, boolean rememberMe) throws IOException {
         return logins.redirectAfter(login(email, password, rememberMe));
@@ -197,7 +197,8 @@ public class SecurityAuthenticator {
      * @param password The password as the user typed it, not hashed.
      * @return Whether the response is handled, as {@link #loginAndRedirect(String, String, boolean)} returns it.
      * @throws IOException When the redirect fails.
-     * @throws IllegalStateException When the current thread handles no request.
+     * @throws IllegalStateException When the current thread handles no request, or when the page to redirect to does not start with one slash, as
+     * {@link #loginAndRedirect(String, String, boolean)} throws it.
      */
     public boolean loginAndRedirect(String email, String password) throws IOException {
         return loginAndRedirect(email, password, false);
@@ -208,7 +209,8 @@ public class SecurityAuthenticator {
      * Within a Faces request, Faces redirects, so a Faces action can call it.
      *
      * @throws IOException When the redirect fails.
-     * @throws IllegalStateException When the current thread handles no request.
+     * @throws IllegalStateException When the current thread handles no request, or when the logout page does not start with one slash; the user is logged out
+     * then.
      */
     public void logoutAndRedirect() throws IOException {
         logout();
@@ -237,7 +239,7 @@ public class SecurityAuthenticator {
      * the password reset link of the user, and an email verification link when the email is verified already. The current session stays logged in, and gets a
      * new session ID; with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on their next request.
      * <p>
-     * It checks only that the new password is not empty and has at most 4,096 {@code char}s: let the application check its strength, e.g. by
+     * It checks only that the new password is not empty and has at most 1,024 {@code char}s: let the application check its strength, e.g. by
      * {@link SecurePassword} on its form, before calling this. A user without a password gets {@code false}: let such a user set one by
      * {@link #sendPasswordReset(String)}. When a store throws, the exception propagates. The store must commit the new password hash by itself, so do not call
      * it within a transaction of the application: the other sessions and the remember me are handled before that transaction commits. It counts as a password
@@ -247,7 +249,7 @@ public class SecurityAuthenticator {
      * @param newPassword The new password as the user typed it, not hashed.
      * @return Whether the password is changed; {@code false} when a rate limit refuses it, the current password does not match, another request changed the
      * password at the same time, or the session was logged out or got a new ID since the request started.
-     * @throws IllegalArgumentException When the new password is {@code null}, empty, or longer than 4,096 {@code char}s.
+     * @throws IllegalArgumentException When the new password is {@code null}, empty, or longer than 1,024 {@code char}s.
      * @throws IllegalStateException When no user is logged in, or when the current thread handles no request.
      */
     public boolean changePassword(String currentPassword, String newPassword) {
@@ -409,7 +411,7 @@ public class SecurityAuthenticator {
      * is logged in as the user is logged out at once. With {@link SecurityConfig#passwordResetAutoLogin()}, it also logs in, as
      * {@link #loginByMagicLink(String)} does, unless the user has MFA or must have it; that setting explains why it is discouraged. MFA stays on.
      * <p>
-     * It checks only that the password is not empty and has at most 4,096 {@code char}s: let the application check its strength, e.g. by {@link SecurePassword}
+     * It checks only that the password is not empty and has at most 1,024 {@code char}s: let the application check its strength, e.g. by {@link SecurePassword}
      * on its form, before calling this. The stores must commit by themselves, so do not call it within a transaction of the application: a login at the same
      * time could else outlive the reset.
      *
@@ -419,7 +421,7 @@ public class SecurityAuthenticator {
      * @return Whether the password is reset, and with {@link SecurityConfig#passwordResetAutoLogin()} also logged in; {@code false} when the token is unknown,
      * used or expired, or sent to an earlier email of the user, when {@link SecurityConfig#clientRateLimit()} refuses it, and when a mechanism of the
      * application wrote the response.
-     * @throws IllegalArgumentException When the password is {@code null}, empty, or longer than 4,096 {@code char}s.
+     * @throws IllegalArgumentException When the password is {@code null}, empty, or longer than 1,024 {@code char}s.
      * @throws IllegalStateException When {@link SecurityConfig#passwordResetAutoLogin()} is invalid, or the current thread is no thread of the application;
      * with {@link SecurityConfig#passwordResetAutoLogin()}, also when the current thread handles no request.
      */
