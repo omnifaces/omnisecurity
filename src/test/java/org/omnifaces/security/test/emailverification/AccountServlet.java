@@ -29,9 +29,13 @@ import org.omnifaces.security.test.app.User;
 import org.omnifaces.security.test.app.UserService;
 
 /**
- * Signs up, creates links as {@code sendMagicLink} and {@code sendEmailVerification} do without mailing them, verifies emails and logs in.
+ * Signs up, creates links as {@code sendMagicLink} and {@code sendEmailVerification} do without mailing them, verifies emails, resets passwords, blocks users
+ * and logs in.
  */
-@WebServlet({ "/signup", "/unverify", "/changeemail", "/verificationlink", "/magiclink", "/verifyemail", "/status", "/login", "/verified" })
+@WebServlet(
+    { "/signup", "/signupbymethod", "/signuprace", "/block", "/reset", "/unverify", "/changeemail", "/verificationlink", "/magiclink", "/verifyemail",
+        "/status", "/login", "/verified" }
+)
 public class AccountServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
@@ -65,6 +69,17 @@ public class AccountServlet extends HttpServlet {
                 userService.create(email, verified, passwords.hash(TestUsers.PASSWORD), TestUsers.ROLE);
                 authenticator.sendEmailVerification(email);
             }
+            case "/signupbymethod" -> writer.print(authenticator.signUp(email, request.getParameter("password"), (normalizedEmail, passwordHash) -> {
+                userService.create(normalizedEmail, false, passwordHash, TestUsers.ROLE);
+                return true;
+            }));
+            case "/signuprace" -> writer.print(authenticator.signUp(email, request.getParameter("password"), (normalizedEmail, passwordHash) -> {
+                userService.create(normalizedEmail, false, passwordHash, TestUsers.ROLE);
+                userService.create(normalizedEmail, false, passwordHash, TestUsers.ROLE);
+                return true;
+            }));
+            case "/block" -> userService.addGroup(email, BlockingUserService.BLOCKED);
+            case "/reset" -> writer.print(authenticator.resetPassword(token, request.getParameter("password")));
             case "/unverify" -> userService.markEmailUnverified(email);
             case "/changeemail" -> userService.changeEmail(email, request.getParameter("newEmail"));
             case "/verificationlink" -> writer.print(tokenLinks.create(LinkKind.EMAIL_VERIFICATION, email).map(URI::toString).orElse(""));

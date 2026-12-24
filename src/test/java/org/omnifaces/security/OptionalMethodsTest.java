@@ -54,7 +54,7 @@ class OptionalMethodsTest {
 
     }
 
-    private static final class UserStore implements SecurityUserStore<User> {
+    private static class UserStore implements SecurityUserStore<User> {
 
         @Override
         public Optional<User> findByEmail(String email) {
@@ -125,6 +125,19 @@ class OptionalMethodsTest {
         assertNull(user.getTotpSecret());
         assertFalse(user.isMfaRequired());
         assertTrue(user.isMfaSetupAllowedAtLogin());
+    }
+
+    @Test
+    void emailIsInUseWhenItsUserIsFound() {
+        assertFalse(new UserStore().isEmailInUse(user.getEmail()));
+        assertTrue(new UserStore() {
+
+            @Override
+            public Optional<User> findByEmail(String email) {
+                return Optional.of(user);
+            }
+
+        }.isEmailInUse(user.getEmail()));
     }
 
     @Test

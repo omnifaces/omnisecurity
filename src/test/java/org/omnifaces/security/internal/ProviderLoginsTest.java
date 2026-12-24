@@ -13,9 +13,11 @@
 package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.omnifaces.security.SecurityOAuthProviderType.GOOGLE;
 import static org.omnifaces.security.internal.Stubs.stub;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +28,8 @@ import jakarta.faces.context.ExternalContext;
 import jakarta.faces.context.ExternalContextWrapper;
 import jakarta.faces.context.FacesContext;
 import jakarta.faces.context.FacesContextWrapper;
+import jakarta.security.enterprise.AuthenticationStatus;
+import jakarta.security.enterprise.credential.Credential;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -59,6 +63,8 @@ class ProviderLoginsTest {
     private final UserStores userStores = new UserStores();
     private SecuritySettings settings;
     private boolean finderFails;
+    private boolean created;
+    private Optional<SecurityUser> linked = Optional.empty();
     private String redirect;
 
     private final ServletContext context = stub(ServletContext.class, (method, args) -> switch (method) {
@@ -154,6 +160,12 @@ class ProviderLoginsTest {
 
             @Override
             Optional<SecurityUser> find(String provider, String subject) {
+                return linked;
+            }
+
+            @Override
+            Optional<SecurityUser> createUser(String provider, SecurityOAuthUser login) {
+                created = true;
                 return Optional.empty();
             }
 
@@ -201,10 +213,60 @@ class ProviderLoginsTest {
         }
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void onlyEmailWhichIsNotInUseSignsUp() throws Exception {
+        for (var inUse : List.of(true, false)) {
+            SecurityUserStore<SecurityUser> store = stub(SecurityUserStore.class, (method, args) -> switch (method) {
+                case "findByEmail" -> Optional.empty();
+                case "isEmailInUse" -> inUse;
+                default -> throw new UnsupportedOperationException(method);
+            });
+            Stubs.inject(userStores, "userStore", new FirstUse<>(() -> store));
+            finish(PendingAuthorization.ofLogin(request, PROVIDER, false));
+            assertOutcome(SecurityProviderStatus.NOT_LINKED, "/login.xhtml");
+            assertEquals(!inUse, created);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void userWhomAnotherRequestSignsUpMeanwhileLogsIn() throws Exception {
+        var alice = alice(null);
+        var loggedIn = new ArrayList<Credential>();
+        SecurityUserStore<SecurityUser> store = stub(SecurityUserStore.class, (method, args) -> switch (method) {
+            case "findByEmail" -> Optional.empty();
+            case "isEmailInUse" -> {
+                linked = Optional.of(alice);
+                yield true;
+            }
+            default -> throw new UnsupportedOperationException(method);
+        });
+        Stubs.inject(userStores, "userStore", new FirstUse<>(() -> store));
+        Stubs.inject(providerLogins, "logins", new Logins() {
+
+            @Override
+            public AuthenticationStatus login(Credential credential, boolean rememberMe) {
+                loggedIn.add(credential);
+                return AuthenticationStatus.SEND_FAILURE;
+            }
+
+            @Override
+            public boolean redirectAfter(AuthenticationStatus status) {
+                return true;
+            }
+
+        });
+        finish(PendingAuthorization.ofLogin(request, PROVIDER, false));
+        assertEquals(1, loggedIn.size());
+        assertFalse(created);
+    }
+
     private static SecurityUser alice(String passwordHash) {
         return stub(SecurityUser.class, (method, args) -> switch (method) {
             case "getCallerName" -> ALICE;
             case "getPasswordHash" -> passwordHash;
+            case "isEmailVerified" -> true;
             default -> null;
         });
     }

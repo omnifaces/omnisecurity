@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.logging.Logger;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.UnsatisfiedResolutionException;
 import jakarta.inject.Inject;
 import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.security.enterprise.credential.UsernamePasswordCredential;
@@ -42,6 +43,7 @@ import org.omnifaces.security.internal.Redirects;
 import org.omnifaces.security.internal.RememberMeStore;
 import org.omnifaces.security.internal.SavedRequest;
 import org.omnifaces.security.internal.SecuritySettings;
+import org.omnifaces.security.internal.SignUps;
 import org.omnifaces.security.internal.TokenLinks;
 import org.omnifaces.security.internal.TokenStores;
 import org.omnifaces.security.internal.UnverifiedLogin;
@@ -52,9 +54,10 @@ import org.omnifaces.security.internal.UserStores;
  * thread: it finds the current request and response itself. A servlet and what it calls get them as the declared filters of the request wrapped them, those of
  * {@code web.xml}, {@code web-fragment.xml} and {@code @WebFilter}; a forward or include by a servlet keeps those. A filter gets them as they entered the
  * filter chain, not as filters before it wrapped them. Not usable from a request listener, an authentication mechanism which the container calls before the
- * filter chain, or another thread: there it throws {@link IllegalStateException}. {@link #sendMagicLink(String)}, {@link #getMagicLinkUser(String)}, the email
- * verification and password reset methods, unless they log in, {@link #forgetRememberMe(SecurityUser)} and {@link #revokeLogins(SecurityUser)} need no request.
- * Faces pages use the {@code security} bean instead, see {@link SecurityFacade}.
+ * filter chain, or another thread: there it throws {@link IllegalStateException}. {@link #signUp(String, String, SecurityUserCreator)},
+ * {@link #sendMagicLink(String)}, {@link #getMagicLinkUser(String)}, the email verification and password reset methods, unless they log in,
+ * {@link #forgetRememberMe(SecurityUser)} and {@link #revokeLogins(SecurityUser)} need no request. Faces pages use the {@code security} bean instead, see
+ * {@link SecurityFacade}.
  */
 @ApplicationScoped
 public class SecurityAuthenticator {
@@ -82,6 +85,9 @@ public class SecurityAuthenticator {
     private TokenLinks tokenLinks;
 
     @Inject
+    private SignUps signUps;
+
+    @Inject
     private PasswordChanger passwordChanger;
 
     @Inject
@@ -100,6 +106,46 @@ public class SecurityAuthenticator {
      * Creates the bean. CDI creates it: inject it rather than create it.
      */
     public SecurityAuthenticator() {
+    }
+
+    /**
+     * Signs up a user: hashes the password, lets the given creator store the user, and sends an email verification link as
+     * {@link #sendEmailVerification(String)} does. When the email is in use already, it does not call the creator, and sends a password reset link as
+     * {@link #sendPasswordReset(String)} does, so that the owner of the email gets in by a new password. It does not log in.
+     * {@link SecurityUserStore#isEmailInUse(String)} tells whether the email is in use; when {@link SecurityUserStore#findByEmail(String)} hides its user, e.g.
+     * a blocked one, no mail is sent.
+     *
+     * <pre>
+     * authenticator.signUp(form.getEmail(), form.getPassword(), (email, passwordHash) -&gt; userService.create(email, passwordHash, form.getName()));
+     * </pre>
+     * <p>
+     * Show the same response whenever it returns {@code true}: it does not tell whether the email is registered. It hashes the password also when the email is
+     * in use, so that the time tells little: storing a new user still takes the time of the insert. Validate all fields of the form before calling this: the
+     * creator is called only for an email which is not in use, so its exception tells that the email is not registered.
+     * <p>
+     * When the creator throws, it looks up the email again: when another request stored it meanwhile, the email is in use, else the exception propagates. Do
+     * not call it within a transaction of the application: the user must be committed before the link is made, in another thread.
+     * <p>
+     * It checks only that the new password is not empty and has at most 1,024 {@code char}s: let the application check its strength, e.g. by
+     * {@link SecurePassword} on its form, before calling this. It counts once for {@link SecurityConfig#clientRateLimit()} and
+     * {@link SecurityConfig#linkRateLimit()}; when one refuses it, nothing is hashed, stored or sent.
+     *
+     * @param email The email, in any case and with any surrounding whitespace.
+     * @param password The password as the user typed it, not hashed.
+     * @param creator Stores the user, by the normalized email and the password hash.
+     * @return {@code false} when a rate limit refuses it; else {@code true}, also when the email is in use, the creator returns {@code false}, or mailing
+     * fails.
+     * @throws NullPointerException When the creator is {@code null}.
+     * @throws IllegalArgumentException When the email is {@code null}, longer than 254 {@code char}s, has whitespace within, or has not one {@code @} between
+     * other characters, or when the password is {@code null}, empty, or longer than 1,024 {@code char}s.
+     * @throws IllegalStateException When {@link SecurityConfig#baseURL()} is not configured, an email verification or password reset setting is invalid, the
+     * application has no {@link SecurityTokenStore} or not one {@link SecurityMailer}, the server offers no managed executor, or the current thread is no
+     * thread of the application. The creator is not called then.
+     * @throws UnsatisfiedResolutionException When the application has no {@link SecurityUserStore}.
+     * @throws RuntimeException When the creator throws it, and the email is not in use afterwards.
+     */
+    public boolean signUp(String email, String password, SecurityUserCreator creator) {
+        return signUps.signUp(email, password, creator);
     }
 
     /**
@@ -906,8 +952,8 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Returns whether a rate limit refused an attempt in the current request: a login, a password change, a code, the sending of a link, or the use of a link,
-     * see {@link SecurityConfig#clientRateLimit()}, {@link SecurityConfig#loginRateLimit()}, {@link SecurityConfig#mfaRateLimit()} and
+     * Returns whether a rate limit refused an attempt in the current request: a sign-up, a login, a password change, a code, the sending of a link, or the use
+     * of a link, see {@link SecurityConfig#clientRateLimit()}, {@link SecurityConfig#loginRateLimit()}, {@link SecurityConfig#mfaRateLimit()} and
      * {@link SecurityConfig#linkRateLimit()}. It tells such a refusal apart from another failure, e.g. to answer a REST client with status 429. It tells
      * nothing about whether an email is registered: the limits count unknown emails as well, and a refusal by the limit per email of a found user looks like a
      * wrong password.

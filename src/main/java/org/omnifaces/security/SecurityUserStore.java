@@ -144,6 +144,22 @@ public interface SecurityUserStore<U extends SecurityUser> {
     Optional<U> findByEmail(String email);
 
     /**
+     * Returns whether a user has the given email. The default returns whether {@link #findByEmail(String)} finds one. Override this method whenever you use
+     * OmniSecurity-provided sign-up facility and {@link #findByEmail(String)} hides specific users, e.g. blocked users. It must find those too, else their
+     * sign-up fails on the unique constraint of the email, which tells that the email is registered. When {@link #findByEmail(String)} normalizes the email
+     * further, e.g. drops a {@code +tag}, do the same here.
+     * <p>
+     * OmniSecurity calls it before it lets the application store a new user, by {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} or
+     * {@link SecurityExternalLoginStore#createUser(String, SecurityOAuthUser)}.
+     *
+     * @param email The email, normalized by {@link #normalizeEmail(String)}.
+     * @return Whether a user has the given email, also a hidden one.
+     */
+    default boolean isEmailInUse(String email) {
+        return findByEmail(email).isPresent();
+    }
+
+    /**
      * Changes the password hash of the given user, whatever it is now. OmniSecurity calls it after a password reset by
      * {@link SecurityAuthenticator#resetPassword(String, String)}.
      * <p>

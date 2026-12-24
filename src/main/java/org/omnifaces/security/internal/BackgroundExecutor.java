@@ -69,11 +69,19 @@ public class BackgroundExecutor {
      * @throws RejectedExecutionException When the executor does not accept the task.
      */
     public void execute(Runnable task) {
+        requireAvailable();
+        executor.execute(task);
+    }
+
+    /**
+     * Checks that the server offers a managed executor.
+     *
+     * @throws IllegalStateException When the server offers no managed executor.
+     */
+    void requireAvailable() {
         if (executor == null) {
             throw new IllegalStateException(MISSING);
         }
-
-        executor.execute(task);
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

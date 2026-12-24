@@ -170,6 +170,23 @@ public class RateLimitIT extends OmniSecurityIT {
     }
 
     @Test
+    void linkLimitCountsSignUpOnce() {
+        assertEquals("true true", signUp("pam@example.com"));
+
+        for (var i = 1; i < TestConfig.MAX_LINKS; i++) {
+            assertEquals("true false", signUp("pam@example.com"));
+        }
+
+        assertEquals("false false", signUp("pam@example.com"));
+    }
+
+    @Test
+    void clientLimitRefusesSignUpWithoutStoringUser() {
+        exhaustClientLimit();
+        assertEquals("false false", signUp("quinn@example.com"));
+    }
+
+    @Test
     void linkLimitCountsUnknownEmailAndShowsTooManyAttemptsMessage() {
         for (var i = 0; i < TestConfig.MAX_LINKS; i++) {
             assertTrue(facesSend("nobody@example.com").contains(SENT_MESSAGE));
@@ -297,6 +314,13 @@ public class RateLimitIT extends OmniSecurityIT {
 
     private String code(String code) {
         return post("code", Map.of("code", code)).body();
+    }
+
+    /**
+     * Signs up, and returns whether the rate limits let it through and whether the user was stored.
+     */
+    private String signUp(String email) {
+        return post("signup", Map.of("email", email, "password", PASSWORD)).body();
     }
 
     private String login(String email, String password) {

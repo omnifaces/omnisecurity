@@ -33,9 +33,11 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.inject.Instance;
+import jakarta.enterprise.inject.UnsatisfiedResolutionException;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
@@ -162,6 +164,30 @@ class TokenLinksTest {
             throw new IllegalStateException();
         }));
         assertEquals(1, destroyedMailers);
+    }
+
+    @Test
+    void linksAreSendableWithOneMailerAndExecutor() {
+        requireSendable(mailers(), task -> {
+        });
+        assertEquals(List.of(), calls);
+    }
+
+    @Test
+    void linksAreNotSendableWithoutOneMailerOrWithoutExecutor() {
+        assertThrows(IllegalStateException.class, () -> requireSendable(mailers(true, false), task -> {
+        }));
+        assertThrows(IllegalStateException.class, () -> requireSendable(mailers(false, true), task -> {
+        }));
+        assertThrows(IllegalStateException.class, () -> requireSendable(mailers(), null));
+    }
+
+    @Test
+    void linksAreNotSendableWithoutUserStore() {
+        assertThrows(UnsatisfiedResolutionException.class, () -> requireSendable(() -> {
+            throw new UnsatisfiedResolutionException();
+        }, mailers(), task -> {
+        }));
     }
 
     @Test
@@ -378,6 +404,33 @@ class TokenLinksTest {
         assertEquals(List.of("no-store"), headers.get("Cache-Control"));
     }
 
+    private void requireSendable(Instance<SecurityMailer<?>> mailers, Executor executor) {
+        requireSendable(this::userStore, mailers, executor);
+    }
+
+    private void requireSendable(Supplier<SecurityUserStore<SecurityUser>> userStore, Instance<SecurityMailer<?>> mailers, Executor executor) {
+        var links = new TokenLinks();
+        var userStores = new UserStores();
+        Stubs.inject(userStores, "userStore", new FirstUse<>(userStore));
+        Stubs.inject(links, "userStores", userStores);
+        var tokenStores = new TokenStores();
+        var backgroundExecutor = new BackgroundExecutor();
+        Stubs.inject(tokenStores, "tokenStore", new FirstUse<>(() -> Optional.of(store(true))));
+        Stubs.inject(backgroundExecutor, "executor", executor);
+        Stubs.inject(links, "tokenStores", tokenStores);
+        Stubs.inject(links, "mailers", mailers);
+        Stubs.inject(links, "executor", backgroundExecutor);
+        Stubs.inject(links, "rateLimits", new RateLimits() {
+
+            @Override
+            Predicate<String> linkSendOfUser(Optional<SecuritySettings.RateLimit> limit) {
+                return email -> true;
+            }
+
+        });
+        withSettings(context -> links.requireSendable(LinkKind.EMAIL_VERIFICATION));
+    }
+
     private List<String> warningsOfSend(String email, Executor executor) {
         var links = new TokenLinks();
         var tokenStores = new TokenStores();
@@ -411,8 +464,12 @@ class TokenLinksTest {
         return RecordedLog.of(TokenLinks.class, () -> withSettings(context -> assertTrue(links.send(LinkKind.PASSWORD_RESET, email))));
     }
 
-    @SuppressWarnings("unchecked")
     private Instance<SecurityMailer<?>> mailers() {
+        return mailers(false, false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Instance<SecurityMailer<?>> mailers(boolean unsatisfied, boolean ambiguous) {
         Bean<SecurityMailer<?>> bean = stub(Bean.class, (method, args) -> switch (method) {
             case "getScope" -> Dependent.class;
             default -> throw new UnsupportedOperationException(method);
@@ -423,7 +480,8 @@ class TokenLinksTest {
             default -> throw new UnsupportedOperationException(method);
         });
         return stub(Instance.class, (method, args) -> switch (method) {
-            case "isUnsatisfied", "isAmbiguous" -> false;
+            case "isUnsatisfied" -> unsatisfied;
+            case "isAmbiguous" -> ambiguous;
             case "getHandle" -> handle;
             default -> throw new UnsupportedOperationException(method);
         });

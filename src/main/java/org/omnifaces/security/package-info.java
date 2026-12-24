@@ -31,8 +31,8 @@
  * The application uses:
  * <ul>
  * <li>The {@code security} bean in Faces pages, see {@link SecurityFacade}.</li>
- * <li>{@link SecurityAuthenticator} in code without Faces.</li>
- * <li>{@link SecurityPasswords} to hash a password to store, e.g. on sign-up.</li>
+ * <li>{@link SecurityAuthenticator} in code without Faces, and to sign up a user, whom a {@link SecurityUserCreator} stores.</li>
+ * <li>{@link SecurityPasswords} to hash a password to store, e.g. when it signs up users by itself.</li>
  * <li>{@link SecurePassword} to check the strength of a new password by Jakarta Validation.</li>
  * </ul>
  */

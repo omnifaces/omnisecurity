@@ -19,6 +19,7 @@ import static org.omnifaces.security.test.emailverification.TestUsers.ALICE;
 import static org.omnifaces.security.test.emailverification.TestUsers.PASSWORD;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -57,6 +58,43 @@ public class EmailVerificationIT extends OmniSecurityIT {
     void signUpMailsLinkToEmailVerificationPageOnBaseURL() {
         var link = awaitMail(signUp());
         assertTrue(link.startsWith(TestConfig.BASE_URL + TestConfig.EMAIL_VERIFICATION_PAGE + "?" + TOKEN_PARAMETER), link);
+    }
+
+    @Test
+    void signUpStoresUserWhoLogsInAfterVerification() {
+        var email = "signup" + USERS.incrementAndGet() + "@example.com";
+        assertEquals("true", signUpByMethod(" " + email.toUpperCase(Locale.ROOT) + " ", PASSWORD));
+        assertEquals(AuthenticationStatus.SEND_FAILURE.name(), login(email, PASSWORD));
+        assertEquals("true", verifyEmail(tokenOf(awaitMail(email))));
+        assertEquals(AuthenticationStatus.SUCCESS.name(), login(email, PASSWORD));
+    }
+
+    @Test
+    void signUpWithEmailInUseMailsPasswordResetLinkAndKeepsPassword() {
+        var email = signUp(true);
+        assertEquals("", awaitNoMail(email));
+        assertEquals("true", signUpByMethod(email, "another"));
+        var token = tokenOf(awaitMail(email));
+        assertEquals("false", verifyEmail(token));
+        assertEquals(AuthenticationStatus.SEND_FAILURE.name(), login(email, "another"));
+        assertEquals(AuthenticationStatus.SUCCESS.name(), login(email, PASSWORD));
+    }
+
+    @Test
+    void signUpOfEmailWhichAnotherRequestStoresMeanwhileMailsPasswordResetLink() {
+        var email = "signup" + USERS.incrementAndGet() + "@example.com";
+        assertEquals("true", post("signuprace", Map.of("email", email, "password", PASSWORD)).body());
+        assertEquals("true", post("reset", Map.of("token", tokenOf(awaitMail(email)), "password", "another")).body());
+        assertEquals(AuthenticationStatus.SUCCESS.name(), login(email, "another"));
+    }
+
+    @Test
+    void signUpWithEmailOfBlockedUserSucceedsWithoutMail() {
+        var email = signUp(true);
+        post("block", Map.of("email", email));
+        assertEquals("true", signUpByMethod(email, "another"));
+        assertEquals("", awaitNoMail(email));
+        assertEquals(AuthenticationStatus.SEND_FAILURE.name(), login(email, "another"));
     }
 
     @Test
@@ -290,6 +328,10 @@ public class EmailVerificationIT extends OmniSecurityIT {
         var email = "user" + USERS.incrementAndGet() + "@example.com";
         post("signup", Map.of("email", email, "verified", String.valueOf(verified)));
         return email;
+    }
+
+    private String signUpByMethod(String email, String password) {
+        return post("signupbymethod", Map.of("email", email, "password", password)).body();
     }
 
     private String createMagicLink(String email) {

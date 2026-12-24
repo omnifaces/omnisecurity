@@ -15,7 +15,8 @@ package org.omnifaces.security;
 import java.net.URI;
 
 /**
- * Mails a user. Must be a CDI bean, when the application lets OmniSecurity send magic links by {@link SecurityAuthenticator#sendMagicLink(String)},
+ * Mails a user. Must be a CDI bean, when the application lets OmniSecurity sign up users by
+ * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, or send magic links by {@link SecurityAuthenticator#sendMagicLink(String)},
  * verification links by {@link SecurityAuthenticator#sendEmailVerification(String)}, or password reset links by
  * {@link SecurityAuthenticator#sendPasswordReset(String)}. OmniSecurity calls it in the background, on the default {@code ManagedExecutorService}, so the
  * response time of the request does not tell whether an email is registered. When it throws, OmniSecurity logs a warning, and the request does not notice. It

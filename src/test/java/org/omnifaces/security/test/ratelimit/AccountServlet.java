@@ -13,6 +13,7 @@
 package org.omnifaces.security.test.ratelimit;
 
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import jakarta.inject.Inject;
 import jakarta.servlet.annotation.WebServlet;
@@ -24,11 +25,12 @@ import org.omnifaces.security.SecurityAuthenticator;
 import org.omnifaces.security.test.app.UserService;
 
 /**
- * Logs in, sends a magic link, logs in by a magic link, changes the password, sends a password reset link, resets the password, or turns MFA on and off and
- * logs in by its code, by {@link SecurityAuthenticator}, and prints the outcome; or sets the {@link Limits#getClient()}.
+ * Signs up, logs in, sends a magic link, logs in by a magic link, changes the password, sends a password reset link, resets the password, or turns MFA on and
+ * off and logs in by its code, by {@link SecurityAuthenticator}, and prints the outcome; or sets the {@link Limits#getClient()}.
  */
 @WebServlet(
-    { "/login", "/send", "/use", "/changepassword", "/sendreset", "/reset", "/setup", "/enable", "/code", "/disable", "/provider", "/verified", "/limits" }
+    { "/signup", "/login", "/send", "/use", "/changepassword", "/sendreset", "/reset", "/setup", "/enable", "/code", "/disable", "/provider", "/verified",
+        "/limits" }
 )
 public class AccountServlet extends HttpServlet {
 
@@ -48,6 +50,15 @@ public class AccountServlet extends HttpServlet {
         var writer = response.getWriter();
 
         switch (request.getServletPath()) {
+            case "/signup" -> {
+                var created = new AtomicBoolean();
+                var allowed = authenticator.signUp(request.getParameter("email"), request.getParameter("password"), (email, passwordHash) -> {
+                    userService.create(email, false, passwordHash);
+                    created.set(true);
+                    return true;
+                });
+                writer.print(allowed + " " + created);
+            }
             case "/login" -> writer.print(authenticator.login(request.getParameter("email"), request.getParameter("password")).name());
             case "/send" -> writer.print(authenticator.sendMagicLink(request.getParameter("email")));
             case "/use" -> writer.print(authenticator.loginByMagicLink(request.getParameter("token")).name());

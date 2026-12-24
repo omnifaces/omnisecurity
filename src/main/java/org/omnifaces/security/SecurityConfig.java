@@ -200,10 +200,11 @@ public @interface SecurityConfig {
      * {@code 0} for no limit. The default is {@code 20/PT1M}, 20 per minute. It allows at most 1,000 attempts per window; for more, set it to {@code 0} and
      * limit in front of the application. It counts every password login, also by {@link SecurityAuthenticator#changePassword(String, String)},
      * {@link SecurityAuthenticator#enableMfa(String, String)} and {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, every code, every
-     * sending of a link, every use of a link, and every callback of a provider for a login which waits for it, together, by the IP address of the client,
-     * {@code HttpServletRequest#getRemoteAddr()}: an IPv6 address by its {@code /56} network prefix, which one client usually has as a whole, and an
-     * IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4 address. It caps the work which one client causes: a password
-     * check costs a lot of CPU on purpose, see {@link #passwordHashIterations()}. Users behind one router share one IP address, so keep it generous.
+     * sending of a link, every {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, every use of a link, and every callback of a provider
+     * for a login which waits for it, together, by the IP address of the client, {@code HttpServletRequest#getRemoteAddr()}: an IPv6 address by its {@code /56}
+     * network prefix, which one client usually has as a whole, and an IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4
+     * address. It caps the work which one client causes: hashing or checking a password costs a lot of CPU on purpose, see {@link #passwordHashIterations()}.
+     * Users behind one router share one IP address, so keep it generous.
      * <p>
      * OmniSecurity never reads the {@code X-Forwarded-For} header itself as this is tamperable. Behind a reverse proxy, let the server take the IP address of
      * the client from that header, and let the proxy overwrite the header rather than append to it. A call outside a request has no IP address, and only counts
@@ -370,9 +371,11 @@ public @interface SecurityConfig {
      * block the password login of the user, nor the other way round. It counts by the given email, and in the background also by the email of the user it
      * finds, where it sends nothing more once over the limit, without telling. Unknown emails count as well; only a well-formed email gets a counter. A
      * {@code +tag} does not count, as with {@link #loginRateLimit()}. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the
-     * {@code send...} methods of {@link SecurityAuthenticator} return {@code false}.
+     * {@code send...} methods of {@link SecurityAuthenticator} and {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} return
+     * {@code false}.
      * <p>
-     * A {@code #{...}} value is evaluated on every use, on the thread which calls the {@code send...} method; any other only once when the application starts.
+     * A {@code #{...}} value is evaluated on every use, on the thread which calls the {@code send...} method or
+     * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}; any other only once when the application starts.
      *
      * @return The most links sent per email within a time window.
      */
@@ -414,8 +417,8 @@ public @interface SecurityConfig {
      * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
      * slash, without fragment.
      * <p>
-     * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendEmailVerification(String)}, on the
-     * thread which calls it; any other only once when the application starts.
+     * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendEmailVerification(String)} and
+     * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, on the thread which calls it; any other only once when the application starts.
      * <p>
      * It may be a folder with a welcome file, e.g. {@code /verify/}.
      *
@@ -427,8 +430,8 @@ public @interface SecurityConfig {
      * Returns how long an email verification link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code P1D}, one day. It must be at
      * least one minute, and at most seven days.
      * <p>
-     * A {@code #{...}} value is evaluated on every use, on the thread which calls {@link SecurityAuthenticator#sendEmailVerification(String)}; any other only
-     * once when the application starts.
+     * A {@code #{...}} value is evaluated on every use, on the thread which calls {@link SecurityAuthenticator#sendEmailVerification(String)} or
+     * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}; any other only once when the application starts.
      *
      * @return How long an email verification link works.
      */
@@ -515,8 +518,8 @@ public @interface SecurityConfig {
      * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
      * slash, without fragment.
      * <p>
-     * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendPasswordReset(String)}, on the
-     * thread which calls it; any other only once when the application starts.
+     * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendPasswordReset(String)} and
+     * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, on the thread which calls it; any other only once when the application starts.
      * <p>
      * It may be a folder with a welcome file, e.g. {@code /reset/}.
      *
@@ -528,8 +531,8 @@ public @interface SecurityConfig {
      * Returns how long a password reset link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code PT1H}, one hour. It must be at
      * least one minute, and at most one day.
      * <p>
-     * A {@code #{...}} value is evaluated on every use, on the thread which calls {@link SecurityAuthenticator#sendPasswordReset(String)}; any other only once
-     * when the application starts.
+     * A {@code #{...}} value is evaluated on every use, on the thread which calls {@link SecurityAuthenticator#sendPasswordReset(String)} or
+     * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}; any other only once when the application starts.
      *
      * @return How long a password reset link works.
      */

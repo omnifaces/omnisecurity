@@ -185,9 +185,9 @@ public interface SecurityExternalLoginStore<U extends SecurityUser> {
 
     /**
      * Creates a user with the email of the given login, without password, and links the given login to it, in one transaction. OmniSecurity calls it when the
-     * login is linked to no user, and no user has the email. It must throw when the login is linked already, as
-     * {@link #linkExternalLogin(SecurityUser, String, String)}, or when the email is in use. The default returns empty: a provider then only logs in users who
-     * exist already.
+     * login is linked to no user, and no user has the email by {@link SecurityUserStore#isEmailInUse(String)}. It must throw when the login is linked already,
+     * as {@link #linkExternalLogin(SecurityUser, String, String)}, or when the email is in use. The default returns empty: a provider then only logs in users
+     * who exist already.
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
      * @param login The user as the provider knows it. Its email is lower cased; the user can change it at some providers, so never take it as proof of who the

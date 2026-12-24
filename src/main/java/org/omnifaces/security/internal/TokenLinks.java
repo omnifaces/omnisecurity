@@ -29,6 +29,7 @@ import java.util.stream.Stream;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.inject.Instance;
+import jakarta.enterprise.inject.UnsatisfiedResolutionException;
 import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -36,6 +37,7 @@ import org.omnifaces.security.SecurityMailer;
 import org.omnifaces.security.SecurityToken;
 import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityUser;
+import org.omnifaces.security.SecurityUserStore;
 
 /**
  * Creates, sends and verifies links with a one-time token by the {@link SecurityTokenStore} of the application, of each {@link LinkKind}. The link holds the
@@ -106,6 +108,11 @@ public class TokenLinks {
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
     private Instance.Handle<SecurityMailer<SecurityUser>> mailer() {
+        requireMailer();
+        return (Instance.Handle) mailers.getHandle();
+    }
+
+    private void requireMailer() {
         if (mailers.isUnsatisfied()) {
             throw new IllegalStateException(MISSING_MAILER);
         }
@@ -113,8 +120,6 @@ public class TokenLinks {
         if (mailers.isAmbiguous()) {
             throw new IllegalStateException(AMBIGUOUS_MAILER);
         }
-
-        return (Instance.Handle) mailers.getHandle();
     }
 
     /**
@@ -122,6 +127,29 @@ public class TokenLinks {
      */
     boolean canSend() {
         return !mailers.isUnsatisfied();
+    }
+
+    /**
+     * Checks that links of the given kind can be sent, before the caller changes anything.
+     *
+     * @throws IllegalStateException When the link settings are invalid, the application has no {@link SecurityTokenStore} or not one {@link SecurityMailer},
+     * the server offers no managed executor, or the current thread is no thread of the application.
+     * @throws UnsatisfiedResolutionException When the application has no {@link SecurityUserStore}.
+     */
+    void requireSendable(LinkKind kind) {
+        userStores.get();
+        rateLimits.linkSendOfUser(Settings.of(kind).rateLimit());
+        tokenStores.get();
+        requireMailer();
+        executor.requireAvailable();
+    }
+
+    /**
+     * Counts the sending of a link to the given email, and returns whether the rate limits let it through, see
+     * {@link RateLimits#allowsLinkSend(Optional, String)}. Follow it by {@link #sendCounted(LinkKind, String)}.
+     */
+    boolean allowsSend(String email) {
+        return rateLimits.allowsLinkSend(SecuritySettings.current().getLinkRateLimit(), email);
     }
 
     private Optional<Link> create(
@@ -184,6 +212,21 @@ public class TokenLinks {
             return false;
         }
 
+        sendCounted(kind, settings, tokenStore, email, allowed);
+        return true;
+    }
+
+    /**
+     * Sends a link as {@link #send(LinkKind, String)} does, after {@link #allowsSend(String)} counted it.
+     */
+    void sendCounted(LinkKind kind, String email) {
+        sendCounted(kind, Settings.of(kind), tokenStores.get(), email, user -> true);
+    }
+
+    private void sendCounted(
+        LinkKind kind, Settings settings, SecurityTokenStore<SecurityUser> tokenStore, String email, Predicate<SecurityUser> allowed
+    )
+    {
         var allowsUser = rateLimits.linkSendOfUser(settings.rateLimit());
         var mailer = mailer();
 
@@ -209,8 +252,6 @@ public class TokenLinks {
             release(mailer);
             throw e;
         }
-
-        return true;
     }
 
     /**

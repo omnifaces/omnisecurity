@@ -280,7 +280,9 @@ public class ProviderLogins {
     /**
      * Returns a new user for the given login, which is linked to no user yet, when the application lets it sign up. When a user has its email already, and the
      * provider verified that email, the login waits until that user logs in in another way, see {@link PendingProviderLink}. It does not wait when the provider
-     * did not verify the email: anybody can give an account there the email of another person. Nor does it in a session of that user, which may be stolen.
+     * did not verify the email: anybody can give an account there the email of another person. Nor does it in a session of that user, which may be stolen. When
+     * the store of the application hides the user who has the email, e.g. a blocked one, nobody is signed up. When another request signed up the user of this
+     * login meanwhile, it returns that user.
      */
     private Optional<SecurityUser> findNewUser(HttpServletRequest request, String provider, SecurityOAuthUser login) {
         if (login.email() == null) {
@@ -297,7 +299,7 @@ public class ProviderLogins {
             return Optional.empty();
         }
 
-        return externalLogins.createUser(provider, login);
+        return userStores.isEmailInUse(login.email()) ? externalLogins.find(provider, login.subject()) : externalLogins.createUser(provider, login);
     }
 
     /**

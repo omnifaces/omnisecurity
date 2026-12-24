@@ -38,6 +38,7 @@ import org.omnifaces.security.SecurityProviderStatus;
 import org.omnifaces.security.test.OmniSecurityIT;
 import org.omnifaces.security.test.ProviderMock;
 import org.omnifaces.security.test.app.ExternalLoginService;
+import org.omnifaces.security.test.emailverification.BlockingUserService;
 import org.omnifaces.security.test.emailverification.MailboxServlet;
 import org.omnifaces.security.test.emailverification.TestMailer;
 import org.omnifaces.security.test.emailverification.WhoAmIServlet;
@@ -68,7 +69,8 @@ public class ProviderIT extends OmniSecurityIT {
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        return createWebArchiveWithApp(ProviderIT.class).addClasses(TestMailer.class, MailboxServlet.class, WhoAmIServlet.class);
+        return createWebArchiveWithApp(ProviderIT.class)
+            .addClasses(TestMailer.class, MailboxServlet.class, WhoAmIServlet.class, BlockingUserService.class);
     }
 
     @BeforeAll
@@ -246,6 +248,15 @@ public class ProviderIT extends OmniSecurityIT {
         var body = submitLogin(ExternalLoginService.NO_SIGN_UP + email());
         assertTrue(body.contains(NOT_LINKED), body);
         assertFalse(body.contains(VERIFICATION_SENT), body);
+    }
+
+    @Test
+    void blockedUserIsRefusedAsAnyOther() {
+        var email = create();
+        post("block", Map.of("email", email));
+        assertRefused(logIn(CUSTOM, email, email), SecurityProviderStatus.NOT_LINKED);
+        assertRefused(logInUnverified(email, email), SecurityProviderStatus.EMAIL_VERIFICATION_SENT);
+        assertEquals("", awaitNoMail(email));
     }
 
     @Test

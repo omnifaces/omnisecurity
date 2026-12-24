@@ -57,4 +57,14 @@ public class UserStores {
         return get().findByEmail(SecurityUserStore.normalizeEmail(email));
     }
 
+    /**
+     * Returns whether a user has the given email, also one whom {@link #findByEmail(String)} hides, see {@link SecurityUserStore#isEmailInUse(String)}.
+     *
+     * @param email The email, in any case and with any surrounding whitespace.
+     * @return Whether a user has the given email.
+     */
+    boolean isEmailInUse(String email) {
+        return get().isEmailInUse(SecurityUserStore.normalizeEmail(email));
+    }
+
 }
