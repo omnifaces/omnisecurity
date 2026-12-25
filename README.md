@@ -303,13 +303,15 @@ A login replaces a stored hash which has fewer iterations.
 You can provide a custom implementation of [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) as a CDI bean in case you wish to hash and verify passwords by another algorithm than the built-in PBKDF2.
 Its javadoc shows an Argon2 based example.
 OmniSecurity normalizes every password to NFC before hashing and verifying, so that the same characters typed on another device give the same hash.
-A password of more than 1,024 characters is not hashed, because normalizing it can take very long: a login by it fails.
+A password hash has a fixed length, whatever the length of the password: 117 characters by default, so the recommended `VARCHAR(255)` column has room for other algorithms too.
+Limit the length of a new password by [`@SecurePassword`](#password-strength), by default 64 characters, and not by `maxlength` on the input: the browser then silently cuts off a longer pasted password.
+OmniSecurity itself refuses only an empty password, and one of more than 1,024 characters, because normalizing it can take very long, which allows a DoS attack.
 
 ### Password change
 
 A logged-in user can change the password by `changePassword(currentPassword, newPassword)` of `SecurityAuthenticator`.
 Your `SecurityUserStore` implementation must commit the new password hash by itself, so do **not** invoke `SecurityAuthenticator` within a transaction.
-Check the strength of the new password in the form, e.g. by [`@SecurePassword`](#password-strength); OmniSecurity refuses only an empty one, and one of more than 1,024 characters, because that allows a DoS attack.
+Check the strength of the new password in the form, e.g. by [`@SecurePassword`](#password-strength).
 
 A password change logs out every other login of the user: each other session on its next request, see also [Logged-in sessions](#logged-in-sessions), and each remember me.
 That includes the remember me of the current device, because its cookie may be copied: the user ticks it again at the next login.
@@ -326,9 +328,9 @@ The form below lets the user type the new password twice, and checks that both a
 
 ```xml
 <h:form>
-    <h:inputSecret id="currentPassword" value="#{yourChangePasswordBacking.currentPassword}" required="true" maxlength="1024" />
-    <h:inputSecret id="newPassword" value="#{yourChangePasswordBacking.newPassword}" required="true" maxlength="1024" />
-    <h:inputSecret id="confirmPassword" required="true" maxlength="1024" />
+    <h:inputSecret id="currentPassword" value="#{yourChangePasswordBacking.currentPassword}" required="true" />
+    <h:inputSecret id="newPassword" value="#{yourChangePasswordBacking.newPassword}" required="true" />
+    <h:inputSecret id="confirmPassword" required="true" />
     <o:validateEqual components="newPassword confirmPassword" showMessageFor="confirmPassword" message="The new passwords are not equal." />
     <h:commandButton value="Change password" action="#{security.changePassword(yourChangePasswordBacking.currentPassword, yourChangePasswordBacking.newPassword)}">
         <f:ajax execute="@form" render=":messages" />
@@ -1090,7 +1092,6 @@ On that page:
 - Show whose password the link resets, by `getPasswordResetUser(token)`, which does not use the link up.
 - Let a form set the new password by `resetPassword(token, newPassword)`.
 - Check the strength of the password in that form, e.g. by [`@SecurePassword`](#password-strength).
-  OmniSecurity refuses only an empty one, and one of more than 1,024 characters, because that allows a DoS attack.
 
 The user then logs in with the new password, which also lets the browser offer to save it.
 
