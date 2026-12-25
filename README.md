@@ -1465,7 +1465,8 @@ Each provider has a unique name, by which your pages and your code refer to it, 
 The built-in providers have their `type` in lower case as default `name`, e.g. `google` for `GOOGLE`.
 You can explicitly set a different `name` in order to have two providers of the same `type`, such as two tenants of Microsoft.
 The name consists of at most 32 lower case letters, digits and hyphens, and does not support expressions.
-Never change it: your [`SecurityExternalLoginStore`](#store-the-external-logins) implementation stores it with each link between a user and a provider, and it is part of the redirect URI which you register at the provider.
+Choose it with care: your [`SecurityExternalLoginStore`](#store-the-external-logins) implementation stores it with each link between a user and a provider, and it is part of the redirect URI which you register at the provider.
+Changing it later requires an update of the database, see also [Rename a provider](#rename-a-provider).
 
 Register the redirect URI at the provider: `baseURL`, `/oauth/` and the name, such as `https://example.com/oauth/google`.
 With `baseURL`, OmniSecurity also refuses posts from another site, see also [Cross-site requests](#cross-site-requests).
@@ -1751,6 +1752,25 @@ public class ProvidersResource {
 ```
 
 </details>
+
+#### Rename a provider
+
+When you change the name of a provider, the stored links must change with it, else its users can no longer log in by it.
+For example, from `acme` to `acme-eu`:
+
+1. Register the new redirect URI at the provider, such as `https://example.com/oauth/acme-eu`, next to the old one.
+2. Change the name in `@SecurityOAuthProvider`, and in your pages and code, such as `loginByProvider('acme')`.
+3. Stop the application, and rename the stored links.
+   With the recommended table, and `external_login` as its name:
+
+   ```sql
+   UPDATE external_login SET provider = 'acme-eu' WHERE provider = 'acme';
+   ```
+
+4. Start the new version, and remove the old redirect URI at the provider.
+
+Keep the same client ID: some providers give a user another ID for another client, and the stored links then match nobody.
+Never give the old name to another provider while links with that name are still stored: an ID of the one could then log in as a user of the other.
 
 ### MFA
 
