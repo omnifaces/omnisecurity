@@ -116,7 +116,7 @@ public class SecurityAuthenticator {
      * a blocked one, no mail is sent.
      *
      * <pre>
-     * authenticator.signUp(form.getEmail(), form.getPassword(), (email, passwordHash) -&gt; userService.create(email, passwordHash, form.getName()));
+     * authenticator.signUp(form.getEmail(), form.getPassword(), (email, passwordHash) -&gt; yourUserService.create(email, passwordHash, form.getName()));
      * </pre>
      * <p>
      * Show the same response whenever it returns {@code true}: it does not tell whether the email is registered. It hashes the password also when the email is
@@ -264,14 +264,14 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Returns the logged-in user, by {@link SecurityUserStore#findByCallerName(String)}.
+     * Returns the logged-in user, by {@link SecurityUserStore#findByCallerUniqueId(String)}.
      *
      * @return The logged-in user, if any.
      * @throws IllegalStateException When the current thread handles no request.
      */
     public Optional<SecurityUser> getUser() {
-        var callerName = CurrentExchange.request().getRemoteUser();
-        return callerName == null ? Optional.empty() : userStores.get().findByCallerName(callerName);
+        var callerUniqueId = CurrentExchange.request().getRemoteUser();
+        return callerUniqueId == null ? Optional.empty() : userStores.get().findByCallerUniqueId(callerUniqueId);
     }
 
     private SecurityUser requireUser(String message) {
@@ -547,7 +547,7 @@ public class SecurityAuthenticator {
      * <p>
      * When the login is linked to no user and no user has its email, {@link SecurityExternalLoginStore#createUser(String, SecurityOAuthUser)} may create one.
      * When a user has its email, it is never linked by itself: whoever controls it at the provider need not be that user. When the provider verified the email,
-     * the user then logs in in another way in the same session, and confirms, see {@link #getProviderLink()}; else the user links the login by
+     * the user then logs in another way in the same session, and confirms, see {@link #getProviderLink()}; else the user links the login by
      * {@link #linkProvider(String, String)}. When nobody is logged in, it redirects to the {@link SecurityConfig#loginPage()}, where
      * {@link #consumeProviderStatus()} tells why.
      *
@@ -710,8 +710,8 @@ public class SecurityAuthenticator {
      * only right after the application verified the caller, by a check which is as strong as the whole login must be, and with the user whom that check proved,
      * never with one whom a request parameter names.
      * <p>
-     * It finds the user again by {@link SecurityUserStore#findByCallerName(String)}. When the user is gone, has another password hash than the given one, or
-     * its email is not verified while {@link SecurityConfig#emailVerificationRequired()}, it leaves a login alone. So pass the user as found right before or
+     * It finds the user again by {@link SecurityUserStore#findByCallerUniqueId(String)}. When the user is gone, has another password hash than the given one,
+     * or its email is not verified while {@link SecurityConfig#emailVerificationRequired()}, it leaves a login alone. So pass the user as found right before or
      * during the check: a password reset during the check then refuses the login. It counts for no rate limit: limit the attempts of the check itself.
      * <p>
      * A user who must have MFA by {@link SecurityUser#isMfaRequired()} but has none is logged in as well, and stays so for the session, but gets no remember
@@ -985,7 +985,7 @@ public class SecurityAuthenticator {
      * Returns whether the given user is the caller of the current request, if any.
      */
     private static boolean isCaller(SecurityUser user) {
-        return CurrentExchange.findRequest().map(request -> user.getCallerName().equals(request.getRemoteUser())).orElse(false);
+        return CurrentExchange.findRequest().map(request -> user.getCallerUniqueId().equals(request.getRemoteUser())).orElse(false);
     }
 
 }

@@ -10,24 +10,33 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.test.callername;
+package org.omnifaces.security.test.calleruniqueid;
 
+import java.io.IOException;
+
+import jakarta.inject.Inject;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.omnifaces.security.SecurityAuthenticator;
+import org.omnifaces.security.SecurityUser;
+
 /**
- * Dispatches asynchronously to {@link WhoAmIServlet}.
+ * Prints the caller unique ID, and the email of the user which OmniSecurity finds by it.
  */
-@WebServlet(urlPatterns = "/async", asyncSupported = true)
-public class AsyncServlet extends HttpServlet {
+@WebServlet("/whoami")
+public class WhoAmIServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
 
+    @Inject
+    private SecurityAuthenticator authenticator;
+
     @Override
-    protected void doGet(HttpServletRequest request, HttpServletResponse response) {
-        request.startAsync().dispatch("/whoami");
+    protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        response.getWriter().print(request.getRemoteUser() + " " + authenticator.getUser().map(SecurityUser::getEmail).orElse(null));
     }
 
 }

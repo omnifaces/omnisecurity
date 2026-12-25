@@ -66,7 +66,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
     private HttpServletRequest request;
 
     /**
-     * Stores a new token of the user with the given caller name, and returns it. It then deletes the token again when all tokens of the user were deleted
+     * Stores a new token of the user with the given caller unique ID, and returns it. It then deletes the token again when all tokens of the user were deleted
      * meanwhile, because that may have happened before this one was stored: when the password or the MFA of the user changed since the login was decided, or
      * when the token which this request rotated is gone. The cookie then holds a deleted token.
      * <p>
@@ -75,7 +75,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
     @Override
     public String generateLoginToken(CallerPrincipal callerPrincipal, Set<String> groups) {
         var tokenStore = tokenStores.get();
-        var user = findUser(callerPrincipal).orElseThrow(() -> new IllegalStateException("No user by caller name " + callerPrincipal.getName()));
+        var user = findUser(callerPrincipal).orElseThrow(() -> new IllegalStateException("No user by caller unique ID " + callerPrincipal.getName()));
         var token = Tokens.generate();
         var hash = Tokens.hash(token);
         var settings = SecuritySettings.current();
@@ -104,13 +104,13 @@ public class RememberMeStore implements RememberMeIdentityStore {
     }
 
     private Optional<SecurityUser> findUser(CallerPrincipal callerPrincipal) {
-        return userStores.get().findByCallerName(callerPrincipal.getName());
+        return userStores.get().findByCallerUniqueId(callerPrincipal.getName());
     }
 
     /**
      * Validates the token of the cookie, and rotates it. The session ID changes on the login which follows, see {@link SessionLoginInterceptor}. A rotated
-     * token is reported invalid, see {@link #getRotating(HttpServletRequest)}. A user whom the application no longer finds by the caller name, whose email is
-     * not verified, or who must have MFA and has none, is refused, and the token is deleted, see
+     * token is reported invalid, see {@link #getRotating(HttpServletRequest)}. A user whom the application no longer finds by the caller unique ID, whose email
+     * is not verified, or who must have MFA and has none, is refused, and the token is deleted, see
      * {@link UnverifiedLogin#refuses(HttpServletRequest, SecurityUser)} and {@link PendingLogin#needsSetup(SecurityUser)}.
      */
     @Override
@@ -136,11 +136,11 @@ public class RememberMeStore implements RememberMeIdentityStore {
             return INVALID_RESULT;
         }
 
-        return new CredentialValidationResult(new CallerPrincipal(user.get().getCallerName()), user.get().getCallerGroups());
+        return new CredentialValidationResult(new CallerPrincipal(user.get().getCallerUniqueId()), user.get().getCallerGroups());
     }
 
     private boolean isGone(SecurityUser user) {
-        return userStores.get().findByCallerName(user.getCallerName()).isEmpty();
+        return userStores.get().findByCallerUniqueId(user.getCallerUniqueId()).isEmpty();
     }
 
     /**
@@ -197,7 +197,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
         }
 
         return tokenStore.find(hash, SecurityTokenType.REMEMBER_ME)
-            .filter(token -> user.getCallerName().equals(token.getUser().getCallerName()))
+            .filter(token -> user.getCallerUniqueId().equals(token.getUser().getCallerUniqueId()))
             .map(token -> hash);
     }
 
@@ -285,7 +285,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
         if (rotated.isPresent() && !isInGrace(rotated.get(), maxAge, now)) {
             var user = rotated.get().getUser();
             forget(tokenStore, user);
-            logger.warning(() -> String.format(ROTATED_TOKEN_USED, user.getCallerName()));
+            logger.warning(() -> String.format(ROTATED_TOKEN_USED, user.getCallerUniqueId()));
             return Optional.empty();
         }
 

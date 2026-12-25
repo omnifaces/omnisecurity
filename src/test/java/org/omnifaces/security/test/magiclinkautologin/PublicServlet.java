@@ -21,7 +21,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Prints the caller name on an unprotected path, or {@link #ANONYMOUS}.
+ * Prints the caller unique ID on an unprotected path, or {@link #ANONYMOUS}.
  */
 @WebServlet("/public")
 public class PublicServlet extends HttpServlet {

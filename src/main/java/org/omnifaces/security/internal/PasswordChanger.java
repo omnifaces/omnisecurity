@@ -92,14 +92,14 @@ public class PasswordChanger {
         }
 
         var passwordHash = passwordHashing.hash(newPassword);
-        SessionLoginInterceptor.prepareStamp(request, user, passwordHash, user.getTotpSecret());
+        SessionLoginInterceptor.prepareStamp(request, passwordHash, user.getTotpSecret());
         var changed = changeAndForget(
             () -> userStores.get().replacePasswordHash(user, user.getPasswordHash(), passwordHash),
             () -> tokenStores.find().ifPresent(tokenStore -> forgetLogins(tokenStore, user, user.isEmailVerified()))
         );
 
         if (changed) {
-            SessionLoginInterceptor.restamp(request, user, passwordHash, user.getTotpSecret());
+            SessionLoginInterceptor.restamp(request, passwordHash, user.getTotpSecret());
         }
 
         return changed;

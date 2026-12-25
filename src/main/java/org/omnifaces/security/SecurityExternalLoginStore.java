@@ -93,7 +93,7 @@ import java.util.Optional;
  * <pre>
  * &#64;ApplicationScoped
  * &#64;Transactional
- * public class ExternalLoginService implements SecurityExternalLoginStore&lt;User&gt; {
+ * public class YourExternalLoginService implements SecurityExternalLoginStore&lt;User&gt; {
  *
  *     &#64;PersistenceContext
  *     private EntityManager entityManager;

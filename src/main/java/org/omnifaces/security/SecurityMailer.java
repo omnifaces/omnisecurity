@@ -21,6 +21,33 @@ import java.net.URI;
  * {@link SecurityAuthenticator#sendPasswordReset(String)}. OmniSecurity calls it in the background, on the default {@code ManagedExecutorService}, so the
  * response time of the request does not tell whether an email is registered. When it throws, OmniSecurity logs a warning, and the request does not notice. It
  * runs without request scope, so it must not need a {@code @RequestScoped} bean; make it e.g. {@code @ApplicationScoped}.
+ * <p>
+ * An example implementation:
+ *
+ * <pre>
+ * &#64;ApplicationScoped
+ * public class YourMailer implements SecurityMailer&lt;User&gt; {
+ *
+ *     &#64;Inject
+ *     private YourMailService mailService; // Of your application.
+ *
+ *     &#64;Override
+ *     public void sendEmailVerification(User user, URI link) {
+ *         mailService.send(user.getEmail(), "Verify your email", link.toString());
+ *     }
+ *
+ *     &#64;Override
+ *     public void sendPasswordReset(User user, URI link) {
+ *         mailService.send(user.getEmail(), "Reset your password", link.toString());
+ *     }
+ *
+ *     &#64;Override
+ *     public void sendMagicLink(User user, URI link) {
+ *         mailService.send(user.getEmail(), "Your login link", link.toString());
+ *     }
+ *
+ * }
+ * </pre>
  *
  * @param <U> The user type.
  */

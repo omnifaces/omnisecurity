@@ -20,7 +20,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Prints the caller name, and whether the caller has the {@code ADMIN} role. It is not protected, so it shows also a caller who is not logged in.
+ * Prints the caller unique ID, and whether the caller has the {@code ADMIN} role. It is not protected, so it shows also a caller who is not logged in.
  */
 @WebServlet("/whoami")
 public class WhoAmIServlet extends HttpServlet {

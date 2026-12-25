@@ -311,7 +311,7 @@ public class TokenLinks {
                     new LinkKind.Use(userStores.get(), tokenStore, () -> passwordHashing.hash(password), externalLogins::unlinkAll), kind, token
                 )
             );
-        return kind == LinkKind.PASSWORD_RESET ? verified.map(user -> userStores.get().findByCallerName(user.getCallerName()).orElse(user)) : verified;
+        return kind == LinkKind.PASSWORD_RESET ? verified.map(user -> userStores.get().findByCallerUniqueId(user.getCallerUniqueId()).orElse(user)) : verified;
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

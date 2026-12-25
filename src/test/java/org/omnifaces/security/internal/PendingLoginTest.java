@@ -40,7 +40,7 @@ class PendingLoginTest {
     @Test
     void waitsUntilForgotten() {
         PendingLogin.start(request(), user(), true, Duration.ofMinutes(1));
-        assertEquals(Optional.of(ALICE), PendingLogin.find(request()).map(PendingLogin::callerName));
+        assertEquals(Optional.of(ALICE), PendingLogin.find(request()).map(PendingLogin::callerUniqueId));
         PendingLogin.forget(request());
         assertEquals(Optional.empty(), PendingLogin.find(request()));
     }
@@ -88,8 +88,8 @@ class PendingLoginTest {
 
     private static SecurityUser user() {
         return Stubs.stub(SecurityUser.class, (method, args) -> switch (method) {
-            case "getCallerName" -> ALICE;
-            case "getStableId", "getTotpSecret", "getPasswordHash" -> SECRET;
+            case "getCallerUniqueId" -> ALICE;
+            case "getTotpSecret", "getPasswordHash" -> SECRET;
             default -> throw new UnsupportedOperationException(method);
         });
     }

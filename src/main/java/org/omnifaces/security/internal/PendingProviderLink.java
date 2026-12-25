@@ -23,18 +23,18 @@ import org.omnifaces.security.SecurityOAuthUser;
 import org.omnifaces.security.SecurityUser;
 
 /**
- * A login by a provider which is not linked yet, while a user has its email, which the provider verified. It waits in the session until that user logs in in
+ * A login by a provider which is not linked yet, while a user has its email, which the provider verified. It waits in the session until that user logs in
  * another way, and is then offered for confirmation. It is never offered to a session which was logged in already: a stolen session could otherwise link a
  * login of the thief.
  *
  * @param provider The name of the provider.
  * @param subject What identifies the user at the provider.
  * @param email The email of the user at the provider.
- * @param callerName The caller name of the user of the application with that email.
+ * @param callerUniqueId The caller unique ID of the user of the application with that email.
  * @param offered Whether that user logged in since.
  * @param expires When the login no longer waits.
  */
-record PendingProviderLink(String provider, String subject, String email, String callerName, boolean offered, Instant expires) implements Serializable {
+record PendingProviderLink(String provider, String subject, String email, String callerUniqueId, boolean offered, Instant expires) implements Serializable {
 
     private static final String KEY = PendingProviderLink.class.getName();
     private static final Duration MAX_AGE = Duration.ofMinutes(10);
@@ -43,7 +43,7 @@ record PendingProviderLink(String provider, String subject, String email, String
      * Keeps the given login by the given provider in the session of the given request, until the given user logs in.
      */
     static void start(HttpServletRequest request, String provider, SecurityOAuthUser login, SecurityUser user) {
-        new PendingProviderLink(provider, login.subject(), login.email(), user.getCallerName(), false, Instant.now().plus(MAX_AGE)).save(request);
+        new PendingProviderLink(provider, login.subject(), login.email(), user.getCallerUniqueId(), false, Instant.now().plus(MAX_AGE)).save(request);
     }
 
     /**
@@ -66,7 +66,8 @@ record PendingProviderLink(String provider, String subject, String email, String
     static void offer(HttpServletRequest request) {
         find(request).filter(pending -> pending.isFor(request))
             .ifPresent(
-                pending -> new PendingProviderLink(pending.provider, pending.subject, pending.email, pending.callerName, true, pending.expires).save(request)
+                pending -> new PendingProviderLink(pending.provider, pending.subject, pending.email, pending.callerUniqueId, true, pending.expires)
+                    .save(request)
             );
     }
 
@@ -85,7 +86,7 @@ record PendingProviderLink(String provider, String subject, String email, String
     }
 
     private boolean isFor(HttpServletRequest request) {
-        return callerName.equals(request.getRemoteUser());
+        return callerUniqueId.equals(request.getRemoteUser());
     }
 
     /**

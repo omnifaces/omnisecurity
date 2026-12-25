@@ -21,7 +21,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Asks for login on a page which needs none, and prints the caller name once logged in.
+ * Asks for login on a page which needs none, and prints the caller unique ID once logged in.
  */
 @WebServlet("/authenticate")
 public class AuthenticateServlet extends HttpServlet {

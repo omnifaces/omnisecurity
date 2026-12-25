@@ -157,7 +157,7 @@ public class ProviderLogins {
 
     private boolean isUnchanged(SecurityUser user) {
         var stamp = SessionLoginInterceptor.stampOf(user);
-        return userStores.get().findByCallerName(user.getCallerName()).map(SessionLoginInterceptor::stampOf).filter(stamp::equals).isPresent();
+        return userStores.get().findByCallerUniqueId(user.getCallerUniqueId()).map(SessionLoginInterceptor::stampOf).filter(stamp::equals).isPresent();
     }
 
     /**
@@ -214,7 +214,7 @@ public class ProviderLogins {
      */
     private boolean link(HttpServletRequest request, PendingAuthorization pending, SecurityOAuthUser login) {
         try {
-            return pending.linkTo().equals(request.getRemoteUser()) && userStores.get().findByCallerName(pending.linkTo())
+            return pending.linkTo().equals(request.getRemoteUser()) && userStores.get().findByCallerUniqueId(pending.linkTo())
                 .filter(pending::isStartedBy)
                 .filter(user -> linkWhileLoggedIn(request, user, pending.provider(), login.subject()))
                 .isPresent();
@@ -273,13 +273,14 @@ public class ProviderLogins {
      * after it started. Whoever knew the ID of the session before that login could have started it, to let that user work in an account which is not theirs.
      */
     private static boolean replacesLaterLogin(HttpServletRequest request, PendingAuthorization pending, Optional<SecurityUser> linked) {
-        var callerName = request.getRemoteUser();
-        return callerName != null && !pending.isStartedInEpochOf(request) && linked.filter(user -> user.getCallerName().equals(callerName)).isEmpty();
+        var callerUniqueId = request.getRemoteUser();
+        return callerUniqueId != null && !pending.isStartedInEpochOf(request)
+            && linked.filter(user -> user.getCallerUniqueId().equals(callerUniqueId)).isEmpty();
     }
 
     /**
      * Returns a new user for the given login, which is linked to no user yet, when the application lets it sign up. When a user has its email already, and the
-     * provider verified that email, the login waits until that user logs in in another way, see {@link PendingProviderLink}. It does not wait when the provider
+     * provider verified that email, the login waits until that user logs in another way, see {@link PendingProviderLink}. It does not wait when the provider
      * did not verify the email: anybody can give an account there the email of another person. Nor does it in a session of that user, which may be stolen. When
      * the store of the application hides the user who has the email, e.g. a blocked one, nobody is signed up. When another request signed up the user of this
      * login meanwhile, it returns that user.
@@ -292,7 +293,7 @@ public class ProviderLogins {
         var existing = userStores.findByEmail(login.email());
 
         if (existing.isPresent()) {
-            if (login.emailVerified() && !existing.get().getCallerName().equals(request.getRemoteUser())) {
+            if (login.emailVerified() && !existing.get().getCallerUniqueId().equals(request.getRemoteUser())) {
                 PendingProviderLink.start(request, provider, login, existing.get());
             }
 
@@ -320,9 +321,10 @@ public class ProviderLogins {
         }
 
         var email = user.map(SecurityUser::getEmail).orElse(login.email());
-        return tokenLinks.send(LinkKind.EMAIL_VERIFICATION, email, found -> user.filter(own -> own.getCallerName().equals(found.getCallerName())).isPresent())
-            ? SecurityProviderStatus.EMAIL_VERIFICATION_SENT
-            : SecurityProviderStatus.RATE_LIMITED;
+        return tokenLinks
+            .send(LinkKind.EMAIL_VERIFICATION, email, found -> user.filter(own -> own.getCallerUniqueId().equals(found.getCallerUniqueId())).isPresent())
+                ? SecurityProviderStatus.EMAIL_VERIFICATION_SENT
+                : SecurityProviderStatus.RATE_LIMITED;
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

@@ -45,7 +45,7 @@ public class Mfa {
 
     private static final Logger logger = Logger.getLogger(Mfa.class.getName());
 
-    private static final String USER_NOT_FOUND = "No user by caller name %s, so its login is refused. " + SessionLoginInterceptor.CALLER_NAME_HINT;
+    private static final String USER_NOT_FOUND = "No user by caller unique ID %s, so its login is refused. " + SessionLoginInterceptor.CALLER_UNIQUE_ID_HINT;
     private static final String SETUP_KEY = Mfa.class.getName() + ".SETUP";
     private static final String WRONG_PASSWORD_KEY = Mfa.class.getName() + ".WRONG_PASSWORD";
     private static final String URI_FORMAT = "otpauth://totp/%1$s:%2$s?secret=%3$s&issuer=%1$s&algorithm=SHA1&digits=" + Totp.DIGITS + "&period="
@@ -54,7 +54,7 @@ public class Mfa {
     private static final String ENCODED_SPACE = "%20";
     private static final Duration RECOVERY_CODE_MAX_AGE = Duration.ofDays(36_500);
     private static final long BEFORE_ANY_TIME_STEP = 0;
-    private static final String SECRET_NOT_RETURNED = "Right after SecurityUserStore#createTotpSecret, SecurityUserStore#findByCallerName must return a user"
+    private static final String SECRET_NOT_RETURNED = "Right after SecurityUserStore#createTotpSecret, SecurityUserStore#findByCallerUniqueId must return a user"
         + " whose SecurityUser#getTotpSecret returns the secret as it was given, but it did not. User: %s.";
 
     @Inject
@@ -70,17 +70,17 @@ public class Mfa {
     private RateLimits rateLimits;
 
     /**
-     * The secret which the session offers to the user with the given caller name, until a code confirms it, or the password or the MFA of the user changes: the
-     * given stamp is that of the user, see {@link SessionLoginInterceptor#stampOf(SecurityUser)}.
+     * The secret which the session offers to the user with the given caller unique ID, until a code confirms it, or the password or the MFA of the user
+     * changes: the given stamp is that of the user, see {@link SessionLoginInterceptor#stampOf(SecurityUser)}.
      */
-    private record Setup(String callerName, String stamp, String secret) implements Serializable {
+    private record Setup(String callerUniqueId, String stamp, String secret) implements Serializable {
 
         /**
-         * Returns the type and the caller name, without the secret, so that a log of it does not leak the secret.
+         * Returns the type and the caller unique ID, without the secret, so that a log of it does not leak the secret.
          */
         @Override
         public String toString() {
-            return Setup.class.getSimpleName() + "[" + callerName + "]";
+            return Setup.class.getSimpleName() + "[" + callerUniqueId + "]";
         }
 
     }
@@ -102,10 +102,10 @@ public class Mfa {
         }
 
         var verified = user.get();
-        var found = userStores.get().findByCallerName(verified.getCallerName());
+        var found = userStores.get().findByCallerUniqueId(verified.getCallerUniqueId());
 
         if (found.isEmpty()) {
-            logger.warning(() -> String.format(USER_NOT_FOUND, verified.getCallerName()));
+            logger.warning(() -> String.format(USER_NOT_FOUND, verified.getCallerUniqueId()));
             return Optional.empty();
         }
 
@@ -198,7 +198,7 @@ public class Mfa {
      * login, and returns empty.
      */
     private Optional<SecurityUser> findUser(HttpServletRequest request, PendingLogin pending) {
-        var user = userStores.get().findByCallerName(pending.callerName())
+        var user = userStores.get().findByCallerUniqueId(pending.callerUniqueId())
             .filter(
                 found -> pending.stamp().equals(SessionLoginInterceptor.stampOf(found)) && !UnverifiedLogin.refuses(request, found)
                     && !PendingLogin.refuses(found)
@@ -237,7 +237,7 @@ public class Mfa {
      * Returns whether the given code of the given user, who has MFA, is valid, and uses it up.
      */
     private boolean verify(HttpServletRequest request, SecurityUser user, String code) {
-        if (code == null || !rateLimits.allowsMfa(request, user.getCallerName())) {
+        if (code == null || !rateLimits.allowsMfa(request, user.getCallerUniqueId())) {
             return false;
         }
 
@@ -280,7 +280,7 @@ public class Mfa {
             secretKey(request);
             var secret = findSecret(request, user).orElseGet(() -> {
                 var generated = Totp.generateSecret();
-                request.getSession().setAttribute(SETUP_KEY, new Setup(user.getCallerName(), SessionLoginInterceptor.stampOf(user), generated));
+                request.getSession().setAttribute(SETUP_KEY, new Setup(user.getCallerUniqueId(), SessionLoginInterceptor.stampOf(user), generated));
                 return generated;
             });
             var issuer = encode(SecuritySettings.of(request.getServletContext()).getTotpIssuer(request));
@@ -336,7 +336,7 @@ public class Mfa {
         var user = found.get();
         var normalized = MfaCodes.normalize(code);
 
-        if (!rateLimits.allowsMfa(request, user.getCallerName()) || !MfaCodes.isTotp(normalized)) {
+        if (!rateLimits.allowsMfa(request, user.getCallerUniqueId()) || !MfaCodes.isTotp(normalized)) {
             return Optional.empty();
         }
 
@@ -347,7 +347,7 @@ public class Mfa {
         }
 
         var encrypted = TotpSecrets.encrypt(secretKey, secret.get());
-        SessionLoginInterceptor.prepareStamp(request, user, user.getPasswordHash(), encrypted);
+        SessionLoginInterceptor.prepareStamp(request, user.getPasswordHash(), encrypted);
 
         RememberMeStore.forget(tokenStore, user); // Also below: see PasswordChanger#changeAndForget.
 
@@ -356,7 +356,7 @@ public class Mfa {
         }
 
         try {
-            SessionLoginInterceptor.restamp(request, user, user.getPasswordHash(), encrypted);
+            SessionLoginInterceptor.restamp(request, user.getPasswordHash(), encrypted);
             var stored = findStored(userStores.get(), user, encrypted);
 
             if (!Objects.equals(stored.getPasswordHash(), user.getPasswordHash())) {
@@ -401,9 +401,9 @@ public class Mfa {
      * Deletes the secret of the given user, and gives the login of the session of the given request the new stamp.
      */
     private void deleteSecret(HttpServletRequest request, SecurityUser user) {
-        SessionLoginInterceptor.prepareStamp(request, user, user.getPasswordHash(), null);
+        SessionLoginInterceptor.prepareStamp(request, user.getPasswordHash(), null);
         userStores.get().deleteTotpSecret(user);
-        SessionLoginInterceptor.restamp(request, user, user.getPasswordHash(), null);
+        SessionLoginInterceptor.restamp(request, user.getPasswordHash(), null);
     }
 
     /**
@@ -512,14 +512,14 @@ public class Mfa {
      * @throws IllegalStateException When the user as stored now does not return that secret.
      */
     static SecurityUser findStored(SecurityUserStore<SecurityUser> userStore, SecurityUser user, String encrypted) {
-        return userStore.findByCallerName(user.getCallerName())
+        return userStore.findByCallerUniqueId(user.getCallerUniqueId())
             .filter(stored -> encrypted.equals(stored.getTotpSecret()))
             .orElseThrow(() -> new IllegalStateException(String.format(SECRET_NOT_RETURNED, user.getClass().getName())));
     }
 
     private static boolean isRecoveryCodeOf(SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String hash) {
         return tokenStore.find(hash, SecurityTokenType.RECOVERY_CODE)
-            .filter(token -> user.getCallerName().equals(token.getUser().getCallerName()))
+            .filter(token -> user.getCallerUniqueId().equals(token.getUser().getCallerUniqueId()))
             .isPresent();
     }
 
@@ -529,7 +529,7 @@ public class Mfa {
      */
     private static Optional<String> findSecret(HttpServletRequest request, SecurityUser user) {
         return Sessions.find(request, SETUP_KEY, Setup.class)
-            .filter(setup -> setup.callerName().equals(user.getCallerName()) && setup.stamp().equals(SessionLoginInterceptor.stampOf(user)))
+            .filter(setup -> setup.callerUniqueId().equals(user.getCallerUniqueId()) && setup.stamp().equals(SessionLoginInterceptor.stampOf(user)))
             .map(Setup::secret);
     }
 

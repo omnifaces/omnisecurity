@@ -30,7 +30,7 @@ import java.util.Set;
  * <td>{@code id}</td>
  * <td>any</td>
  * <td>primary key</td>
- * <td>{@link #getStableId()}; never reused</td>
+ * <td>{@link #getCallerUniqueId()}; never changed and never reused</td>
  * </tr>
  * <tr>
  * <td>{@code email}</td>
@@ -89,7 +89,7 @@ import java.util.Set;
  * change the other at once.
  * <p>
  * The groups of {@link #getCallerGroups()} typically come from a separate table with {@code user_id} and {@code group_name}, unique together. When
- * {@link #getCallerName()} is overridden, the column it returns must be not null and unique as well.
+ * {@link #getCallerUniqueId()} returns another column than {@code id}, that column must be not null and unique as well.
  * <p>
  * The recommended JPA entity implementations:
  *
@@ -117,7 +117,7 @@ import java.util.Set;
  *     private Set&lt;String&gt; callerGroups = new HashSet&lt;&gt;();
  *
  *     &#64;Override
- *     public String getStableId() {
+ *     public String getCallerUniqueId() {
  *         return String.valueOf(id);
  *     }
  *
@@ -180,43 +180,35 @@ import java.util.Set;
 public interface SecurityUser {
 
     /**
-     * Returns the name of the caller principal of this user, which is what {@code getRemoteUser()} returns after login. It must be unique. The default returns
-     * {@link #getEmail()}. Override it when the principal name must survive an email change. Then also override
-     * {@link SecurityUserStore#findByCallerName(String)} so that it finds this user by the returned name.
+     * Returns the unique ID of this user, e.g. the primary key. It never changes, and no other user ever gets it, also not after this user is deleted.
+     * OmniSecurity finds the logged-in user again by it, see {@link SecurityUserStore#findByCallerUniqueId(String)}. It is also the name of the caller
+     * principal, so {@code getRemoteUser()} returns it after login.
      * <p>
-     * When the name can be given to another user later, as an email can, also override {@link #getStableId()}, so that a session of this user does not go on as
-     * that other user.
+     * An email is unique as well, but it usually does not fit, because a user can change it, and another user can then get it:
+     * <ul>
+     * <li>When the ID of a user changes, every session of the user is logged out, with {@link SecurityConfig#refreshLoginOnUserChange()}.
+     * <li>When another user gets the ID, a session of the earlier user can go on as that other user. Only a different password hash or TOTP secret prevents it,
+     * and users who log in by a provider or a magic link may have neither.
+     * </ul>
+     * <p>
+     * When your application never lets a user change the email, and never gives the email of a deleted user to a new one, you can return {@link #getEmail()}
+     * here. Then let {@link SecurityUserStore#findByCallerUniqueId(String)} delegate to {@link SecurityUserStore#findByEmail(String)}.
      *
-     * @return The name of the caller principal of this user.
+     * @return The unique ID of this user, never {@code null} for a stored user.
      */
-    default String getCallerName() {
-        return getEmail();
-    }
-
-    /**
-     * Returns an ID which this user always keeps, and which no other user ever gets, also not after this user is deleted, e.g. the primary key. With
-     * {@link SecurityConfig#refreshLoginOnUserChange()}, a session compares it on each request, so that it does not go on as another user who got the
-     * {@link #getCallerName()} of this one, e.g. by signing up with an email which this user no longer has. Without it, only the password hash and the TOTP
-     * secret tell two such users apart, and users without a password, who log in by a provider or a magic link, have neither. So override it when
-     * {@link #getCallerName()} can be given to another user, as an email can. The default returns {@code null}.
-     *
-     * @return The ID of this user, or {@code null} when the caller name is never given to another user.
-     */
-    default String getStableId() {
-        return null;
-    }
+    String getCallerUniqueId();
 
     /**
      * Returns the groups of this user, which the container maps to roles.
      *
-     * @return The groups of this user.
+     * @return The groups of this user, empty when it has none, never {@code null}.
      */
     Set<String> getCallerGroups();
 
     /**
      * Returns the email of this user, by which it logs in.
      *
-     * @return The email of this user.
+     * @return The email of this user, never {@code null}.
      */
     String getEmail();
 
@@ -269,7 +261,7 @@ public interface SecurityUser {
      * the password, a magic link or a provider. The default returns {@code true}, because a new user must start somewhere. It has no effect on a user who has
      * MFA already, or who need not have it.
      * <p>
-     * The risk of that setup is that whoever has the password of such a user can link an authenticator app of their own. For most users, that ends once they
+     * The risk of that setup is that whoever knows the password of such a user can link an authenticator app of their own. For most users, that ends once they
      * set up MFA. It never ends for a user who does not, because the application verifies the user by itself, e.g. by a passkey, see
      * {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. So return {@code false} for such a user, e.g. {@code passkeys.isEmpty()}. A login
      * by password, magic link or provider then fails, which {@link SecurityAuthenticator#isMfaSetupRefused()} tells apart from a wrong password, and only the

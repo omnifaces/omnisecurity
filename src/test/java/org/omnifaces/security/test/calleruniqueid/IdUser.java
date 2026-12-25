@@ -10,19 +10,19 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.test.callername;
+package org.omnifaces.security.test.calleruniqueid;
 
 import java.util.Set;
 
 import org.omnifaces.security.SecurityUser;
 
 /**
- * A user whose caller name is its ID, not its email.
+ * A user whose caller unique ID is not its email.
  */
-public record NamedUser(String id, String email, String passwordHash) implements SecurityUser {
+public record IdUser(String id, String email, String passwordHash) implements SecurityUser {
 
     @Override
-    public String getCallerName() {
+    public String getCallerUniqueId() {
         return id;
     }
 

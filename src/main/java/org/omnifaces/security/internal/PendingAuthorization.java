@@ -31,7 +31,7 @@ import org.omnifaces.security.SecurityUser;
  * @param provider The name of the provider.
  * @param verifier The PKCE verifier.
  * @param rememberMe Whether the login lasts beyond the session.
- * @param linkTo The caller name of the logged-in user to link the login to, or {@code null} when it logs in.
+ * @param linkTo The caller unique ID of the logged-in user to link the login to, or {@code null} when it logs in.
  * @param stamp The stamp of that user, see {@link SessionLoginInterceptor#stampOf(SecurityUser)}, or {@code null} when it logs in.
  * @param returnURL The URL to return to after linking, or {@code null} when it logs in.
  * @param epoch The epoch of the session, see {@link Sessions#epochOf(HttpServletRequest)}, or {@code null} when it links.
@@ -57,7 +57,7 @@ record PendingAuthorization(String provider, String verifier, boolean rememberMe
      */
     static PendingAuthorization ofLink(String provider, SecurityUser user, String returnURL) {
         var stamp = SessionLoginInterceptor.stampOf(user);
-        return new PendingAuthorization(provider, Tokens.generate(), false, user.getCallerName(), stamp, returnURL, null, Instant.now().plus(MAX_AGE));
+        return new PendingAuthorization(provider, Tokens.generate(), false, user.getCallerUniqueId(), stamp, returnURL, null, Instant.now().plus(MAX_AGE));
     }
 
     /**

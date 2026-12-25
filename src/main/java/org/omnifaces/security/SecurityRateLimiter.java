@@ -32,7 +32,7 @@ public interface SecurityRateLimiter {
      * Counts an attempt for the given key, and returns whether it is within the given limit: at most {@code maxAttempts} attempts in a fixed window of the
      * given duration, which starts at the first attempt after the previous window. An attempt beyond the limit need not be counted.
      *
-     * @param key The key, e.g. {@code omnisecurity:client:203.0.113.7}. An email or caller name in it is hashed by unsalted SHA-256: pseudonymized, not
+     * @param key The key, e.g. {@code omnisecurity:client:203.0.113.7}. An email or caller unique ID in it is hashed by unsalted SHA-256: pseudonymized, not
      * anonymous, as whoever knows one can hash it too, so treat the keys as personal data. Each limit has keys of its own.
      * @param maxAttempts The most attempts within the window, at least 1 and at most 1,000.
      * @param window The duration of the window, at least 1 second and at most 1 day.

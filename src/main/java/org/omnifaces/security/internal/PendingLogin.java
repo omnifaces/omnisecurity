@@ -24,13 +24,13 @@ import org.omnifaces.security.SecurityUser;
 /**
  * A login whose first step, by password, magic link or provider, succeeded, and which waits in the session for its second step. Nobody is logged in by it.
  *
- * @param callerName The caller name of the user.
+ * @param callerUniqueId The caller unique ID of the user.
  * @param rememberMe Whether the login lasts beyond the session.
  * @param setup Whether the second step is to set up MFA, rather than to enter a code.
  * @param stamp The stamp of the user after the first step, see {@link SessionLoginInterceptor#stampOf(SecurityUser)}.
  * @param expires When the login no longer waits.
  */
-record PendingLogin(String callerName, boolean rememberMe, boolean setup, String stamp, Instant expires) implements Serializable {
+record PendingLogin(String callerUniqueId, boolean rememberMe, boolean setup, String stamp, Instant expires) implements Serializable {
 
     private static final String KEY = PendingLogin.class.getName();
     private static final String STARTED_KEY = KEY + ".STARTED";
@@ -42,7 +42,7 @@ record PendingLogin(String callerName, boolean rememberMe, boolean setup, String
      */
     static void start(HttpServletRequest request, SecurityUser user, boolean rememberMe, Duration maxAge) {
         var pending = new PendingLogin(
-            user.getCallerName(), rememberMe, needsSetup(user), SessionLoginInterceptor.stampOf(user), Instant.now().plus(maxAge)
+            user.getCallerUniqueId(), rememberMe, needsSetup(user), SessionLoginInterceptor.stampOf(user), Instant.now().plus(maxAge)
         );
         Sessions.createWithNewId(request, KEY, pending);
         request.setAttribute(STARTED_KEY, Boolean.TRUE);

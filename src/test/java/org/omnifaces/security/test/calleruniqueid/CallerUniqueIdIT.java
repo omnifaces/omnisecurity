@@ -10,13 +10,13 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.test.callername;
+package org.omnifaces.security.test.calleruniqueid;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.omnifaces.security.test.callername.NamedUserStore.EMAIL;
-import static org.omnifaces.security.test.callername.NamedUserStore.ID;
-import static org.omnifaces.security.test.callername.NamedUserStore.PASSWORD;
+import static org.omnifaces.security.test.calleruniqueid.IdUserStore.EMAIL;
+import static org.omnifaces.security.test.calleruniqueid.IdUserStore.ID;
+import static org.omnifaces.security.test.calleruniqueid.IdUserStore.PASSWORD;
 
 import java.util.Map;
 
@@ -28,18 +28,18 @@ import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 /**
- * A user whose {@code getCallerName()} differs from its email logs in by email, gets the caller name as principal, and is found back by it. Without a
+ * A user whose {@code getCallerUniqueId()} differs from its email logs in by email, gets the caller unique ID as principal, and is found back by it. Without a
  * {@code SecurityTokenStore}, a login with remember me fails before it logs in, and a remember me cookie does not log in.
  */
-public class CallerNameIT extends OmniSecurityIT {
+public class CallerUniqueIdIT extends OmniSecurityIT {
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        return createWebArchive(CallerNameIT.class);
+        return createWebArchive(CallerUniqueIdIT.class);
     }
 
     @Test
-    void loginByEmailGivesCallerNameAsPrincipal() {
+    void loginByEmailGivesCallerUniqueIdAsPrincipal() {
         assertEquals(AuthenticationStatus.SUCCESS.name(), post("login", Map.of("email", EMAIL, "password", PASSWORD)).body());
         assertEquals(ID + " " + EMAIL, get("whoami").body());
     }

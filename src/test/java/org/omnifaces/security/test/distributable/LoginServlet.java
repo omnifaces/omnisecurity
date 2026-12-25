@@ -32,7 +32,7 @@ import org.omnifaces.security.test.app.UserService;
 
 /**
  * {@code /create} creates the user of the {@code email} parameter, and a session. {@code /login} logs in once {@value #LOGINS} requests have that session, and
- * prints the outcome and the caller name.
+ * prints the outcome and the caller unique ID.
  */
 @WebServlet({ "/create", "/login" })
 public class LoginServlet extends HttpServlet {

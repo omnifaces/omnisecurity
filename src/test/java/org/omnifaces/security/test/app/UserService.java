@@ -47,6 +47,11 @@ public class UserService implements SecurityUserStore<User> {
     }
 
     @Override
+    public Optional<User> findByCallerUniqueId(String callerUniqueId) {
+        return findByEmail(SecurityUserStore.normalizeEmail(callerUniqueId));
+    }
+
+    @Override
     public Optional<User> findByEmail(String email) {
         return entityManager.createQuery("SELECT u FROM User u WHERE u.email = :email", User.class)
             .setParameter("email", email)

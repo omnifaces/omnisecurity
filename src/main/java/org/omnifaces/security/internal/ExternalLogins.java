@@ -111,7 +111,7 @@ public class ExternalLogins {
             }
         }
 
-        return linked.get().getCallerName().equals(user.getCallerName());
+        return linked.get().getCallerUniqueId().equals(user.getCallerUniqueId());
     }
 
     /**

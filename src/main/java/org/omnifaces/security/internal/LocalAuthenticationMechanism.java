@@ -157,7 +157,7 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
 
     private static AuthenticationStatus notifyContainerAboutLogin(HttpMessageContext context, Optional<SecurityUser> user) {
         return user.isPresent()
-            ? context.notifyContainerAboutLogin(new CallerPrincipal(user.get().getCallerName()), user.get().getCallerGroups())
+            ? context.notifyContainerAboutLogin(new CallerPrincipal(user.get().getCallerUniqueId()), user.get().getCallerGroups())
             : AuthenticationStatus.SEND_FAILURE;
     }
 

@@ -264,7 +264,7 @@ class ProviderLoginsTest {
 
     private static SecurityUser alice(String passwordHash) {
         return stub(SecurityUser.class, (method, args) -> switch (method) {
-            case "getCallerName" -> ALICE;
+            case "getCallerUniqueId" -> ALICE;
             case "getPasswordHash" -> passwordHash;
             case "isEmailVerified" -> true;
             default -> null;

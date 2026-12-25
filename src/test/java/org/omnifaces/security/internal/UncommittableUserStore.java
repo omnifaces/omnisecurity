@@ -24,6 +24,12 @@ import org.omnifaces.security.SecurityUserStore;
 class UncommittableUserStore implements SecurityUserStore<SecurityUser> {
 
     @Override
+    public Optional<SecurityUser> findByCallerUniqueId(String callerUniqueId) {
+        failToCommit();
+        return Optional.empty();
+    }
+
+    @Override
     public Optional<SecurityUser> findByEmail(String email) {
         failToCommit();
         return Optional.empty();

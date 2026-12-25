@@ -153,9 +153,9 @@ class ExternalLoginsTest {
         };
     }
 
-    private static SecurityUser user(String callerName) {
+    private static SecurityUser user(String callerUniqueId) {
         return Stubs.stub(SecurityUser.class, (method, args) -> switch (method) {
-            case "getCallerName" -> callerName;
+            case "getCallerUniqueId" -> callerUniqueId;
             default -> throw new UnsupportedOperationException(method);
         });
     }

@@ -19,35 +19,35 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
 import org.omnifaces.security.SecurityExternalLoginStore;
-import org.omnifaces.security.test.callername.NamedUser;
-import org.omnifaces.security.test.callername.NamedUserStore;
+import org.omnifaces.security.test.calleruniqueid.IdUser;
+import org.omnifaces.security.test.calleruniqueid.IdUserStore;
 
 /**
- * Links each login to the user whose caller name is its subject.
+ * Links each login to the user whose caller unique ID is its subject.
  */
 @ApplicationScoped
-public class NamedLoginStore implements SecurityExternalLoginStore<NamedUser> {
+public class IdLoginStore implements SecurityExternalLoginStore<IdUser> {
 
     @Inject
-    private NamedUserStore userStore;
+    private IdUserStore userStore;
 
     @Override
-    public Optional<NamedUser> findByExternalLogin(String provider, String subject) {
-        return userStore.findByCallerName(subject);
+    public Optional<IdUser> findByExternalLogin(String provider, String subject) {
+        return userStore.findByCallerUniqueId(subject);
     }
 
     @Override
-    public void linkExternalLogin(NamedUser user, String provider, String subject) {
+    public void linkExternalLogin(IdUser user, String provider, String subject) {
         throw new UnsupportedOperationException();
     }
 
     @Override
-    public List<String> findProviders(NamedUser user) {
+    public List<String> findProviders(IdUser user) {
         throw new UnsupportedOperationException();
     }
 
     @Override
-    public void unlinkExternalLogin(NamedUser user, String provider) {
+    public void unlinkExternalLogin(IdUser user, String provider) {
         throw new UnsupportedOperationException();
     }
 

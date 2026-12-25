@@ -36,7 +36,7 @@ import org.omnifaces.security.internal.SecuritySettings;
  * The {@code security} bean, for Faces pages, e.g.:
  *
  * <pre>
- * &lt;h:commandButton value="Login" action="#{security.login(loginForm.email, loginForm.password)}"&gt;
+ * &lt;h:commandButton value="Login" action="#{security.login(yourLoginBacking.email, yourLoginBacking.password)}"&gt;
  *     &lt;f:ajax execute="@form" render=":messages" /&gt;
  * &lt;/h:commandButton&gt;
  * &lt;h:commandButton value="Logout" action="#{security.logout}"&gt;

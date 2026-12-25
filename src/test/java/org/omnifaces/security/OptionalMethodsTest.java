@@ -33,6 +33,11 @@ class OptionalMethodsTest {
     private static final class User implements SecurityUser {
 
         @Override
+        public String getCallerUniqueId() {
+            return "1";
+        }
+
+        @Override
         public Set<String> getCallerGroups() {
             return Set.of();
         }
@@ -55,6 +60,11 @@ class OptionalMethodsTest {
     }
 
     private static class UserStore implements SecurityUserStore<User> {
+
+        @Override
+        public Optional<User> findByCallerUniqueId(String callerUniqueId) {
+            return Optional.empty();
+        }
 
         @Override
         public Optional<User> findByEmail(String email) {
@@ -120,8 +130,6 @@ class OptionalMethodsTest {
 
     @Test
     void userHasNoMfaAndNeedsNone() {
-        assertEquals(user.getEmail(), user.getCallerName());
-        assertNull(user.getStableId());
         assertNull(user.getTotpSecret());
         assertFalse(user.isMfaRequired());
         assertTrue(user.isMfaSetupAllowedAtLogin());

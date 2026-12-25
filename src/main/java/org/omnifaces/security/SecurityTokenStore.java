@@ -34,7 +34,7 @@ import java.util.Optional;
  * <pre>
  * &#64;ApplicationScoped
  * &#64;Transactional
- * public class TokenService implements SecurityTokenStore&lt;User&gt; {
+ * public class YourTokenService implements SecurityTokenStore&lt;User&gt; {
  *
  *     &#64;PersistenceContext
  *     private EntityManager entityManager;

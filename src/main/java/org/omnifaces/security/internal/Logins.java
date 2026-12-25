@@ -111,7 +111,7 @@ public class Logins {
      */
     public AuthenticationStatus loginVerifiedUser(SecurityUser user, boolean rememberMe) {
         var request = CurrentExchange.request();
-        return userStores.get().findByCallerName(user.getCallerName())
+        return userStores.get().findByCallerUniqueId(user.getCallerUniqueId())
             .filter(stored -> Objects.equals(stored.getPasswordHash(), user.getPasswordHash()) && !UnverifiedLogin.refuses(request, stored))
             .map(stored -> login(new VerifiedUserCredential(stored), rememberMe && !PendingLogin.needsSetup(stored)))
             .orElse(AuthenticationStatus.SEND_FAILURE);

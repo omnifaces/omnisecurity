@@ -14,8 +14,8 @@ package org.omnifaces.security.test.providernofaces;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.omnifaces.security.test.callername.NamedUserStore.EMAIL;
-import static org.omnifaces.security.test.callername.NamedUserStore.ID;
+import static org.omnifaces.security.test.calleruniqueid.IdUserStore.EMAIL;
+import static org.omnifaces.security.test.calleruniqueid.IdUserStore.ID;
 
 import java.util.Map;
 
@@ -24,7 +24,7 @@ import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
 import org.omnifaces.security.test.ProviderMock;
-import org.omnifaces.security.test.callername.NamedUserStore;
+import org.omnifaces.security.test.calleruniqueid.IdUserStore;
 
 /**
  * Login by a provider in an application without Faces, also on a server without Faces, and without {@code SecurityTokenStore} and {@code SecurityMailer}. The
@@ -34,7 +34,7 @@ public class ProviderNoFacesIT extends OmniSecurityIT {
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        return addPackage(createWebArchive(ProviderNoFacesIT.class), NamedUserStore.class.getPackage());
+        return addPackage(createWebArchive(ProviderNoFacesIT.class), IdUserStore.class.getPackage());
     }
 
     @Test

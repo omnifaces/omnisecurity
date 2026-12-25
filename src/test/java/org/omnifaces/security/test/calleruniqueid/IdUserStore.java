@@ -10,7 +10,7 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.test.callername;
+package org.omnifaces.security.test.calleruniqueid;
 
 import java.util.Map;
 import java.util.Optional;
@@ -24,43 +24,43 @@ import org.omnifaces.security.SecurityPasswords;
 import org.omnifaces.security.SecurityUserStore;
 
 /**
- * Keeps the {@link NamedUser}s in memory, by ID.
+ * Keeps the {@link IdUser}s in memory, by ID.
  */
 @ApplicationScoped
-public class NamedUserStore implements SecurityUserStore<NamedUser> {
+public class IdUserStore implements SecurityUserStore<IdUser> {
 
     public static final String ID = "user-1";
     public static final String EMAIL = "someone@example.com";
     public static final String PASSWORD = "secret";
 
-    private final Map<String, NamedUser> users = new ConcurrentHashMap<>();
+    private final Map<String, IdUser> users = new ConcurrentHashMap<>();
 
     void create(@Observes @Initialized(ApplicationScoped.class) Object event, SecurityPasswords passwords) {
-        users.put(ID, new NamedUser(ID, EMAIL, passwords.hash(PASSWORD)));
+        users.put(ID, new IdUser(ID, EMAIL, passwords.hash(PASSWORD)));
     }
 
     @Override
-    public Optional<NamedUser> findByCallerName(String callerName) {
-        return Optional.ofNullable(users.get(callerName));
+    public Optional<IdUser> findByCallerUniqueId(String callerUniqueId) {
+        return Optional.ofNullable(users.get(callerUniqueId));
     }
 
     @Override
-    public Optional<NamedUser> findByEmail(String email) {
+    public Optional<IdUser> findByEmail(String email) {
         return users.values().stream().filter(user -> user.email().equals(email)).findFirst();
     }
 
     @Override
-    public void updatePasswordHash(NamedUser user, String passwordHash) {
-        users.put(user.id(), new NamedUser(user.id(), user.email(), passwordHash));
+    public void updatePasswordHash(IdUser user, String passwordHash) {
+        users.put(user.id(), new IdUser(user.id(), user.email(), passwordHash));
     }
 
     @Override
-    public boolean replacePasswordHash(NamedUser user, String currentHash, String newHash) {
-        return users.replace(user.id(), new NamedUser(user.id(), user.email(), currentHash), new NamedUser(user.id(), user.email(), newHash));
+    public boolean replacePasswordHash(IdUser user, String currentHash, String newHash) {
+        return users.replace(user.id(), new IdUser(user.id(), user.email(), currentHash), new IdUser(user.id(), user.email(), newHash));
     }
 
     @Override
-    public boolean markEmailVerified(NamedUser user) {
+    public boolean markEmailVerified(IdUser user) {
         throw new UnsupportedOperationException();
     }
 

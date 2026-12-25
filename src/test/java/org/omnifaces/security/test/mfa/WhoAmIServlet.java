@@ -20,7 +20,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Prints the caller name, on pages which need login.
+ * Prints the caller unique ID, on pages which need login.
  */
 @WebServlet({ "/user/whoami", "/user/other" })
 public class WhoAmIServlet extends HttpServlet {

@@ -34,10 +34,15 @@ import java.util.Optional;
  * <pre>
  * &#64;ApplicationScoped
  * &#64;Transactional
- * public class UserService implements SecurityUserStore&lt;User&gt; {
+ * public class YourUserService implements SecurityUserStore&lt;User&gt; {
  *
  *     &#64;PersistenceContext
  *     private EntityManager entityManager;
+ *
+ *     &#64;Override
+ *     public Optional&lt;User&gt; findByCallerUniqueId(String callerUniqueId) {
+ *         return Optional.ofNullable(entityManager.find(User.class, Long.valueOf(callerUniqueId)));
+ *     }
  *
  *     &#64;Override
  *     public Optional&lt;User&gt; findByEmail(String email) {
@@ -117,20 +122,21 @@ import java.util.Optional;
 public interface SecurityUserStore<U extends SecurityUser> {
 
     /**
-     * Returns the user with the given caller name. OmniSecurity calls this to obtain the logged-in user, see {@link SecurityAuthenticator#getUser()}, with the
-     * name which {@link SecurityUser#getCallerName()} returned at login, and with {@link SecurityConfig#refreshLoginOnUserChange()} on every request of a
-     * logged-in session: keep it fast, by an index on the column of the caller name. When you cache it, every node of a cluster must see the cache changed,
-     * else a login after a password change fails on a node which still has the old user. The default returns {@link #findByEmail(String)} of the normalized
-     * name, matching the default of {@link SecurityUser#getCallerName()}. Override both or neither.
+     * Returns the user with the given unique ID: the one whose {@link SecurityUser#getCallerUniqueId()} returns it. OmniSecurity calls this to obtain the
+     * logged-in user, see {@link SecurityAuthenticator#getUser()}, and with {@link SecurityConfig#refreshLoginOnUserChange()} on every request of a logged-in
+     * session: keep it fast, by the primary key or an index on the column of the ID. When you cache it, every node of a cluster must see the cache changed,
+     * else a login after a password change fails on a node which still has the old user.
+     * <p>
+     * The ID never changes and is never given to another user, unlike an email, see {@link SecurityUser#getCallerUniqueId()}. Only when your application
+     * guarantees the same for the email, and {@link SecurityUser#getCallerUniqueId()} returns {@link SecurityUser#getEmail()}, let this return
+     * {@code findByEmail(SecurityUserStore.normalizeEmail(callerUniqueId))}.
      * <p>
      * See the tables recommended in {@link SecurityUser}.
      *
-     * @param callerName The caller name, see {@link SecurityUser#getCallerName()}.
-     * @return The user with the given caller name, if any.
+     * @param callerUniqueId The unique ID of the user, see {@link SecurityUser#getCallerUniqueId()}.
+     * @return The user with the given unique ID, if any.
      */
-    default Optional<U> findByCallerName(String callerName) {
-        return findByEmail(SecurityUserStore.normalizeEmail(callerName));
-    }
+    Optional<U> findByCallerUniqueId(String callerUniqueId);
 
     /**
      * Returns the user with the given email. It may normalize the email further, e.g. drop a {@code +tag} of the local part for the mail providers which ignore
@@ -176,7 +182,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
     /**
      * Changes the password hash of the given user, if it still is the given current one. OmniSecurity calls it after a password change by
      * {@link SecurityAuthenticator#changePassword(String, String)}, and during login, to replace an outdated hash. Both verify the password first, which takes
-     * a while: a password reset meanwhile must win. It must therefore compare and change the hash at once, e.g. by one
+     * a while: a password reset meanwhile must win. It must therefore change the hash only when it still is the current one, in a single
      * {@code UPDATE ... WHERE password_hash = :currentHash} as in the example above, and return whether that changed a row. Then refresh the user in the
      * {@code EntityManager}, which may live longer than one call of the store.
      * <p>
@@ -216,9 +222,9 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * Gives the given user, who has no secret yet, the secret which it shares with its authenticator app, and the last used time step, see
      * {@link #updateTotpTimeStep(SecurityUser, long)}. OmniSecurity calls it when the user turns MFA on. It must check and store the secret at once, e.g. by an
      * {@code UPDATE ... WHERE totp_secret IS NULL} as in the example above, so that one of two calls at the same time stores its secret, and return whether it
-     * did. From then on, also within the same request, {@link #findByCallerName(String)} must return a user with this secret, else turning MFA on fails: when
-     * an {@code EntityManager} lives longer than one call of the store, refresh the user in it. The default throws {@link UnsupportedOperationException}: an
-     * application which offers MFA must override it, {@link #deleteTotpSecret(SecurityUser)}, {@link #updateTotpTimeStep(SecurityUser, long)} and
+     * did. From then on, also within the same request, {@link #findByCallerUniqueId(String)} must return a user with this secret, else turning MFA on fails:
+     * when an {@code EntityManager} lives longer than one call of the store, refresh the user in it. The default throws {@link UnsupportedOperationException}:
+     * an application which offers MFA must override it, {@link #deleteTotpSecret(SecurityUser)}, {@link #updateTotpTimeStep(SecurityUser, long)} and
      * {@link SecurityUser#getTotpSecret()}.
      * <p>
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
@@ -236,7 +242,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
 
     /**
      * Changes the last used time step of the given user, if it is lower than the given one. A code of an authenticator app is accepted only when this changed
-     * it, so a code works once, also when it is sent twice at the same time. It must therefore compare and change the time step at once, e.g. by one
+     * it, so a code works once, also when it is sent twice at the same time. It must therefore change the time step only when it is lower, in a single
      * {@code UPDATE ... WHERE totp_time_step < :timeStep} as in the example above, and return whether that changed a row. OmniSecurity also calls it right
      * before {@link #createTotpSecret(SecurityUser, String, long)}, with time step 0, which changes nothing: so MFA cannot be turned on without it. The default
      * throws {@link UnsupportedOperationException}.

@@ -20,7 +20,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Prints the caller name, and whether the caller has role {@link TestUsers#ROLE}, on a page which needs login.
+ * Prints the caller unique ID, and whether the caller has role {@link TestUsers#ROLE}, on a page which needs login.
  */
 @WebServlet("/user/whoami")
 public class WhoAmIServlet extends HttpServlet {

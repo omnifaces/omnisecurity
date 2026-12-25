@@ -22,7 +22,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.test.app.UserService;
 
 /**
- * Prints the caller name and whether the caller has the group of the test users as role.
+ * Prints the caller unique ID and whether the caller has the group of the test users as role.
  */
 @WebServlet({ "/user/whoami", "/user/home" })
 public class WhoAmIServlet extends HttpServlet {

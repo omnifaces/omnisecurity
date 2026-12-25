@@ -71,6 +71,7 @@ import org.omnifaces.security.SecurityUserStore;
 class CredentialChangeTest {
 
     private static final String EMAIL = "Alice@example.com";
+    private static final String CALLER_UNIQUE_ID = "1";
     private static final String OLD = "old";
     private static final String NEW = "new";
     private static final String TOKEN = "token";
@@ -146,15 +147,11 @@ class CredentialChangeTest {
     private static class ConfigWithSlidingRememberMe {
     }
 
-    private record User(String email, String passwordHash, boolean emailVerified, String totpSecret, String stableId) implements SecurityUser {
-
-        User(String email, String passwordHash, boolean emailVerified, String totpSecret) {
-            this(email, passwordHash, emailVerified, totpSecret, "1");
-        }
+    private record User(String email, String passwordHash, boolean emailVerified, String totpSecret) implements SecurityUser {
 
         @Override
-        public String getStableId() {
-            return stableId;
+        public String getCallerUniqueId() {
+            return CALLER_UNIQUE_ID;
         }
 
         @Override
@@ -196,6 +193,11 @@ class CredentialChangeTest {
 
         void reset(String passwordHash) {
             user = new User(user.email(), passwordHash, user.emailVerified(), user.totpSecret());
+        }
+
+        @Override
+        public Optional<SecurityUser> findByCallerUniqueId(String callerUniqueId) {
+            return CALLER_UNIQUE_ID.equals(callerUniqueId) && !hidden ? Optional.of(user) : Optional.empty();
         }
 
         @Override
@@ -366,11 +368,6 @@ class CredentialChangeTest {
     @AfterEach
     void tearDown() {
         settings.unregister();
-    }
-
-    @Test
-    void userWhoseStoredEmailHasUpperCaseIsFoundByDefaultCallerName() {
-        assertEquals(Optional.of(users.user), users.findByCallerName(users.user.getCallerName()));
     }
 
     @Test
@@ -606,12 +603,10 @@ class CredentialChangeTest {
     }
 
     @Test
-    void sessionDoesNotGoOnAsOtherUserWithSameCallerNameAndNoPassword() {
-        users.user = new User(EMAIL, null, true, null, "1");
+    void sessionGoesOnWhenEmailChanges() {
         logInSession();
-        assertNotNull(findCurrent(users));
-        users.user = new User(EMAIL, null, true, null, "2");
-        assertNull(findCurrent(users));
+        users.user = new User("other@example.com", users.user.passwordHash(), true, null);
+        assertEquals(users.user, findCurrent(users));
     }
 
     @Test
@@ -1077,7 +1072,7 @@ class CredentialChangeTest {
     }
 
     private String generate() {
-        return rememberMeStore.generateLoginToken(new CallerPrincipal(users.user.getCallerName()), Set.of());
+        return rememberMeStore.generateLoginToken(new CallerPrincipal(users.user.getCallerUniqueId()), Set.of());
     }
 
     private Optional<SecurityUser> validate(String token) {
@@ -1094,7 +1089,7 @@ class CredentialChangeTest {
         SessionLoginInterceptor.markBySession(request);
         var stamp = SessionLoginInterceptor.stampOf(users.user);
         sessionAttributes.put(
-            SessionLoginInterceptor.class.getName(), new SessionLoginInterceptor.Login(users.user.getCallerName(), Set.of(), stamp, null, false)
+            SessionLoginInterceptor.class.getName(), new SessionLoginInterceptor.Login(users.user.getCallerUniqueId(), Set.of(), stamp, null, false)
         );
     }
 
@@ -1106,7 +1101,7 @@ class CredentialChangeTest {
     }
 
     private SecurityUser findCurrent(SecurityUserStore<SecurityUser> store) {
-        return SessionLoginInterceptor.findCurrent(store, request, users.user.getCallerName());
+        return SessionLoginInterceptor.findCurrent(store, request, users.user.getCallerUniqueId());
     }
 
     @SuppressWarnings("unchecked")

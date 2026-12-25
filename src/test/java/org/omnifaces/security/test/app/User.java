@@ -70,8 +70,8 @@ public class User implements SecurityUser {
     }
 
     @Override
-    public String getStableId() {
-        return String.valueOf(id);
+    public String getCallerUniqueId() {
+        return email;
     }
 
     @Override

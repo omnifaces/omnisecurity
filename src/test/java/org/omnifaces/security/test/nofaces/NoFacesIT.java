@@ -13,9 +13,9 @@
 package org.omnifaces.security.test.nofaces;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.omnifaces.security.test.callername.NamedUserStore.EMAIL;
-import static org.omnifaces.security.test.callername.NamedUserStore.ID;
-import static org.omnifaces.security.test.callername.NamedUserStore.PASSWORD;
+import static org.omnifaces.security.test.calleruniqueid.IdUserStore.EMAIL;
+import static org.omnifaces.security.test.calleruniqueid.IdUserStore.ID;
+import static org.omnifaces.security.test.calleruniqueid.IdUserStore.PASSWORD;
 
 import java.util.Map;
 
@@ -24,7 +24,7 @@ import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.omnifaces.security.test.OmniSecurityIT;
-import org.omnifaces.security.test.callername.NamedUserStore;
+import org.omnifaces.security.test.calleruniqueid.IdUserStore;
 
 /**
  * An application without Faces deploys, has no {@code security} bean, evaluates the EL of its login page by CDI, and redirects after login and logout by
@@ -41,7 +41,7 @@ public class NoFacesIT extends OmniSecurityIT {
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        return addPackage(createWebArchive(NoFacesIT.class), NamedUserStore.class.getPackage());
+        return addPackage(createWebArchive(NoFacesIT.class), IdUserStore.class.getPackage());
     }
 
     @Test

@@ -116,15 +116,16 @@ public class RateLimits {
     }
 
     /**
-     * Counts a code of the user with the given caller name in the given request, and returns whether {@link SecurityConfig#mfaRateLimit()} lets it through.
+     * Counts a code of the user with the given caller unique ID in the given request, and returns whether {@link SecurityConfig#mfaRateLimit()} lets it
+     * through.
      *
      * @param request The request with the code.
-     * @param callerName The caller name of the user.
+     * @param callerUniqueId The caller unique ID of the user.
      * @return Whether {@link SecurityConfig#mfaRateLimit()} lets it through.
      * @throws AmbiguousResolutionException When the application has more than one {@link SecurityRateLimiter}.
      */
-    boolean allowsMfa(HttpServletRequest request, String callerName) {
-        return allows(request, SecuritySettings.of(request.getServletContext()).getMfaRateLimit(), MFA + Tokens.hash(callerName));
+    boolean allowsMfa(HttpServletRequest request, String callerUniqueId) {
+        return allows(request, SecuritySettings.of(request.getServletContext()).getMfaRateLimit(), MFA + Tokens.hash(callerUniqueId));
     }
 
     /**

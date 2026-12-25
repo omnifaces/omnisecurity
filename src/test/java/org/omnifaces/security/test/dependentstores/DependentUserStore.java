@@ -32,6 +32,11 @@ public class DependentUserStore implements SecurityUserStore<SecurityUser> {
     }
 
     @Override
+    public Optional<SecurityUser> findByCallerUniqueId(String callerUniqueId) {
+        return Optional.empty();
+    }
+
+    @Override
     public Optional<SecurityUser> findByEmail(String email) {
         return Optional.empty();
     }

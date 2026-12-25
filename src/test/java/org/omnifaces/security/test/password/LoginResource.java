@@ -29,7 +29,7 @@ import jakarta.ws.rs.core.Response.Status;
 import org.omnifaces.security.SecurityAuthenticator;
 
 /**
- * Logs in by password and out over Jakarta REST, and prints the caller name on the protected {@code /api/me}.
+ * Logs in by password and out over Jakarta REST, and prints the caller unique ID on the protected {@code /api/me}.
  */
 @Path("")
 @RequestScoped

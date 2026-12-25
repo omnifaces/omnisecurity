@@ -25,7 +25,7 @@ public enum SecurityProviderStatus {
     RATE_LIMITED,
 
     /**
-     * No user is linked to the login. When a user has the email of the login, the provider verified that email, and the user logs in in another way within 10
+     * No user is linked to the login. When a user has the email of the login, the provider verified that email, and the user logs in another way within 10
      * minutes in the same session, then {@link SecurityAuthenticator#getProviderLink()} offers to link it.
      */
     NOT_LINKED,

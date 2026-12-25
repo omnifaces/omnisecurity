@@ -54,7 +54,7 @@ class RememberMeStoreTest {
     private static final Duration CLOCK_DIFFERENCE = Duration.ofSeconds(5);
 
     private final SecurityUser user = stub(SecurityUser.class, (method, args) -> switch (method) {
-        case "getCallerName" -> "alice";
+        case "getCallerUniqueId" -> "alice";
         default -> throw new UnsupportedOperationException(method);
     });
     private final List<String> calls = new ArrayList<>();

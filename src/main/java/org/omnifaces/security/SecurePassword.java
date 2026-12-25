@@ -169,7 +169,7 @@ public @interface SecurePassword {
      *
      * <pre>
      * &#64;SecurePassword.Context(words = { "email", "name" })
-     * public class SignUpForm {
+     * public class YourSignUpForm {
      *
      *     &#64;NotNull
      *     &#64;Email

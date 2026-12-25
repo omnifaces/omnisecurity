@@ -24,7 +24,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.SecurityAuthenticator;
 
 /**
- * Logs in by the given email while the {@link TestHandler} routes it to the {@link TestMechanism}, and prints the outcome and the caller name, unless the
+ * Logs in by the given email while the {@link TestHandler} routes it to the {@link TestMechanism}, and prints the outcome and the caller unique ID, unless the
  * mechanism wrote the response.
  */
 @WebServlet("/login")

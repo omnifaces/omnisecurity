@@ -149,18 +149,18 @@ public @interface SecurityConfig {
     int passwordHashIterations() default 600_000;
 
     /**
-     * Returns whether every request of a logged-in session finds the user again, by {@link SecurityUserStore#findByCallerName(String)}. It must be {@code true}
-     * or {@code false}.
+     * Returns whether every request of a logged-in session finds the user again, by {@link SecurityUserStore#findByCallerUniqueId(String)}. It must be
+     * {@code true} or {@code false}.
      * <p>
      * When {@code true}, the default, a change of the groups of a user applies from the next request of each of its sessions, and a session is logged out on
-     * its next request when its user is gone, is another one by {@link SecurityUser#getStableId()}, has another password hash or MFA secret, has an email which
-     * is no longer verified while {@link #emailVerificationRequired()}, or must have MFA and has none; that last reason does not apply to a login by
+     * its next request when its user is gone, has another password hash or MFA secret, has an email which is no longer verified while
+     * {@link #emailVerificationRequired()}, or must have MFA and has none; that last reason does not apply to a login by
      * {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. So a password change or reset logs out the other sessions of the user. That costs
-     * one lookup per request of a logged-in session, so keep the column of the caller name indexed; when the application caches the lookup, use a cache which
-     * every node sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password change
-     * until then. The password hash changes also when a login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the user
-     * are then logged out as well. The caller name changes with the email by default, see {@link SecurityUser#getCallerName()}: every session of the user, its
-     * own included, is then logged out.
+     * one lookup per request of a logged-in session, so keep the column of the caller unique ID indexed; when the application caches the lookup, use a cache
+     * which every node sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password
+     * change until then. The password hash changes also when a login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the
+     * user are then logged out as well. A change of the caller unique ID logs out every session of the user, its own included, see
+     * {@link SecurityUser#getCallerUniqueId()}.
      * <p>
      * When {@code false}, a session keeps the groups of its login until it is logged out or expires, and checks none of these.
      * <p>
@@ -508,8 +508,8 @@ public @interface SecurityConfig {
      * <pre>
      * &lt;h:form&gt;
      *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
-     *     &lt;h:inputSecret value="#{resetForm.password}" required="true" /&gt;
-     *     &lt;h:commandButton value="Reset" action="#{security.resetPassword(param.token, resetForm.password)}"&gt;
+     *     &lt;h:inputSecret value="#{yourResetPasswordBacking.password}" required="true" /&gt;
+     *     &lt;h:commandButton value="Reset" action="#{security.resetPassword(param.token, yourResetPasswordBacking.password)}"&gt;
      *         &lt;f:ajax execute="@form" render=":messages" /&gt;
      *     &lt;/h:commandButton&gt;
      * &lt;/h:form&gt;
