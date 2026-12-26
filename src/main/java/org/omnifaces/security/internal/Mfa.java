@@ -175,16 +175,6 @@ public class Mfa {
     }
 
     /**
-     * Returns whether a login of the given user needs a second step.
-     *
-     * @param user The user.
-     * @return Whether a login of the given user needs a second step.
-     */
-    public boolean isNeeded(SecurityUser user) {
-        return PendingLogin.isNeeded(user);
-    }
-
-    /**
      * Forgets the login which waits in the session of the given request, if any.
      *
      * @param request The request.

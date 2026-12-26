@@ -27,8 +27,6 @@ public final class Caching {
 
     private static final String CACHE_CONTROL = "Cache-Control";
     private static final String NO_STORE = "no-store";
-    private static final String PROJECT_STAGE = "jakarta.faces.PROJECT_STAGE";
-    private static final String DEVELOPMENT = "Development";
     private static final String TOO_LATE = "The response of %s is committed already, so it cannot get Cache-Control: no-store any more, and the browser may keep a"
         + " copy of the secret in it. Get the secret before the response is written, or set that header earlier, e.g. by the CacheControlFilter of OmniFaces.";
 
@@ -54,13 +52,7 @@ public final class Caching {
             return;
         }
 
-        var tooLate = String.format(TOO_LATE, request.getServletPath());
-
-        if (DEVELOPMENT.equals(request.getServletContext().getInitParameter(PROJECT_STAGE))) {
-            throw new IllegalStateException(tooLate);
-        }
-
-        logger.warning(tooLate);
+        Mistakes.report(request.getServletContext(), logger, String.format(TOO_LATE, request.getServletPath()));
     }
 
     private static boolean isForbidden(HttpServletResponse response) {

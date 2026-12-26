@@ -232,7 +232,7 @@ public interface SecurityUser {
     /**
      * Returns the TOTP (time-based one-time password) secret, which this user shares with its authenticator app, as
      * {@link SecurityUserStore#createTotpSecret(SecurityUser, String, long)} got it. When it is not {@code null}, the user has MFA: a login by password, by
-     * magic link, or by a provider also needs a code, see {@link SecurityAuthenticator#loginByCode(String)}. The default returns {@code null}.
+     * link, or by a provider also needs a code, see {@link SecurityAuthenticator#loginByCode(String)}. The default returns {@code null}.
      * <p>
      * The secret is encrypted with {@link SecurityConfig#totpSecretKey()}. Return it as it was stored.
      *
@@ -244,8 +244,8 @@ public interface SecurityUser {
 
     /**
      * Returns whether this user must have MFA, e.g. {@code true} for every user, or {@code getCallerGroups().contains("ADMIN")} for administrators only. Such a
-     * user who has none yet is logged in by password, magic link or provider only after setting it up, see {@link SecurityAuthenticator#isMfaSetupPending()}
-     * and {@link #isMfaSetupAllowedAtLogin()}, and only when its email is verified. Its remember me cookie no longer logs in, and with
+     * user who has none yet is logged in by password, link or provider only after setting it up, see {@link SecurityAuthenticator#isMfaSetupPending()} and
+     * {@link #isMfaSetupAllowedAtLogin()}, and only when its email is verified. Its remember me cookie no longer logs in, and with
      * {@link SecurityConfig#refreshLoginOnUserChange()}, its sessions are logged out on their next request, except a session of
      * {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. Do not return {@code false} because the application verifies this user by itself,
      * e.g. by a passkey: a login by password would then need no second step either. The default returns {@code false}.
@@ -258,14 +258,14 @@ public interface SecurityUser {
 
     /**
      * Returns whether this user, who must have MFA by {@link #isMfaRequired()} but has none yet, may set it up while logging in, with only the first step done:
-     * the password, a magic link or a provider. The default returns {@code true}, because a new user must start somewhere. It has no effect on a user who has
-     * MFA already, or who need not have it.
+     * the password, a link or a provider. The default returns {@code true}, because a new user must start somewhere. It has no effect on a user who has MFA
+     * already, or who need not have it.
      * <p>
      * The risk of that setup is that whoever knows the password of such a user can link an authenticator app of their own. For most users, that ends once they
      * set up MFA. It never ends for a user who does not, because the application verifies the user by itself, e.g. by a passkey, see
      * {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. So return {@code false} for such a user, e.g. {@code passkeys.isEmpty()}. A login
-     * by password, magic link or provider then fails, which {@link SecurityAuthenticator#isMfaSetupRefused()} tells apart from a wrong password, and only the
-     * check of the application logs the user in. Once logged in, the user can still turn MFA on by {@link SecurityAuthenticator#enableMfa(String, String)}.
+     * by password, link or provider then fails, which {@link SecurityAuthenticator#isMfaSetupRefused()} tells apart from a wrong password, and only the check
+     * of the application logs the user in. Once logged in, the user can still turn MFA on by {@link SecurityAuthenticator#enableMfa(String, String)}.
      * <p>
      * OmniSecurity calls it outside the transaction of the {@link SecurityUserStore}, so what it reads must be loaded already: with JPA, make such a collection
      * eager.

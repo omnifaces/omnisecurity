@@ -160,6 +160,7 @@ public final class SecuritySettings {
     private record LinkExpressions(Expression page, Expression maxAge, String defaultMaxAge, Expression login) {
     }
 
+    private final ServletContext servletContext;
     private final ClassLoader classLoader;
     private final SecurityConfig config;
     private final boolean hasProviders;
@@ -169,7 +170,8 @@ public final class SecuritySettings {
     private volatile Expressions expressions;
     private boolean resolving;
 
-    private SecuritySettings(SecurityConfig config) {
+    private SecuritySettings(ServletContext servletContext, SecurityConfig config) {
+        this.servletContext = servletContext;
         this.classLoader = Thread.currentThread().getContextClassLoader();
         this.config = config == null ? DEFAULTS : config;
         this.hasProviders = this.config.oauthProviders().length > 0;
@@ -181,7 +183,7 @@ public final class SecuritySettings {
      * @throws IllegalStateException When another web application already registered settings with the current context classloader.
      */
     static SecuritySettings register(ServletContext servletContext, SecurityConfig config) {
-        var settings = new SecuritySettings(config);
+        var settings = new SecuritySettings(servletContext, config);
 
         if (BY_CLASS_LOADER.putIfAbsent(settings.classLoader, settings) != null) {
             throw new IllegalStateException(SHARED_CLASS_LOADER);
@@ -224,6 +226,13 @@ public final class SecuritySettings {
         }
 
         return settings;
+    }
+
+    /**
+     * Returns the servlet context of the web application.
+     */
+    ServletContext getServletContext() {
+        return servletContext;
     }
 
     private Expressions parse(Function<String, Object> el) {

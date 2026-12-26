@@ -46,6 +46,7 @@ import org.omnifaces.security.internal.SecuritySettings;
 import org.omnifaces.security.internal.SignUps;
 import org.omnifaces.security.internal.TokenLinks;
 import org.omnifaces.security.internal.TokenStores;
+import org.omnifaces.security.internal.Transactions;
 import org.omnifaces.security.internal.UnverifiedLogin;
 import org.omnifaces.security.internal.UserStores;
 
@@ -58,6 +59,10 @@ import org.omnifaces.security.internal.UserStores;
  * {@link #sendMagicLink(String)}, {@link #getMagicLinkUser(String)}, the email verification and password reset methods, unless they log in,
  * {@link #forgetRememberMe(SecurityUser)} and {@link #revokeLogins(SecurityUser)} need no request. Faces pages use the {@code security} bean instead, see
  * {@link SecurityFacade}.
+ * <p>
+ * Do not call it within a transaction of the application: the stores must commit by themselves. A method which signs up, logs in, sends a link or changes a
+ * user, except {@link #forgetRememberMe(SecurityUser)}, throws {@link IllegalStateException} within a JTA transaction when the Faces project stage is
+ * {@code Development}, by its context parameter in {@code web.xml}, and logs a warning in any other stage.
  */
 @ApplicationScoped
 public class SecurityAuthenticator {
@@ -116,7 +121,9 @@ public class SecurityAuthenticator {
      * a blocked one, no mail is sent.
      *
      * <pre>
-     * authenticator.signUp(form.getEmail(), form.getPassword(), (email, passwordHash) -&gt; yourUserService.create(email, passwordHash, form.getName()));
+     * authenticator.signUp(
+     *     form.getEmail(), form.getPassword(), (normalizedEmail, passwordHash) -&gt; yourUserService.create(normalizedEmail, passwordHash, form.getName())
+     * );
      * </pre>
      * <p>
      * Show the same response whenever it returns {@code true}: it does not tell whether the email is registered. It hashes the password also when the email is
@@ -145,6 +152,7 @@ public class SecurityAuthenticator {
      * @throws RuntimeException When the creator throws it, and the email is not in use afterwards.
      */
     public boolean signUp(String email, String password, SecurityUserCreator creator) {
+        Transactions.refuse();
         return signUps.signUp(email, password, creator);
     }
 
@@ -173,6 +181,8 @@ public class SecurityAuthenticator {
      * request.
      */
     public AuthenticationStatus login(String email, String password, boolean rememberMe) {
+        Transactions.refuse();
+
         if (rememberMe) {
             tokenStores.require();
         }
@@ -299,6 +309,7 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When no user is logged in, or when the current thread handles no request.
      */
     public boolean changePassword(String currentPassword, String newPassword) {
+        Transactions.refuse();
         PasswordRules.requireNew(newPassword);
         var user = requireUser(NOT_LOGGED_IN);
         return currentPassword != null && passwordChanger.change(CurrentExchange.request(), user, currentPassword, newPassword);
@@ -330,21 +341,27 @@ public class SecurityAuthenticator {
      * @param user The user.
      */
     public void revokeLogins(SecurityUser user) {
+        Transactions.refuse();
         tokenStores.find().ifPresent(tokenStore -> PasswordChanger.forgetLogins(tokenStore, user, true));
     }
 
     /**
-     * Uses the given token of a link of the given kind: logs in by it when {@link TokenLinks#logsIn(LinkKind)} and its user needs no MFA, else only verifies
-     * it, and logs out a caller whose password it reset. A token which is not valid, or a use which {@link SecurityConfig#clientRateLimit()} refuses, leaves a
-     * login alone, unless the same link is used up at the same time. When a mechanism of the application wrote the response, it completes the Faces response,
-     * and returns {@code false}.
+     * Uses the given token of a link of the given kind: logs in by it when {@link TokenLinks#logsIn(LinkKind)}, else only verifies it, and logs out a caller
+     * whose password it reset. A caller who verifies its own email stays logged in as it is. It returns {@code true} also when the token is used without login,
+     * see {@link #isUsed(LinkKind)}. A token which is not valid, or a use which {@link SecurityConfig#clientRateLimit()} refuses, leaves a login alone, unless
+     * the same link is used up at the same time. When a mechanism of the application wrote the response, it completes the Faces response, and returns
+     * {@code false}.
      */
     private boolean use(LinkKind kind, String token, String password) {
+        Transactions.refuse();
+
         if (!rateLimits.allowsLinkUse()) {
             return false;
         }
 
-        if (!tokenLinks.logsIn(kind) || tokenLinks.find(kind, token).filter(mfa::isNeeded).isPresent()) {
+        if (
+            !tokenLinks.logsIn(kind) || kind == LinkKind.EMAIL_VERIFICATION && tokenLinks.find(kind, token).filter(SecurityAuthenticator::isCaller).isPresent()
+        ) {
             var user = tokenLinks.verify(kind, token, password);
             user.filter(found -> kind == LinkKind.PASSWORD_RESET && isCaller(found)).ifPresent(found -> logout());
             return user.isPresent();
@@ -358,9 +375,19 @@ public class SecurityAuthenticator {
 
         if (status == AuthenticationStatus.SEND_CONTINUE) {
             Redirects.completeFacesResponse();
+            return false;
         }
 
-        return status == AuthenticationStatus.SUCCESS;
+        return status == AuthenticationStatus.SUCCESS || isUsed(kind);
+    }
+
+    /**
+     * Returns whether the login by a link of the given kind, which did not succeed in the current request, used the link nevertheless: the login waits for its
+     * second step, its user may not set up MFA at login, or the password is reset but the setup of MFA needs a verified email.
+     */
+    private boolean isUsed(LinkKind kind) {
+        var request = CurrentExchange.request();
+        return mfa.isStarted(request) || mfa.isSetupRefused(request) || kind == LinkKind.PASSWORD_RESET && UnverifiedLogin.isMarked();
     }
 
     /**
@@ -378,6 +405,7 @@ public class SecurityAuthenticator {
      * one {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
     public boolean sendEmailVerification(String email) {
+        Transactions.refuse();
         return tokenLinks.send(LinkKind.EMAIL_VERIFICATION, email);
     }
 
@@ -400,14 +428,15 @@ public class SecurityAuthenticator {
      * fails, or the server answers with status 500.
      * <p>
      * By default, it neither logs in nor logs out: whoever signed up chose the password, so the link only proves that the user controls the email. With
-     * {@link SecurityConfig#emailVerificationAutoLogin()}, it also logs in, as {@link #loginByMagicLink(String)} does, unless the user has MFA or must have it;
-     * that setting explains why it is discouraged.
+     * {@link SecurityConfig#emailVerificationAutoLogin()}, it also logs in, as {@link #loginByMagicLink(String)} does, the second step included, unless the
+     * user is logged in already; that setting explains why it is discouraged.
      *
      * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#emailVerificationPage()}.
-     * @return Whether the email is verified, and with {@link SecurityConfig#emailVerificationAutoLogin()} also logged in; {@code false} when the token is
-     * unknown, used or expired, or sent to an earlier email of the user, when {@link SecurityConfig#clientRateLimit()} refuses it, and when a mechanism of the
-     * application wrote the response.
+     * @return Whether the email is verified, and with {@link SecurityConfig#emailVerificationAutoLogin()} also logged in, or waiting for the second step, see
+     * {@link #isMfaPending()} and {@link #isMfaSetupPending()}, or refused by {@link #isMfaSetupRefused()}; {@code false} when the token is unknown, used or
+     * expired, or sent to an earlier email of the user, when {@link SecurityConfig#clientRateLimit()} refuses it, and when a mechanism of the application wrote
+     * the response.
      * @throws IllegalStateException When {@link SecurityConfig#emailVerificationAutoLogin()} is invalid, or the current thread is no thread of the application;
      * with {@link SecurityConfig#emailVerificationAutoLogin()}, also when the current thread handles no request.
      */
@@ -429,6 +458,7 @@ public class SecurityAuthenticator {
      * {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
     public boolean sendPasswordReset(String email) {
+        Transactions.refuse();
         return tokenLinks.send(LinkKind.PASSWORD_RESET, email);
     }
 
@@ -455,7 +485,7 @@ public class SecurityAuthenticator {
      * <p>
      * By default, it does not log in: the user logs in by the login form with the new password, as the OWASP Forgot Password Cheat Sheet advises. A caller who
      * is logged in as the user is logged out at once. With {@link SecurityConfig#passwordResetAutoLogin()}, it also logs in, as
-     * {@link #loginByMagicLink(String)} does, unless the user has MFA or must have it; that setting explains why it is discouraged. MFA stays on.
+     * {@link #loginByMagicLink(String)} does, the second step included; that setting explains why it is discouraged. MFA stays on.
      * <p>
      * It checks only that the password is not empty and has at most 1,024 {@code char}s: let the application check its strength, e.g. by {@link SecurePassword}
      * on its form, before calling this. The stores must commit by themselves, so do not call it within a transaction of the application: a login at the same
@@ -464,9 +494,10 @@ public class SecurityAuthenticator {
      * @param token The token of the password reset link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#passwordResetPage()}.
      * @param newPassword The new password as the user typed it, not hashed.
-     * @return Whether the password is reset, and with {@link SecurityConfig#passwordResetAutoLogin()} also logged in; {@code false} when the token is unknown,
-     * used or expired, or sent to an earlier email of the user, when {@link SecurityConfig#clientRateLimit()} refuses it, and when a mechanism of the
-     * application wrote the response.
+     * @return Whether the password is reset, and with {@link SecurityConfig#passwordResetAutoLogin()} also logged in, or waiting for the second step, see
+     * {@link #isMfaPending()} and {@link #isMfaSetupPending()}, or refused by {@link #isMfaSetupRefused()} or by {@link #isEmailNotVerified()}; {@code false}
+     * when the token is unknown, used or expired, or sent to an earlier email of the user, when {@link SecurityConfig#clientRateLimit()} refuses it, and when a
+     * mechanism of the application wrote the response.
      * @throws IllegalArgumentException When the password is {@code null}, empty, or longer than 1,024 {@code char}s.
      * @throws IllegalStateException When {@link SecurityConfig#passwordResetAutoLogin()} is invalid, or the current thread is no thread of the application;
      * with {@link SecurityConfig#passwordResetAutoLogin()}, also when the current thread handles no request.
@@ -494,6 +525,7 @@ public class SecurityAuthenticator {
      * {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
     public boolean sendMagicLink(String email) {
+        Transactions.refuse();
         return tokenLinks.send(LinkKind.MAGIC_LINK, email);
     }
 
@@ -519,6 +551,8 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When the current thread handles no request.
      */
     public AuthenticationStatus loginByMagicLink(String token) {
+        Transactions.refuse();
+
         if (!rateLimits.allowsLinkUse() || !tokenLinks.canLogIn(LinkKind.MAGIC_LINK, token)) {
             return AuthenticationStatus.SEND_FAILURE;
         }
@@ -624,6 +658,7 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When no user is logged in, or the current thread handles no request.
      */
     public boolean confirmProviderLink() {
+        Transactions.refuse();
         return providerLogins.confirmLink(CurrentExchange.request(), requireUser(LINK_NOT_LOGGED_IN));
     }
 
@@ -699,6 +734,7 @@ public class SecurityAuthenticator {
      * request.
      */
     public void unlinkProvider(String provider) {
+        Transactions.refuse();
         externalLogins.unlink(requireUser(LINK_NOT_LOGGED_IN), provider);
     }
 
@@ -727,6 +763,8 @@ public class SecurityAuthenticator {
      * request.
      */
     public AuthenticationStatus loginVerifiedUser(SecurityUser user, boolean rememberMe) {
+        Transactions.refuse();
+
         if (rememberMe) {
             tokenStores.require();
         }
@@ -750,8 +788,8 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Returns whether a login waits for a code in the current session: its user has MFA, and the password, magic link or login by a provider was valid. Ask for
-     * a code then, and call {@link #loginByCode(String)}; {@link #logout()} forgets the login. Nobody is logged in yet.
+     * Returns whether a login waits for a code in the current session: its user has MFA, and the password, link or login by a provider was valid. Ask for a
+     * code then, and call {@link #loginByCode(String)}; {@link #logout()} forgets the login. Nobody is logged in yet.
      *
      * @return Whether a login waits for a code in the current session.
      * @throws IllegalStateException When the current thread handles no request.
@@ -762,8 +800,8 @@ public class SecurityAuthenticator {
 
     /**
      * Returns whether a login waits for the setup of MFA in the current session: its user has none, must have it by {@link SecurityUser#isMfaRequired()}, and
-     * may set it up by {@link SecurityUser#isMfaSetupAllowedAtLogin()}, and the password, magic link or login by a provider was valid. Offer the setup then,
-     * see {@link #getTotpSetup()}; {@link #logout()} forgets the login. Nobody is logged in yet.
+     * may set it up by {@link SecurityUser#isMfaSetupAllowedAtLogin()}, and the password, link or login by a provider was valid. Offer the setup then, see
+     * {@link #getTotpSetup()}; {@link #logout()} forgets the login. Nobody is logged in yet.
      *
      * @return Whether a login waits for the setup of MFA in the current session.
      * @throws IllegalStateException When the current thread handles no request.
@@ -774,10 +812,10 @@ public class SecurityAuthenticator {
 
     /**
      * Returns whether a login in the current request failed only because the email of its user is not verified: a login by password, because of
-     * {@link SecurityConfig#emailVerificationRequired()}, or one by password or magic link of a user who must set up MFA, see
-     * {@link #enableMfa(String, String)}. Tell the user then to open the link of {@link #sendEmailVerification(String)}. It is {@code true} only when the
-     * password or the magic link is valid, so it tells nothing to another caller. After a login by a provider, {@link #consumeProviderStatus()} tells it. To
-     * know whether the email of the logged-in user is verified, see {@link SecurityUser#isEmailVerified()}.
+     * {@link SecurityConfig#emailVerificationRequired()}, or one by password or link of a user who must set up MFA, see {@link #enableMfa(String, String)}.
+     * Tell the user then to open the link of {@link #sendEmailVerification(String)}. It is {@code true} only when the password or the link is valid, so it
+     * tells nothing to another caller. After a login by a provider, {@link #consumeProviderStatus()} tells it. To know whether the email of the logged-in user
+     * is verified, see {@link SecurityUser#isEmailVerified()}.
      *
      * @return Whether a login in the current request failed only because the email is not verified.
      * @throws IllegalStateException When the current thread handles no request.
@@ -787,11 +825,11 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Returns whether a login by password, magic link or provider in the current request failed only because its user must have MFA by
+     * Returns whether a login by password, link or provider in the current request failed only because its user must have MFA by
      * {@link SecurityUser#isMfaRequired()}, has none, and may not set it up by {@link SecurityUser#isMfaSetupAllowedAtLogin()}. Tell the user then to log in by
-     * the check of the application, e.g. by a passkey, see {@link #loginVerifiedUser(SecurityUser, boolean)}. It is {@code true} only when the password, magic
-     * link or login by a provider was valid, so it tells nothing to a caller who does not know the password. After a login by a provider, the login page is
-     * another request: there, {@link #consumeProviderStatus()} returns {@link SecurityProviderStatus#MFA_SETUP_REFUSED}.
+     * the check of the application, e.g. by a passkey, see {@link #loginVerifiedUser(SecurityUser, boolean)}. It is {@code true} only when the password, link
+     * or login by a provider was valid, so it tells nothing to a caller who does not know the password. After a login by a provider, the login page is another
+     * request: there, {@link #consumeProviderStatus()} returns {@link SecurityProviderStatus#MFA_SETUP_REFUSED}.
      *
      * @return Whether a login in the current request failed only because its user may not set up MFA at login.
      * @throws IllegalStateException When the current thread handles no request.
@@ -812,6 +850,7 @@ public class SecurityAuthenticator {
      * one than the secret was stored with, or when the current thread handles no request.
      */
     public AuthenticationStatus loginByCode(String code) {
+        Transactions.refuse();
         return mfa.verifyPending(CurrentExchange.request(), code).map(this::finish).orElse(AuthenticationStatus.SEND_FAILURE);
     }
 
@@ -884,6 +923,7 @@ public class SecurityAuthenticator {
      * @throws UnsupportedOperationException When the {@link SecurityUserStore} does not support MFA.
      */
     public List<String> enableMfa(String currentPassword, String code) {
+        Transactions.refuse();
         forbidCaching();
         var enabled = mfa.enable(CurrentExchange.request(), getUser(), currentPassword, code);
         enabled.flatMap(Mfa.Enabled::login).ifPresent(this::finishAfterSetup);
@@ -931,6 +971,7 @@ public class SecurityAuthenticator {
      * missing, invalid or another one than the secret was stored with, or when the current thread handles no request.
      */
     public boolean disableMfa(String code) {
+        Transactions.refuse();
         return mfa.disable(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code);
     }
 
@@ -947,6 +988,7 @@ public class SecurityAuthenticator {
      * no request.
      */
     public List<String> replaceRecoveryCodes(String code) {
+        Transactions.refuse();
         forbidCaching();
         return mfa.replaceRecoveryCodes(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code);
     }
@@ -969,16 +1011,6 @@ public class SecurityAuthenticator {
 
     private static void forbidCaching() {
         Caching.forbid(CurrentExchange.request(), CurrentExchange.response());
-    }
-
-    /**
-     * Redirects after {@link #verifyEmail(String)} or {@link #resetPassword(String, String)}: to the {@link SecurityConfig#loginPage()}, or to
-     * {@link #consumeContinueURL()} when logged in, or the {@link SecurityConfig#providerLinkPage()} as {@link #loginAndRedirect(String, String, boolean)}
-     * does.
-     */
-    static void redirectAfterLink() throws IOException {
-        var request = CurrentExchange.request();
-        Logins.redirect(request.getRemoteUser() != null ? Logins.consumeNextURL(request) : SecuritySettings.urlOf(request, SecuritySettings::getLoginPage));
     }
 
     /**

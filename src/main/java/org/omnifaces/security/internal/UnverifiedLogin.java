@@ -52,6 +52,13 @@ public final class UnverifiedLogin {
     }
 
     /**
+     * Forgets the mark of the given request.
+     */
+    static void forget(HttpServletRequest request) {
+        request.removeAttribute(KEY);
+    }
+
+    /**
      * Returns whether the first step of a login in the current request succeeded, and it failed only because the email is not verified.
      *
      * @return Whether a login in the current request failed only because the email is not verified.

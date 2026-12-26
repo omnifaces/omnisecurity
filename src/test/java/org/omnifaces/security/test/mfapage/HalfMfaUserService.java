@@ -32,7 +32,8 @@ public class HalfMfaUserService extends UserService {
     enum Part {
         NONE,
         SECRET_AS_IS,
-        UPDATE_TOTP_TIME_STEP
+        UPDATE_TOTP_TIME_STEP,
+        MARK_EMAIL_VERIFIED
     }
 
     private volatile Part missing = Part.NONE;
@@ -44,6 +45,11 @@ public class HalfMfaUserService extends UserService {
     @Override
     public boolean createTotpSecret(User user, String totpSecret, long timeStep) {
         return super.createTotpSecret(user, missing == Part.SECRET_AS_IS ? totpSecret.toLowerCase(Locale.ROOT) : totpSecret, timeStep);
+    }
+
+    @Override
+    public boolean markEmailVerified(User user) {
+        return missing == Part.MARK_EMAIL_VERIFIED || super.markEmailVerified(user);
     }
 
     @Override

@@ -67,6 +67,7 @@ public class Logins {
         }
 
         mfa.forgetPending(request);
+        UnverifiedLogin.forget(request);
 
         var status = securityContext
             .authenticate(
@@ -190,6 +191,23 @@ public class Logins {
      */
     public static void redirectToNext() throws IOException {
         redirect(consumeNextURL(CurrentExchange.request()));
+    }
+
+    /**
+     * Redirects the current request after the use of a link which verified the email or reset the password: to {@link #consumeNextURL(HttpServletRequest)} when
+     * logged in, to the page for the second step when the link started a login which waits for it, else to the login page.
+     *
+     * @throws IOException When the redirect fails.
+     */
+    public static void redirectAfterLink() throws IOException {
+        var request = CurrentExchange.request();
+
+        if (request.getRemoteUser() != null) {
+            redirectToNext();
+        }
+        else {
+            redirect(SecuritySettings.urlOf(request, PendingLogin.isStarted(request) ? SecuritySettings::getMfaPage : SecuritySettings::getLoginPage));
+        }
     }
 
     /**

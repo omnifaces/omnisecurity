@@ -27,6 +27,7 @@ import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityTokenType;
+import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.test.OmniSecurityIT;
 import org.omnifaces.security.test.magiclink.TestMailer;
 import org.omnifaces.security.test.mfa.AuthenticatorApp;
@@ -80,10 +81,50 @@ public class MfaPageIT extends OmniSecurityIT {
         var app = scan();
         enable(app.nextCode());
         newBrowser();
-        var token = tokenOf(post("createlink", Map.of("email", email)).body());
+        var token = createToken(LinkKind.MAGIC_LINK, email);
         assertEquals(CODE_PAGE, redirectPath(get("open?" + TOKEN_PARAMETER + token)));
         assertEquals(LOGIN_PAGE, redirectPath(get(LANDING_PAGE)));
         assertEquals(LANDING_PAGE, redirectPath(post(CODE_PAGE, Map.of("code", app.nextCode()))));
+    }
+
+    @Test
+    void facesPasswordResetWhichLogsInGoesToMfaPage() {
+        var email = createUser();
+        login(email);
+        var app = scan();
+        enable(app.nextCode());
+        newBrowser();
+        var token = createToken(LinkKind.PASSWORD_RESET, email);
+        assertEquals(CODE_PAGE, redirectPath(submit("reset.xhtml?" + TOKEN_PARAMETER + token, Map.of(), "reset")));
+        assertEquals(LOGIN_PAGE, redirectPath(get(LANDING_PAGE)));
+        assertEquals(LANDING_PAGE, redirectPath(post(CODE_PAGE, Map.of("code", app.nextCode()))));
+    }
+
+    @Test
+    void emailVerificationWhichLogsInKeepsLoginOfItsUser() {
+        var email = createUser();
+        login(email);
+        enable(scan().nextCode());
+        assertEquals("true", verify(email));
+        assertEquals(LANDING_PAGE + " " + email, get(LANDING_PAGE).body());
+    }
+
+    @Test
+    void emailVerificationWhichLogsInReplacesLoginOfOtherUser() {
+        var email = createUser();
+        login(createUser());
+        assertEquals("true", verify(email));
+        assertEquals(LANDING_PAGE + " " + email, get(LANDING_PAGE).body());
+    }
+
+    @Test
+    void passwordResetSucceedsWhenSetupNeedsVerifiedEmail() {
+        var email = createUser();
+        post("require", Map.of("email", email));
+        post("unverify", Map.of("email", email));
+        setMissing(HalfMfaUserService.Part.MARK_EMAIL_VERIFIED);
+        assertEquals(LOGIN_PAGE, redirectPath(submit("reset.xhtml?" + TOKEN_PARAMETER + createToken(LinkKind.PASSWORD_RESET, email), Map.of(), "reset")));
+        assertEquals(LOGIN_PAGE, redirectPath(get(LANDING_PAGE)));
     }
 
     @Test
@@ -235,6 +276,18 @@ public class MfaPageIT extends OmniSecurityIT {
 
     private void setTotpKey(String value) {
         post("totpkey", Map.of("value", value));
+    }
+
+    /**
+     * Verifies the email of the user with the given email again, by a link in the current browser, and returns whether it is verified.
+     */
+    private String verify(String email) {
+        post("unverify", Map.of("email", email));
+        return post("verify", Map.of("token", createToken(LinkKind.EMAIL_VERIFICATION, email))).body();
+    }
+
+    private String createToken(LinkKind kind, String email) {
+        return tokenOf(post("createlink", Map.of("email", email, "kind", kind.name())).body());
     }
 
     private void setMissing(HalfMfaUserService.Part part) {

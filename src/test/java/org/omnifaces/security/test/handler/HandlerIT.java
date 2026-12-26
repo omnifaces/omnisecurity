@@ -62,6 +62,18 @@ public class HandlerIT extends OmniSecurityIT {
         assertContinuedElsewhere(submit("reset.xhtml?" + TOKEN_PARAMETER + token, Map.of(), "reset"));
     }
 
+    @Test
+    void facesPasswordResetWhichMechanismContinuesAfterLoginIsHeldBackRendersNothing() {
+        var token = tokenOf(post("resetlink", Map.of("email", "mfa@example.com", "mfa", "true")).body());
+        assertContinuedElsewhere(submit("reset.xhtml?" + TOKEN_PARAMETER + token, Map.of(), "reset"));
+    }
+
+    @Test
+    void passwordResetWhichMechanismContinuesAfterLoginIsHeldBackReturnsFalse() {
+        var token = tokenOf(post("resetlink", Map.of("email", "held@example.com", "mfa", "true")).body());
+        assertContinuedElsewhere(post("reset", Map.of("token", token)));
+    }
+
     private void assertContinuedElsewhere(HttpResponse<String> response) {
         assertEquals(302, response.statusCode());
         assertEquals(TestMechanism.ELSEWHERE, redirectPath(response));

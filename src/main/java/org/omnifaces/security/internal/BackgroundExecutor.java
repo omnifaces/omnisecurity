@@ -19,9 +19,6 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 
-import javax.naming.InitialContext;
-import javax.naming.NamingException;
-
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.spi.CDI;
@@ -53,7 +50,7 @@ public class BackgroundExecutor {
         executor = injectedJakartaConcurrency();
 
         if (executor == null) {
-            executor = lookupJakartaConcurrency();
+            executor = Jndi.find(DEFAULT_MANAGED_EXECUTOR_SERVICE).filter(Executor.class::isInstance).map(Executor.class::cast).orElse(null);
         }
 
         if (executor == null) {
@@ -93,23 +90,6 @@ public class BackgroundExecutor {
         }
         catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             logger.log(FINE, "No injected ManagedExecutorService.", e);
-            return null;
-        }
-    }
-
-    private static Executor lookupJakartaConcurrency() {
-        try {
-            var context = new InitialContext();
-
-            try {
-                return (Executor) context.lookup(DEFAULT_MANAGED_EXECUTOR_SERVICE);
-            }
-            finally {
-                context.close();
-            }
-        }
-        catch (NamingException | RuntimeException | LinkageError e) {
-            logger.log(FINE, "No default ManagedExecutorService.", e);
             return null;
         }
     }

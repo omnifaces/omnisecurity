@@ -202,9 +202,9 @@ public class SecurityFacade {
      * Verifies the email by the token of an email verification link, see {@link SecurityAuthenticator#verifyEmail(String)}. By default, it neither logs in nor
      * logs out; with {@link SecurityConfig#emailVerificationAutoLogin()}, which is discouraged, it also logs in. On success, it adds the configured
      * {@link SecurityConfig#emailVerifiedMessage()} as a global info message, keeps it in the flash, and redirects to the {@link SecurityConfig#loginPage()},
-     * or as {@link #login(String, String)} does when logged in. When a rate limit refused it, it adds the {@link SecurityConfig#tooManyAttemptsMessage()} as a
-     * global error message. On another failure, it does nothing more: the page tells by {@link #getEmailVerificationUser(String)} that the link is used or
-     * expired.
+     * or as {@link #login(String, String)} does when logged in, or when the login waits for its second step. When a rate limit refused it, it adds the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message. On another failure, it does nothing more: the page tells by
+     * {@link #getEmailVerificationUser(String)} that the link is used or expired.
      *
      * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#emailVerificationPage()}.
@@ -246,9 +246,9 @@ public class SecurityFacade {
      * Sets the new password by the token of a password reset link, see {@link SecurityAuthenticator#resetPassword(String, String)}. By default, it does not log
      * in, and logs out a caller who is logged in as the user; with {@link SecurityConfig#passwordResetAutoLogin()}, which is discouraged, it logs in. On
      * success, it adds the configured {@link SecurityConfig#passwordResetMessage()} as a global info message, keeps it in the flash, and redirects to the
-     * {@link SecurityConfig#loginPage()}, or as {@link #login(String, String)} does when logged in. When a rate limit refused it, it adds the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message. On another failure, it does nothing more: the page tells by
-     * {@link #getPasswordResetUser(String)} that the link is used or expired.
+     * {@link SecurityConfig#loginPage()}, or as {@link #login(String, String)} does when logged in, or when the login waits for its second step. When a rate
+     * limit refused it, it adds the {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message. On another failure, it does nothing more: the
+     * page tells by {@link #getPasswordResetUser(String)} that the link is used or expired.
      *
      * @param token The token of the password reset link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#passwordResetPage()}.
@@ -588,7 +588,7 @@ public class SecurityFacade {
         var flash = externalContext.getFlash();
         flash.setKeepMessages(true);
         flash.setRedirect(true);
-        SecurityAuthenticator.redirectAfterLink();
+        Logins.redirectAfterLink();
     }
 
     private void addLoginFailedMessage() {

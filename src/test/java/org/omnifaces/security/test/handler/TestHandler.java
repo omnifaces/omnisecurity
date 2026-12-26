@@ -25,6 +25,11 @@ import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageCont
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.omnifaces.security.SecurityUser;
+import org.omnifaces.security.internal.LinkCredential;
+import org.omnifaces.security.internal.LocalAuthenticationMechanism;
+import org.omnifaces.security.internal.TokenLinks;
+
 @Alternative
 @Priority(APPLICATION)
 @ApplicationScoped
@@ -35,12 +40,30 @@ public class TestHandler implements HttpAuthenticationMechanismHandler {
     @Inject
     private TestMechanism mechanism;
 
+    @Inject
+    private LocalAuthenticationMechanism localMechanism;
+
+    @Inject
+    private TokenLinks tokenLinks;
+
     @Override
     public AuthenticationStatus validateRequest(HttpServletRequest request, HttpServletResponse response, HttpMessageContext context)
         throws AuthenticationException
     {
         request.setAttribute(TestHandler.class.getName(), INVOKED);
+
+        if (context.getAuthParameters().getCredential() instanceof LinkCredential link && mustHaveMfa(link)) {
+            localMechanism.validateRequest(request, response, context);
+        }
+
         return mechanism.validateRequest(request, response, context);
+    }
+
+    /**
+     * Returns whether OmniSecurity holds back the login by the given link, so that the test mechanism can write the response after it.
+     */
+    private boolean mustHaveMfa(LinkCredential link) {
+        return tokenLinks.find(link.kind(), link.token()).filter(SecurityUser::isMfaRequired).isPresent();
     }
 
 }

@@ -459,19 +459,117 @@ public class MfaIT extends OmniSecurityIT {
     }
 
     @Test
-    void autoLoginOfOtherLinksDoesNotLogInWithMfa() {
+    void autoLoginOfPasswordResetWaitsForCode() {
         var user = createMfaUser();
         newBrowser();
-        assertEquals("true", post("reset", Map.of("token", createToken(LinkKind.PASSWORD_RESET, user.email()), "password", NEW_PASSWORD)).body());
+        assertEquals("true", reset(user.email()));
         assertNotLoggedIn();
-        assertEquals(NONE, pending());
-        login(user.email(), NEW_PASSWORD, false);
         assertEquals(PENDING, pending());
+        assertEquals(SEND_FAILURE, code(WRONG_CODE));
+        assertNotLoggedIn();
+        assertEquals(SUCCESS, code(user.app().nextCode()));
+        assertLoggedIn(user.email());
+    }
+
+    @Test
+    void autoLoginOfPasswordResetLogsOutCallerAndWaitsForCode() {
+        var user = createMfaUser();
+        assertLoggedIn(user.email());
+        assertEquals("true", reset(user.email()));
+        assertNotLoggedIn();
+        assertEquals(PENDING, pending());
+    }
+
+    @Test
+    void autoLoginOfEmailVerificationWaitsForCode() {
+        var user = createMfaUser();
         post("unverify", Map.of("email", user.email()));
         newBrowser();
         assertEquals("true", post("verify", Map.of("token", createToken(LinkKind.EMAIL_VERIFICATION, user.email()))).body());
         assertNotLoggedIn();
+        assertEquals(PENDING, pending());
+        assertEquals(SUCCESS, code(user.app().nextCode()));
+        assertLoggedIn(user.email());
+    }
+
+    @Test
+    void autoLoginOfPasswordResetLogsOutOtherCallerAndWaitsForCode() {
+        var user = createMfaUser();
+        newBrowser();
+        login(createUser(PASSWORD));
+        assertEquals("true", reset(user.email()));
+        assertNotLoggedIn();
+        assertEquals(PENDING, pending());
+    }
+
+    @Test
+    void facesPasswordResetShowsSetupForm() {
+        var email = createRequiredUser();
+        assertEquals(LOGIN_PAGE, redirectPath(facesReset(email)));
+        assertEquals(SETUP_PENDING, pending());
+        assertTrue(get(LOGIN_PAGE.substring(1)).body().contains("setupForm"));
+    }
+
+    @Test
+    void facesPasswordResetShowsLoginFormWhenSetupIsRefused() {
+        var email = createUserWithoutSetup();
+        assertEquals(LOGIN_PAGE, redirectPath(facesReset(email)));
         assertEquals(NONE, pending());
+        var page = get(LOGIN_PAGE.substring(1)).body();
+        assertTrue(page.contains("Your password is reset.") && page.contains("form:login"), page);
+    }
+
+    @Test
+    void facesEmailVerificationShowsCodeFormWithMessage() {
+        var user = createMfaUser();
+        post("unverify", Map.of("email", user.email()));
+        newBrowser();
+        assertEquals(LOGIN_PAGE, redirectPath(submit("verify.xhtml?token=" + createToken(LinkKind.EMAIL_VERIFICATION, user.email()), Map.of(), "verify")));
+        var page = get(LOGIN_PAGE.substring(1)).body();
+        assertTrue(page.contains("Your email is verified.") && page.contains("codeForm"), page);
+    }
+
+    @Test
+    void autoLoginOfOtherLinksWaitsForSetup() {
+        var email = createRequiredUser();
+        assertEquals("true", reset(email));
+        assertNotLoggedIn();
+        assertEquals(SETUP_PENDING, pending());
+        post("unverify", Map.of("email", email));
+        newBrowser();
+        assertEquals("true", post("verify", Map.of("token", createToken(LinkKind.EMAIL_VERIFICATION, email))).body());
+        assertNotLoggedIn();
+        assertEquals(SETUP_PENDING, pending());
+    }
+
+    @Test
+    void passwordResetSucceedsWithoutLoginWhenSetupIsRefused() {
+        var email = createUserWithoutSetup();
+        assertEquals("true", reset(email));
+        assertNotLoggedIn();
+        assertEquals(NONE, pending());
+        assertEquals(SEND_FAILURE + SETUP_REFUSED, login(email, NEW_PASSWORD, false).body());
+    }
+
+    @Test
+    void usedPasswordResetLinkLeavesWaitingLoginAlone() {
+        var user = createMfaUser();
+        newBrowser();
+        var fields = Map.of("token", createToken(LinkKind.PASSWORD_RESET, user.email()), "password", NEW_PASSWORD);
+        assertEquals("true", post("reset", fields).body());
+        assertEquals("false", post("reset", fields).body());
+        assertEquals(PENDING, pending());
+    }
+
+    @Test
+    void facesPasswordResetShowsCodeFormWithMessage() {
+        var user = createMfaUser();
+        newBrowser();
+        assertEquals(LOGIN_PAGE, redirectPath(facesReset(user.email())));
+        assertNotLoggedIn();
+        assertEquals(PENDING, pending());
+        var page = get(LOGIN_PAGE.substring(1)).body();
+        assertTrue(page.contains("Your password is reset.") && page.contains("codeForm"), page);
     }
 
     @Test
@@ -846,6 +944,20 @@ public class MfaIT extends OmniSecurityIT {
             assertFalse(held.response().contains(victim), held::response);
             assertEquals(victim, post(path, Map.of()).body());
         }
+    }
+
+    /**
+     * Resets the password of the user with the given email by a link, in the current browser, and returns whether it is reset.
+     */
+    private String reset(String email) {
+        return post("reset", Map.of("token", createToken(LinkKind.PASSWORD_RESET, email), "password", NEW_PASSWORD)).body();
+    }
+
+    /**
+     * Submits the page which resets the password of the user with the given email by a link, in the current browser.
+     */
+    private HttpResponse<String> facesReset(String email) {
+        return submit("reset.xhtml?token=" + createToken(LinkKind.PASSWORD_RESET, email), Map.of("password", NEW_PASSWORD), "reset");
     }
 
     private String whoamiBy(String session) {

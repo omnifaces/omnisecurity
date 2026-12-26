@@ -32,7 +32,8 @@ import org.omnifaces.security.test.app.UserService;
  * Creates the user of the {@code email} parameter, and calls {@link SecurityAuthenticator}. Prints the outcome, unless it redirects. A GET prints the path.
  */
 @WebServlet(
-    { "/create", "/require", "/createlink", "/failonce", "/totpkey", "/missing", "/storedsecret", "/changepasswordonce", "/login", "/code", "/setup", "/enable",
+    { "/create", "/require", "/unverify", "/verify", "/createlink", "/failonce", "/totpkey", "/missing", "/storedsecret", "/changepasswordonce", "/login",
+        "/code", "/setup", "/enable",
         "/recoverycodes", "/open",
         "/user/whoami", "/user/other" }
 )
@@ -77,7 +78,9 @@ public class AccountServlet extends HttpServlet {
 
         switch (request.getServletPath()) {
             case "/create" -> userService.create(email, passwords.hash(PASSWORD));
-            case "/createlink" -> response.getWriter().print(tokenLinks.create(LinkKind.MAGIC_LINK, email).orElseThrow());
+            case "/createlink" -> response.getWriter().print(tokenLinks.create(LinkKind.valueOf(request.getParameter("kind")), email).orElseThrow());
+            case "/unverify" -> userService.markEmailUnverified(email);
+            case "/verify" -> response.getWriter().print(authenticator.verifyEmail(request.getParameter("token")));
             case "/require" -> userService.addGroup(email, User.MFA_GROUP);
             case "/changepasswordonce" -> tokenService.changePasswordOnce(passwords.hash(PASSWORD));
             case "/totpkey" -> totpKey.setValue(request.getParameter("value"));

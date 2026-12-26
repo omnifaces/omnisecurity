@@ -186,8 +186,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * {@code UPDATE ... WHERE password_hash = :currentHash} as in the example above, and return whether that changed a row. Then refresh the user in the
      * {@code EntityManager}, which may live longer than one call of the store.
      * <p>
-     * During login, OmniSecurity logs a failure and lets the login succeed. It may run in the transaction of the code which logs in: give it its own
-     * transaction, e.g. {@code @Transactional(REQUIRES_NEW)}, when its failure must not roll back that transaction.
+     * During login, OmniSecurity logs a failure and lets the login succeed.
      * <p>
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>

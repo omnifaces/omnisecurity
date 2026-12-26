@@ -24,10 +24,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.SecurityPasswords;
 import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.internal.TokenLinks;
+import org.omnifaces.security.test.app.User;
 import org.omnifaces.security.test.app.UserService;
 
 /**
- * Creates a user with the given email, and prints a password reset link for it, as {@code sendPasswordReset} creates it.
+ * Creates a user with the given email, and prints a password reset link for it, as {@code sendPasswordReset} creates it. With {@code mfa}, the user must have
+ * MFA, so that OmniSecurity holds back its login.
  */
 @WebServlet("/resetlink")
 public class ResetLinkServlet extends HttpServlet {
@@ -47,6 +49,11 @@ public class ResetLinkServlet extends HttpServlet {
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
         var email = request.getParameter("email");
         userService.create(email, passwords.hash("password"));
+
+        if (Boolean.parseBoolean(request.getParameter("mfa"))) {
+            userService.addGroup(email, User.MFA_GROUP);
+        }
+
         response.getWriter().print(tokenLinks.create(LinkKind.PASSWORD_RESET, email).map(URI::toString).orElse(""));
     }
 

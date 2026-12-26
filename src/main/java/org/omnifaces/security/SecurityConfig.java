@@ -481,8 +481,8 @@ public @interface SecurityConfig {
      * Returns whether verifying the email by a link also logs in. It must be {@code true} or {@code false}.
      * <p>
      * When {@code true}, {@link SecurityAuthenticator#verifyEmail(String)} logs in as {@link SecurityAuthenticator#loginByMagicLink(String)} does, and the
-     * {@code security} bean then redirects as after login. A caller who is logged in already is logged out first; with an invalid token, the caller stays
-     * logged in, unless the same link is used up at the same time.
+     * {@code security} bean then redirects as after login. A caller who is logged in as the user already stays so, and one who is logged in as another user is
+     * logged out first; with an invalid token, the caller stays logged in, unless the same link is used up at the same time.
      * <p>
      * {@code false}, the default, is recommended. With {@code true}, the link becomes a login link of its own, with these risks:
      * <ul>
@@ -490,8 +490,8 @@ public @interface SecurityConfig {
      * the other knows the password, and may store data there.</li>
      * <li>One click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker (login CSRF).</li>
      * <li>A link works a day by default, and up to seven days, much longer than a magic link, so a leaked link logs in longer.</li>
-     * <li>The login skips the login form, and with it whatever the application adds there, such as a captcha or a second factor of its own. A user who has MFA
-     * by {@link #mfaPage()}, or must have it, is not logged in.</li>
+     * <li>The login skips the login form, and with it whatever the application adds there, such as a captcha or a second factor of its own. MFA by
+     * {@link #mfaPage()} is not skipped.</li>
      * </ul>
      * <p>
      * A {@code #{...}} value is evaluated on every use, on the thread which verifies; any other only once when the application starts.
@@ -574,7 +574,7 @@ public @interface SecurityConfig {
      * own, with these risks:
      * <ul>
      * <li>The login skips the login form, and with it whatever the application adds there, such as a captcha or a second factor of its own. Whoever can read
-     * the mail of the user can then take over the account without it. A user who has MFA by {@link #mfaPage()}, or must have it, is not logged in.</li>
+     * the mail of the user can then take over the account without it. MFA by {@link #mfaPage()} is not skipped.</li>
      * <li>A link to the account of an attacker, which the attacker sends, logs the victim in as the attacker once the victim sets a password (login CSRF).</li>
      * <li>It adds a login path next to the login form, with its own handling of the session.</li>
      * </ul>
@@ -749,7 +749,7 @@ public @interface SecurityConfig {
 
     /**
      * Returns how long a login waits for its second step, as {@link Duration#parse(CharSequence)} takes it, from 1 minute to 1 hour. The default is
-     * {@code PT10M}, 10 minutes. After that, the user starts again by password, magic link or provider.
+     * {@code PT10M}, 10 minutes. After that, the user starts again by password, link or provider.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
@@ -789,7 +789,9 @@ public @interface SecurityConfig {
      * none, and may not set it up at login, see {@link SecurityUser#isMfaSetupAllowedAtLogin()}. The default is
      * {@code You cannot log in this way. Use your other way to log in, such as a passkey.} It shows only when the password, magic link or login by a provider
      * is valid, so it tells nothing to a caller who does not know the password. Name the check of the application in it. With {@link #magicLinkAutoLogin()},
-     * the bean shows no message when the link is opened: let the page show a hint when {@link SecurityFacade#isMfaSetupRefused()}.
+     * the bean shows no message when the link is opened: let the page show a hint when {@link SecurityFacade#isMfaSetupRefused()}. Neither does it after
+     * {@link SecurityFacade#resetPassword(String, String)} or {@link SecurityFacade#verifyEmail(String)}: the login page then shows only that the password is
+     * reset or the email is verified.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.mfaSetupRefused}}.
      * <p>

@@ -16,7 +16,7 @@ import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 @SecurityConfig(
-    loginPage = "/login", landingPage = "/user/whoami", baseURL = "https://example.com", clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, magicLinkPage = "/open", magicLinkAutoLogin = "true", mfaPage = "/code", totpSecretKey = "#{totpKey.value}"
+    loginPage = "/login", landingPage = "/user/whoami", baseURL = "https://example.com", clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, magicLinkPage = "/open", magicLinkAutoLogin = "true", passwordResetPage = "/reset.xhtml", passwordResetAutoLogin = "true", emailVerificationRequired = "false", emailVerificationPage = "/verify", emailVerificationAutoLogin = "true", mfaPage = "/code", totpSecretKey = "#{totpKey.value}"
 )
 public class TestConfig {
 }
