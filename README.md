@@ -6,9 +6,19 @@ Utilities on top of [Jakarta Security](https://jakarta.ee/specifications/securit
 
 OmniSecurity builds on Jakarta Security and does not replace it.
 Your application keeps its own user entity and its own user service.
-Let them implement two interfaces, and OmniSecurity does the rest of the login by password: the redirect to the login page, the return to the page which asked for login, and the hashing of passwords.
-Implement six for its full potential: also remember me, email verification, password reset, magic links, MFA and login by an OIDC/OAuth provider such as Google.
+Let them implement two interfaces, and OmniSecurity does the rest of the login by password: the redirect to the login page, the return to the page which asked for login, the hashing of passwords, and the password change.
+Implement six for its full potential: also sign-up, remember me, email verification, password reset, email change, magic links, MFA and login by an OIDC/OAuth provider such as Google.
+
 So your application needs no `HttpAuthenticationMechanism`, `IdentityStore`, `RememberMeIdentityStore`, nor `@OpenIdAuthenticationMechanismDefinition` of its own.
+Nor does it need to reinvent the security measures around them, which are easy to forget or to get wrong:
+
+- Passwords are hashed as OWASP advises, and their strength can be checked as NIST advises, see [Password hasher](#password-hasher) and [Password strength](#password-strength).
+- Tokens of remember me and of links are stored only as a hash, and a link works only once, see [Remember me](#remember-me) and [Links by mail](#links-by-mail).
+- Sign-up and the sending of links do not tell whether an email is registered, see [Sign-up](#sign-up).
+- Attempts are limited per client, per email and per user, see [Rate limits](#rate-limits).
+- A login changes the session ID, and a password change logs out the other sessions, see [Logged-in sessions](#logged-in-sessions).
+- A user whose email was changed by somebody else can take the account back, see [Undo an email change](#undo-an-email-change).
+- Posts from another site are refused once the URL of your application is configured, see [Cross-site requests](#cross-site-requests).
 
 **Status: under development.**
 Nothing has been released yet.
@@ -32,6 +42,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
   - [Links by mail](#links-by-mail)
   - [Sign-up](#sign-up)
   - [Email verification](#email-verification)
+    - [Change the email](#change-the-email)
   - [Password reset](#password-reset)
   - [Magic link](#magic-link)
   - [Login by a provider](#login-by-a-provider)
@@ -114,7 +125,7 @@ OmniSecurity only calls the interfaces below, and never the database, so impleme
 Their javadocs use JPA as an example.
 
 Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended tables and example JPA entities.
-Provide a custom implementation of [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) as a CDI bean so OmniSecurity can find users, change their password hashes, and mark their emails verified; its javadoc shows the recommended JPA based implementation.
+Provide a custom implementation of [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) as a CDI bean so OmniSecurity can find users, change their password hashes and emails, and mark their emails verified; its javadoc shows the recommended JPA based implementation.
 
 **Note: when using JPA in `SecurityUserStore` methods, do not use `merge` to manage the user entity.**
 
@@ -440,7 +451,7 @@ Create a custom Jakarta Validation constraint for it, e.g. a check against a bre
 
 The default `@SecurePassword(min)` of 8 is what NIST allows when you use [MFA](#mfa), which OmniSecurity supports.
 Set `@SecurePassword(min = 15)`, as NIST requires, when you don't use MFA, or when it is [not required](#require-mfa) for every user.
-Use it on the forms which set a password: sign-up, password change and password reset, never on the login form.
+Use it on the forms which set a password: sign-up, password change, password reset and [undo of an email change](#undo-an-email-change), never on the login form.
 
 NIST also asks to guide the user to a strong password.
 Say next to the field that a long phrase of several unrelated words works well, and let password managers fill it in: no `autocomplete="off"`, and no block on paste.
@@ -490,7 +501,8 @@ Do not block a user by letting `isEmailVerified()` return `false`: a password re
 Override `isEmailInUse` of your `SecurityUserStore` implementation by a query which finds blocked users too.
 [Sign-up](#sign-up) then stores nothing for the email of a blocked user, mails nothing, and shows the same message as always.
 A [login by a provider](#login-by-a-provider) with that email is refused, and signs nobody up.
-Without that override, the sign-up fails on the unique constraint of the email, because `findByEmail` hides that user.
+A user who asks to [change the email](#change-the-email) to that one gets no link, but sees the same message as always.
+Without that override, the sign-up or the email change fails on the unique constraint of the email, because `findByEmail` hides that user.
 The example JPA implementation below assumes a boolean `blocked` column on your user table for simplicity, but any other approach is fine too, such as an enum status column.
 
 ```java
@@ -553,7 +565,7 @@ When using JPA, refer to the user by `getReference` and not by `merge`, which wo
 
 To make every remember me of a user stop working, e.g. when the user asks to forget all devices, call `forgetRememberMe(user)` of `SecurityAuthenticator`, or `forgetRememberMe()` of the `#{security}` managed bean for the logged-in user.
 A session which is logged in already stays logged in, see also [Logged-in sessions](#logged-in-sessions).
-A password reset, a password change by `changePassword` and [turning MFA on](#turn-mfa-on-and-off) forget every remember me by themselves, the one of the current device included.
+A password reset, an [undo of an email change](#undo-an-email-change), a password change by `changePassword` and [turning MFA on](#turn-mfa-on-and-off) forget every remember me by themselves, the one of the current device included.
 When your application changes the password hash by itself, call `revokeLogins(user)` after it: a session which is logged out because of the new password hash would else log in again by its remember me cookie, and a link which was mailed before would still work.
 
 OmniSecurity provides its own `RememberMeIdentityStore` and your application must not have its own, else its deployment fails.
@@ -651,6 +663,7 @@ When the page has a request parameter `token` of its own, configure another name
 The page gets `Referrer-Policy: strict-origin` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
 It also forbids any page, also of your application itself, to show it in a frame, so that its button cannot be clicked through a disguise.
 A link works only once, and stops working once the email of the user changes.
+Only the link which [undoes an email change](#undo-an-email-change) works after that change, until the email changes again.
 
 The page of a link needs the token on every submit, so the samples have it as a hidden input: `<h:form>` posts to the page without its query string.
 With [OmniFaces](https://omnifaces.org), use `<o:form>` and leave the hidden input out: it posts to the URL with the token.
@@ -1969,6 +1982,7 @@ Never give the old name to another provider while links with that name are still
 
 A user can protect its login by a second step: a 6-digit code of an authenticator app, such as [Google Authenticator](https://support.google.com/accounts/answer/1066447), by TOTP, time-based one-time password ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)).
 A login by password, link or provider then asks for a code; a login by [your own check](#login-by-your-own-check) does not.
+A [change of the email](#change-the-email) asks for a code too.
 Ten recovery codes stand in for the app when the phone is lost, each once.
 
 There is no single setting which enables MFA.
@@ -2189,7 +2203,7 @@ Turning it on also forgets every remember me, the one of the current device incl
 To move to another phone, the user turns MFA off and on again.
 When a user lost both the phone and the recovery codes, let an administrator check who it is, and let your application call `deleteTotpSecret(user)` of your `SecurityUserStore`.
 
-A change of the email does not turn MFA off.
+A change of the email does not turn MFA off, and neither does its [undo](#undo-an-email-change).
 So never store a new email which is not verified yet: the user could else give the account the email of another person, who is then locked out.
 Let the user [change the email](#change-the-email) by `sendEmailChange`, which stores it only once it is verified.
 
@@ -2533,6 +2547,7 @@ A refusal by the latter looks like a wrong password, and for a link nothing is s
 
 When a limit refuses an attempt, the `#{security}` managed bean shows `@SecurityConfig(tooManyAttemptsMessage)`.
 Without Faces, `login` and `loginByCode` return `SEND_FAILURE` as for a wrong password or code, `changePassword` and `disableMfa` return `false`, `enableMfa` and `replaceRecoveryCodes` return an empty list, and `signUp` and the `send...` methods return `false`.
+The methods which use a link then fail as for a used or expired link, but the link stays usable: `loginByMagicLink` returns `SEND_FAILURE`, and `verifyEmail`, `resetPassword`, `changeEmail` and `undoEmailChange` return `false`.
 `isRateLimited()` of `SecurityAuthenticator` then returns `true`, e.g. to answer a REST client with status 429.
 The limit per email refuses only the password login: a login by remember me, by magic link, by a provider or by your own check goes on, so whoever exhausts it cannot lock the user out.
 The links have a limit of their own, so the sending of links cannot block the password login, nor the other way round.
