@@ -21,6 +21,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityTokenType;
 import org.omnifaces.security.SecurityUser;
+import org.omnifaces.security.SecurityUserStore;
 
 /**
  * Changes the password of a logged-in user, who stays logged in.
@@ -55,6 +56,18 @@ public class PasswordChanger {
     }
 
     /**
+     * Returns whether the given logged-in user still is logged in by the session of the given request, see
+     * {@link SessionLoginInterceptor#isCurrent(SecurityUserStore, HttpServletRequest, SecurityUser)}.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @return Whether the given user still is logged in.
+     */
+    public boolean isLoggedIn(HttpServletRequest request, SecurityUser user) {
+        return SessionLoginInterceptor.isCurrent(userStores.get(), request, user);
+    }
+
+    /**
      * Returns whether the client may try, and the given password is the current one of the given logged-in user, if the user has one: so that a stolen session
      * cannot change how the user logs in. Neither can a session which was logged out since the request started, e.g. because the user turned MFA on: a thief
      * can hold back the body of a request until after that.
@@ -65,7 +78,7 @@ public class PasswordChanger {
      * @return Whether the rate limits let the attempt through, and the given password is the current one, if the user has one.
      */
     public boolean isConfirmed(HttpServletRequest request, SecurityUser user, String password) {
-        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user)) {
+        if (!isLoggedIn(request, user)) {
             return false;
         }
 
@@ -73,11 +86,24 @@ public class PasswordChanger {
     }
 
     /**
+     * Returns what {@link #isConfirmed(HttpServletRequest, SecurityUser, String)} does, but never {@code true} for a user without password, for whom a stolen
+     * session would be enough.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @param password The password.
+     * @return Whether the rate limits let the attempt through, and the user has a password, which is the given one.
+     */
+    public boolean isConfirmedByPassword(HttpServletRequest request, SecurityUser user, String password) {
+        return user.getPasswordHash() != null && isConfirmed(request, user, password);
+    }
+
+    /**
      * Changes the password of the given user, who is logged in by the given request, when the given current password matches. It stores the hash of the new
      * password, gives the login of the session the new password hash, so that only the other sessions of the user are logged out, changes the session ID, and
-     * forgets every login with remember me of the user, also the one of the given request, because its cookie may be copied, and all its links, except an email
-     * verification link which it still needs. It counts as a password login for the rate limits, see {@link RateLimits#allowsClient(HttpServletRequest)} and
-     * {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}.
+     * forgets every login with remember me of the user, also the one of the given request, because its cookie may be copied, and all its links, except the one
+     * which undoes an email change, and an email verification link which it still needs. It counts as a password login for the rate limits, see
+     * {@link RateLimits#allowsClient(HttpServletRequest)} and {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}.
      *
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
@@ -87,7 +113,7 @@ public class PasswordChanger {
      * password at the same time, or the session was logged out or got a new ID since the request started.
      */
     public boolean change(HttpServletRequest request, SecurityUser user, String currentPassword, String newPassword) {
-        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user) || !isCurrent(request, user, currentPassword)) {
+        if (!isLoggedIn(request, user) || !isCurrent(request, user, currentPassword)) {
             return false;
         }
 
@@ -122,7 +148,8 @@ public class PasswordChanger {
     }
 
     /**
-     * Forgets every login with remember me of the given user and all its links, except an email verification link when the email is not verified yet.
+     * Forgets every login with remember me of the given user and all its links, except the one which undoes an email change, and an email verification link
+     * when the email is not verified yet.
      *
      * @param tokenStore The token store.
      * @param user The user.
@@ -132,6 +159,7 @@ public class PasswordChanger {
         RememberMeStore.forget(tokenStore, user);
         tokenStore.deleteStale(user, SecurityTokenType.MAGIC_LINK);
         tokenStore.deleteStale(user, SecurityTokenType.PASSWORD_RESET);
+        tokenStore.deleteStale(user, SecurityTokenType.EMAIL_CHANGE);
 
         if (emailVerified) {
             tokenStore.deleteStale(user, SecurityTokenType.EMAIL_VERIFICATION);

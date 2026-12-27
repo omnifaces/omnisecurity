@@ -184,8 +184,9 @@ public @interface SecurityConfig {
     String passwordChangedMessage() default "Your password is changed.";
 
     /**
-     * Returns the message which the {@code security} bean shows when {@link SecurityFacade#changePassword(String, String)} failed, because the current password
-     * is wrong. The default is {@code The current password is wrong.} When evaluating it fails, the default is shown, and a warning is logged the first time.
+     * Returns the message which the {@code security} bean shows when {@link SecurityFacade#changePassword(String, String)} or another method which asks for the
+     * current password, such as {@link SecurityFacade#sendEmailChange(String, String)}, failed, because that password is wrong. The default is
+     * {@code The current password is wrong.} When evaluating it fails, the default is shown, and a warning is logged the first time.
      * <p>
      * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordChangeFailed}}.
      * <p>
@@ -199,12 +200,13 @@ public @interface SecurityConfig {
      * Returns the most attempts per client within a time window, as a number, a slash and a duration as {@link Duration#parse(CharSequence)} takes it, or
      * {@code 0} for no limit. The default is {@code 20/PT1M}, 20 per minute. It allows at most 1,000 attempts per window; for more, set it to {@code 0} and
      * limit in front of the application. It counts every password login, also by {@link SecurityAuthenticator#changePassword(String, String)},
-     * {@link SecurityAuthenticator#enableMfa(String, String)} and {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, every code, every
-     * sending of a link, every {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, every use of a link, and every callback of a provider
-     * for a login which waits for it, together, by the IP address of the client, {@code HttpServletRequest#getRemoteAddr()}: an IPv6 address by its {@code /56}
-     * network prefix, which one client usually has as a whole, and an IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4
-     * address. It caps the work which one client causes: hashing or checking a password costs a lot of CPU on purpose, see {@link #passwordHashIterations()}.
-     * Users behind one router share one IP address, so keep it generous.
+     * {@link SecurityAuthenticator#sendEmailChange(String, String)}, {@link SecurityAuthenticator#enableMfa(String, String)} and
+     * {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, every code, every sending of a link, every
+     * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, every use of a link, and every callback of a provider for a login which waits
+     * for it, together, by the IP address of the client, {@code HttpServletRequest#getRemoteAddr()}: an IPv6 address by its {@code /56} network prefix, which
+     * one client usually has as a whole, and an IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4 address. It caps the
+     * work which one client causes: hashing or checking a password costs a lot of CPU on purpose, see {@link #passwordHashIterations()}. Users behind one
+     * router share one IP address, so keep it generous.
      * <p>
      * OmniSecurity never reads the {@code X-Forwarded-For} header itself as this is tamperable. Behind a reverse proxy, let the server take the IP address of
      * the client from that header, and let the proxy overwrite the header rather than append to it. A call outside a request has no IP address, and only counts
@@ -218,14 +220,15 @@ public @interface SecurityConfig {
 
     /**
      * Returns the most password logins per email within a time window, also by {@link SecurityAuthenticator#changePassword(String, String)},
-     * {@link SecurityAuthenticator#enableMfa(String, String)} and {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, in the format of
-     * {@link #clientRateLimit()}, or {@code 0} for no limit. The default is {@code 10/PT1M}, 10 per minute. It stops an attacker who tries many passwords for
-     * one account from many IP addresses. It counts by the given email, and also by the email of the user it finds, so that every spelling which the
-     * {@link SecurityUserStore} finds for one user counts together; the latter refuses as a wrong password does, so that it tells nothing about whether an
-     * email is registered. Unknown emails count as well; only a well-formed email gets a counter. A {@code +tag} in the local part of an email does not count,
-     * so that the aliases of a mailbox count together, e.g. {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the exact
-     * email. It refuses only the password login: a login by remember me, by magic link, by a provider or by a check of the application goes on, so whoever
-     * exhausts it cannot lock the user out. The {@code security} bean shows the {@link #tooManyAttemptsMessage()};
+     * {@link SecurityAuthenticator#sendEmailChange(String, String)}, {@link SecurityAuthenticator#enableMfa(String, String)} and
+     * {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, in the format of {@link #clientRateLimit()}, or {@code 0} for no limit. The default
+     * is {@code 10/PT1M}, 10 per minute. It stops an attacker who tries many passwords for one account from many IP addresses. It counts by the given email,
+     * and also by the email of the user it finds, so that every spelling which the {@link SecurityUserStore} finds for one user counts together; the latter
+     * refuses as a wrong password does, so that it tells nothing about whether an email is registered. Unknown emails count as well; only a well-formed email
+     * gets a counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox count together, e.g.
+     * {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the email with its tag, unless your
+     * {@link SecurityUserStore#findByEmail(String)} drops it. It refuses only the password login: a login by remember me, by magic link, by a provider or by a
+     * check of the application goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the {@link #tooManyAttemptsMessage()};
      * {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
@@ -287,13 +290,13 @@ public @interface SecurityConfig {
     /**
      * Returns the absolute URL of the application, e.g. {@code https://example.com/app}, which the links of
      * {@link SecurityAuthenticator#sendEmailVerification(String)}, {@link SecurityAuthenticator#sendPasswordReset(String)} and
-     * {@link SecurityAuthenticator#sendMagicLink(String)}, and the redirect URIs of the {@link #oauthProviders()}, start with, and whose origin
-     * {@link #refuseCrossSiteRequests()} allows. There is none by default. OmniSecurity never takes it from the request, whose {@code Host} header the client
-     * chooses. A {@code #{...}} in it is evaluated on the thread which calls them. It must be an absolute {@code http} or {@code https} URL without query,
-     * fragment or user info; trailing slashes are dropped. Without it, no link can be created, and no cross-site request is refused. With it, the application
-     * must have a {@link SecurityTokenStore}, which is checked when the application starts, unless it has {@link #oauthProviders()} and no
-     * {@link SecurityMailer}. Use {@code https} in production: a magic link logs in, so it must not travel in clear text. An {@code http} URL on a host which
-     * is not local, such as {@code localhost} or a private network address, logs a warning.
+     * {@link SecurityAuthenticator#sendEmailChange(String, String)}, {@link SecurityAuthenticator#sendMagicLink(String)}, and the redirect URIs of the
+     * {@link #oauthProviders()}, start with, and whose origin {@link #refuseCrossSiteRequests()} allows. There is none by default. OmniSecurity never takes it
+     * from the request, whose {@code Host} header the client chooses. A {@code #{...}} in it is evaluated on the thread which calls them. It must be an
+     * absolute {@code http} or {@code https} URL without query, fragment or user info; trailing slashes are dropped. Without it, no link can be created, and no
+     * cross-site request is refused. With it, the application must have a {@link SecurityTokenStore}, which is checked when the application starts, unless it
+     * has {@link #oauthProviders()} and no {@link SecurityMailer}. Use {@code https} in production: a magic link logs in, so it must not travel in clear text.
+     * An {@code http} URL on a host which is not local, such as {@code localhost} or a private network address, logs a warning.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
@@ -347,9 +350,10 @@ public @interface SecurityConfig {
 
     /**
      * Returns the name of the request parameter with the token of a link: of an email verification link, see {@link #emailVerificationPage()}, of a password
-     * reset link, see {@link #passwordResetPage()}, and of a magic link, see {@link #magicLinkPage()}. It is {@code token} by default. Change it when such a
-     * page has a request parameter {@code token} of its own. It must consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}. The page reads
-     * the token by this name, e.g. {@code #{param.code}} for {@code code}.
+     * reset link, see {@link #passwordResetPage()}, of an email change link, see {@link #emailChangePage()}, of a link which undoes an email change, see
+     * {@link #emailChangeUndoPage()}, and of a magic link, see {@link #magicLinkPage()}. It is {@code token} by default. Change it when such a page has a
+     * request parameter {@code token} of its own. It must consist of letters, digits, {@code -}, {@code .}, {@code _} or {@code ~}. The page reads the token by
+     * this name, e.g. {@code #{param.code}} for {@code code}.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      * <p>
@@ -365,14 +369,14 @@ public @interface SecurityConfig {
     String tokenParameter() default "token";
 
     /**
-     * Returns the most links sent per email within a time window, of all kinds together: email verification, password reset and magic link, in the format of
-     * {@link #clientRateLimit()}, or {@code 0} for no limit. The default is {@code 3/PT15M}, 3 per 15 minutes. Each link costs a mail and replaces the earlier
-     * link of its kind, so it stops whoever floods the mailbox of a user. It counts apart from {@link #loginRateLimit()}, so that the sending of links cannot
-     * block the password login of the user, nor the other way round. It counts by the given email, and in the background also by the email of the user it
-     * finds, where it sends nothing more once over the limit, without telling. Unknown emails count as well; only a well-formed email gets a counter. A
-     * {@code +tag} does not count, as with {@link #loginRateLimit()}. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the
-     * {@code send...} methods of {@link SecurityAuthenticator} and {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} return
-     * {@code false}.
+     * Returns the most links sent per email within a time window, of all kinds together: email verification, password reset, email change and magic link, in
+     * the format of {@link #clientRateLimit()}, or {@code 0} for no limit. The default is {@code 3/PT15M}, 3 per 15 minutes. Each link costs a mail and
+     * replaces the earlier link of its kind, so it stops whoever floods the mailbox of a user. It counts apart from {@link #loginRateLimit()}, so that the
+     * sending of links cannot block the password login of the user, nor the other way round. It counts by the given email, and in the background also by the
+     * email of the user it finds, where it sends nothing more once over the limit, without telling. Unknown emails count as well; only a well-formed email gets
+     * a counter. A {@code +tag} does not count, as with {@link #loginRateLimit()}. An email change counts by the new email, and its notice by the current one
+     * with a counter of its own. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the {@code send...} methods of
+     * {@link SecurityAuthenticator} and {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} return {@code false}.
      * <p>
      * A {@code #{...}} value is evaluated on every use, on the thread which calls the {@code send...} method or
      * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}; any other only once when the application starts.
@@ -588,6 +592,155 @@ public @interface SecurityConfig {
     String passwordResetAutoLogin() default "false";
 
     /**
+     * Returns the path of the page which an email change link opens, relative to the context root, with the token as request parameter
+     * {@link #tokenParameter()}. It has no default, and {@link SecurityAuthenticator#sendEmailChange(String, String)} needs it. The user must be logged in
+     * there, so protect the page by a security constraint: on another device, the login then returns to the link by itself. The page changes the email by a
+     * button, e.g.:
+     *
+     * <pre>
+     * &lt;h:form&gt;
+     *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
+     *     &lt;h:commandButton value="Change my email to #{security.getEmailChange(param.token)}" action="#{security.changeEmail(param.token)}"&gt;
+     *         &lt;f:ajax execute="@form" render=":messages" /&gt;
+     *     &lt;/h:commandButton&gt;
+     * &lt;/h:form&gt;
+     * </pre>
+     * <p>
+     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
+     * slash, without fragment.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendEmailChange(String, String)}, on
+     * the thread which calls it; any other only once when the application starts.
+     * <p>
+     * It may be a folder with a welcome file, e.g. {@code /user/email/}.
+     *
+     * @return The path of the page which an email change link opens.
+     */
+    String emailChangePage() default "";
+
+    /**
+     * Returns how long an email change link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code PT1H}, one hour. It must be at least
+     * one minute, and at most one day.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, on the thread which calls {@link SecurityAuthenticator#sendEmailChange(String, String)}; any other only
+     * once when the application starts.
+     *
+     * @return How long an email change link works.
+     */
+    String emailChangeMaxAge() default "PT1H";
+
+    /**
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendEmailChange(String, String)}, whether another user has the new
+     * email or not. The default is {@code When the new email is not in use yet, a link which confirms it is on its way.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailChangeSent}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     *
+     * @return The message which the {@code security} bean shows after it sends an email change link.
+     */
+    String emailChangeSentMessage() default "When the new email is not in use yet, a link which confirms it is on its way.";
+
+    /**
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#changeEmail(String)} changed the email. The default is
+     * {@code Your email is changed.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailChanged}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     *
+     * @return The message which the {@code security} bean shows after it changed the email.
+     */
+    String emailChangedMessage() default "Your email is changed.";
+
+    /**
+     * Returns the message which the {@code security} bean shows when {@link SecurityFacade#changeEmail(String)} did not change the email: the link is used or
+     * expired, or of another user, or another user got the new email meanwhile. The default is {@code Your email is not changed. Ask for a new link.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailChangeFailed}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     *
+     * @return The message which the {@code security} bean shows when the email is not changed.
+     */
+    String emailChangeFailedMessage() default "Your email is not changed. Ask for a new link.";
+
+    /**
+     * Returns how long the old email can undo an email change, as {@link Duration#parse(CharSequence)} takes it, or {@code 0} for no undo. The default is
+     * {@code P7D}, seven days. It must be at least one day, and at most 30 days.
+     * <p>
+     * The user cannot change the email again during this time, except back to the old one. Somebody who took over an account could else change the email twice,
+     * and take the account back by the undo of the second change. Nobody else gets the old email during this time by
+     * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, by a login by a provider or by an email change. A change of an email which was
+     * not verified has no undo, and the user can change the email again at once.
+     * <p>
+     * The link in the mail to the old email sets a new password during this whole time, so whoever controls an old mailbox can take over the account: do not
+     * choose it longer than needed. A shorter one fails a user who is away for a few days. For NIST SP 800-63B, use {@code P1D}. An application which wants to
+     * disallow another email change for a longer time must implement its own check: let {@link SecurityUserStore#updateEmail(SecurityUser, String)} store the
+     * time of the change, and check that time before calling {@link SecurityAuthenticator#sendEmailChange(String, String)}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, on the thread which calls {@link SecurityAuthenticator#sendEmailChange(String, String)},
+     * {@link SecurityAuthenticator#changeEmail(String)} or {@link SecurityAuthenticator#isEmailChangeAllowed()}; any other only once when the application
+     * starts.
+     *
+     * @return How long the old email can undo an email change.
+     */
+    String emailChangeUndoGracePeriod() default "P7D";
+
+    /**
+     * Returns the message which the {@code security} bean shows when {@link SecurityFacade#sendEmailChange(String, String)} is refused, because the last email
+     * change of the user is within the {@link #emailChangeUndoGracePeriod()}. The default is {@code You changed your email recently. Try again later.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailChangeTooSoon}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     *
+     * @return The message which the {@code security} bean shows when the last email change is too recent.
+     */
+    String emailChangeTooSoonMessage() default "You changed your email recently. Try again later.";
+
+    /**
+     * Returns the path of the page which the link of an email change opens for the old email, relative to the context root, with the token as request parameter
+     * {@link #tokenParameter()}. It has no default, and an application with an {@link #emailChangePage()} needs it, unless
+     * {@link #emailChangeUndoGracePeriod()} is {@code 0}. The user cannot log in when somebody else changed the email, so the page must be public. It undoes
+     * the change by a new password, e.g.:
+     *
+     * <pre>
+     * &lt;h:form&gt;
+     *     &lt;input type="hidden" name="token" value="#{param.token}" /&gt;
+     *     &lt;h:inputSecret value="#{yourUndoBacking.newPassword}" required="true" /&gt;
+     *     &lt;h:commandButton value="Change my email back to #{security.getEmailChangeUndo(param.token)}"
+     *         action="#{security.undoEmailChange(param.token, yourUndoBacking.newPassword)}"&gt;
+     *         &lt;f:ajax execute="@form" render=":messages" /&gt;
+     *     &lt;/h:commandButton&gt;
+     * &lt;/h:form&gt;
+     * </pre>
+     * <p>
+     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
+     * slash, without fragment.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendEmailChange(String, String)} and
+     * {@link SecurityAuthenticator#changeEmail(String)}, on the thread which calls it; any other only once when the application starts.
+     * <p>
+     * It may be a folder with a welcome file, e.g. {@code /undo/}.
+     *
+     * @return The path of the page which undoes an email change.
+     */
+    String emailChangeUndoPage() default "";
+
+    /**
+     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#undoEmailChange(String, String)} undid an email change. The default
+     * is {@code Your old email is restored, and your new password is set.}
+     * <p>
+     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailChangeUndone}}.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     *
+     * @return The message which the {@code security} bean shows after it undid an email change.
+     */
+    String emailChangeUndoneMessage() default "Your old email is restored, and your new password is set.";
+
+    /**
      * Returns the path of the page which a magic link opens, relative to the context root, with the token as request parameter {@link #tokenParameter()}.
      * Defaults to the {@link #loginPage()}. Unless {@link #magicLinkAutoLogin()}, the page logs in by a button, e.g.:
      *
@@ -759,8 +912,9 @@ public @interface SecurityConfig {
 
     /**
      * Returns how many codes a user may try, in the format of {@link #clientRateLimit()}, or {@code 0} for no limit. The default is {@code 5/PT15M}, 5 per 15
-     * minutes. It counts per user, the valid codes included, at login and by {@link SecurityAuthenticator#enableMfa(String, String)},
-     * {@link SecurityAuthenticator#disableMfa(String)} and {@link SecurityAuthenticator#replaceRecoveryCodes(String)}. A refused attempt is not checked.
+     * minutes. It counts per user, the valid codes included, at login and by {@link SecurityAuthenticator#sendEmailChange(String, String, String)},
+     * {@link SecurityAuthenticator#enableMfa(String, String)}, {@link SecurityAuthenticator#disableMfa(String)} and
+     * {@link SecurityAuthenticator#replaceRecoveryCodes(String)}. A refused attempt is not checked.
      * <p>
      * Each guess of a code of 6 digits has a chance of 3 in a million, as three codes are valid at a time. By default, someone who knows the password can try
      * 480 a day: a chance of about 0.14 percent a day. The limit slows guessing down; it does not turn MFA off after a number of failures. Whoever knows the

@@ -357,6 +357,7 @@ class CredentialChangeTest {
         tokens.currentUser = () -> users.user;
         passwordHashing.init(new Hasher());
         users.user = new User(EMAIL, CURRENT + OLD, true, null);
+        Stubs.inject(userStores, "tokenStores", tokenStores);
         Stubs.inject(userStores, "userStore", new FirstUse<>(() -> users));
         Stubs.inject(tokenStores, "tokenStore", new FirstUse<>(() -> Optional.of(tokens)));
         Stubs.inject(rateLimits, "rateLimiter", new FirstUse<>(() -> new MemoryRateLimiter(10)));
@@ -1032,7 +1033,7 @@ class CredentialChangeTest {
 
     private boolean resetByLink(Supplier<String> passwordHash) {
         return LinkKind.PASSWORD_RESET.onVerify(new LinkKind.Use(users, tokens, passwordHash, user -> {
-        }), users.user);
+        }, Optional::empty), new StoredToken(users.user, SecurityTokenType.PASSWORD_RESET, Instant.MAX));
     }
 
     /**
@@ -1080,7 +1081,8 @@ class CredentialChangeTest {
     }
 
     private void persistLinks() {
-        for (var type : List.of(SecurityTokenType.MAGIC_LINK, SecurityTokenType.PASSWORD_RESET, SecurityTokenType.EMAIL_VERIFICATION)) {
+        for (var type : List
+            .of(SecurityTokenType.MAGIC_LINK, SecurityTokenType.PASSWORD_RESET, SecurityTokenType.EMAIL_CHANGE, SecurityTokenType.EMAIL_VERIFICATION)) {
             tokens.persist(users.user, type.name(), type, Instant.now().plus(MAX_AGE));
         }
     }

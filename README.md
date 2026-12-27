@@ -53,21 +53,21 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 
 | Application | Uses | Purpose |
 |---|---|---|
-| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset, magic link, provider and MFA settings; optional |
+| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset, email change, magic link, provider and MFA settings; optional |
 | User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller unique ID (never changed and never reused, e.g. the primary key), groups, email, whether the email is verified, password hash; for MFA also the secret, whether it is required, and whether it may be set up at login |
-| User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users by caller unique ID and by email, tell whether an email is in use, change password hashes, mark emails verified; for MFA also change the secret and the last used time step |
+| User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users by caller unique ID and by email, tell whether an email is in use, replace password hashes; for links by mail also mark emails verified, and set the password hash after a reset; for `sendEmailChange` also change the email; for MFA also change the secret and the last used time step |
 | Sign-up | [`SecurityUserCreator`](src/main/java/org/omnifaces/security/SecurityUserCreator.java) | store a new user, usually by a lambda; only for `signUp` |
 | Password hash | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; only when your application stores a password without `signUp` |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | fully optional: hash and verify passwords by another algorithm than the built-in PBKDF2 |
 | Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Jakarta Validation of a password, based on [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver); optional |
-| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token; only for remember me, email verification, password reset, magic links and MFA |
-| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, magic links and MFA |
-| Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset and magic links; only for `signUp`, `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink` |
+| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token, for `sendEmailChange` also an email; only for remember me, email verification, password reset, email change, magic links and MFA |
+| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, email change, magic links and MFA |
+| Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset, email change and magic links; only for `signUp`, `sendEmailVerification`, `sendPasswordReset`, `sendEmailChange` and `sendMagicLink` |
 | External login service | [`SecurityExternalLoginStore`](src/main/java/org/omnifaces/security/SecurityExternalLoginStore.java) | link logins by a provider to users, sign users up by one; only for login by a provider |
 | Provider user finder | [`SecurityOAuthUserFinder`](src/main/java/org/omnifaces/security/SecurityOAuthUserFinder.java) | fully optional: read the user info of a provider which is no plain JSON object |
 | Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | fully optional: count attempts in a store which every node of a cluster shares, else each node counts in memory |
-| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, forget remember me, email verification, password reset, magic links, login by a provider, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
-| Without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | sign up, log in and out, change the password, remember me, email verification, password reset, magic links, login by a provider or by your own check, MFA; for servlets, REST and filters |
+| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, forget remember me, email verification, password reset, email change, magic links, login by a provider, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
+| Without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | sign up, log in and out, change the password, remember me, email verification, password reset, email change, magic links, login by a provider or by your own check, MFA; for servlets, REST and filters |
 
 ## Usage
 
@@ -318,7 +318,7 @@ Check the strength of the new password in the form, e.g. by [`@SecurePassword`](
 
 A password change logs out every other login of the user: each other session on its next request, see also [Logged-in sessions](#logged-in-sessions), and each remember me.
 That includes the remember me of the current device, because its cookie may be copied: the user ticks it again at the next login.
-It also deletes any pending magic links and password reset links of the user, and verification links when the email is verified already.
+It also deletes any pending magic links, password reset links and email change links of the user, and verification links when the email is verified already.
 The current session stays logged in, with a new session ID.
 With `@SecurityConfig(refreshLoginOnUserChange = "false")`, the other sessions stay logged in until they expire, but this is not recommended.
 It counts as a password login for the [rate limits](#rate-limits).
@@ -416,7 +416,7 @@ It refuses a password which:
 - is made of repeats, sequences or keyboard walks on QWERTY, AZERTY, QWERTZ, ЙЦУКЕН or the numeric keypad, such as `passwordpassword`, `123456789`, `qwerty123456`, `azerty` or `789456123`, unless switched off by `@SecurePassword(rejectRepeats = false)`, `@SecurePassword(rejectSequences = false)` and `@SecurePassword(rejectKeyboardWalks = false)`;
 - is made of default common words in English, French, German, Dutch, Spanish, Portuguese, Italian, Russian, Ukrainian and Belarusian, such as `password`, `p4ssw0rd`, `Welcome2024!` or `iloveyoudragon`, unless switched off by `@SecurePassword(rejectCommonWords = false)`;
 - is made of additional common words which you can specify in `@SecurePassword(additionalCommonWords)`;
-- is made of the email of the logged-in user, or of the user of the password reset link in the request, or the part of that email before the `@`;
+- is made of the email of the logged-in user, or of the user of the password reset link or [undo link](#undo-an-email-change) in the request, or the part of that email before the `@`;
 - is made of the host of `@SecurityConfig(baseURL)`, or one of its labels but the last.
 
 It checks the entire password, without regard to case, after NFC normalization.
@@ -482,7 +482,7 @@ Do **not** call `changeSessionId` yourself: OmniSecurity already does.
 
 OmniSecurity has no flag for a blocked user: your `SecurityUserStore` and `SecurityExternalLoginStore` implementations must ensure that their `find...(...)` methods do not return one.
 That goes for `findByEmail` and `findByCallerUniqueId`, and for a [login by a provider](#login-by-a-provider) also for `findByExternalLogin`.
-When your application blocks a user, first commit the block, then call `revokeLogins(user)` of `SecurityAuthenticator`: it deletes every remember me of the user, and every link which was mailed already.
+When your application blocks a user, first commit the block, then call `revokeLogins(user)` of `SecurityAuthenticator`: it deletes every remember me of the user, and every link which was mailed already, except the one which [undoes an email change](#undo-an-email-change).
 The user can then no longer log in, and each session is logged out on its next request, unless you set `@SecurityConfig(refreshLoginOnUserChange = "false")`.
 
 Do not block a user by letting `isEmailVerified()` return `false`: a password reset verifies the email again.
@@ -616,7 +616,7 @@ public Response login(@FormParam("email") String email, @FormParam("password") S
 
 ### Links by mail
 
-Email verification, password reset and magic links are links with a one-time token, which OmniSecurity mails to the user.
+Email verification, password reset, email change and magic links are links with a one-time token, which OmniSecurity mails to the user.
 Configure the absolute URL of your application by `@SecurityConfig(baseURL)`; without it, no link can be sent, and OmniSecurity will log a warning when your application starts.
 OmniSecurity builds the links from `baseURL`, never from the request URI.
 Use `https` in production, because a link proves control of the email, and a magic link logs in; `http` on a host which is not local will log a warning.
@@ -631,7 +631,7 @@ public class ApplicationConfig {
 Sending links needs two CDI beans in your application:
 
 - a [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) implementation, which stores the hash of each token; its javadoc shows the recommended JPA based implementation
-- a [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the links; its javadoc shows an example
+- a [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the links; its javadoc shows an example, and tells which methods you need only for magic links and [email changes](#change-the-email)
 
 When `baseURL` is set, your application does not start without a `SecurityTokenStore`.
 There is one exception: a [login by a provider](#login-by-a-provider) needs `baseURL` too, but no links.
@@ -646,11 +646,14 @@ The background work runs in a transaction of its own, which does not see a user 
 So call `signUp` and the `send...(email)` methods *outside* the transaction which stores the user, else no mail is sent.
 Each call mails the user and replaces the earlier link of that kind, and counts for the [rate limits](#rate-limits).
 
-A link opens its page, by default the `@SecurityConfig(loginPage)`, with the token as request parameter `token`.
+A link opens its page, by default the `@SecurityConfig(loginPage)`, except the links of an [email change](#change-the-email), whose pages have no default, with the token as request parameter `token`.
 When the page has a request parameter `token` of its own, configure another name by `@SecurityConfig(tokenParameter)`, e.g. `code`, and read `param.code` on the page.
 The page gets `Referrer-Policy: strict-origin` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
 It also forbids any page, also of your application itself, to show it in a frame, so that its button cannot be clicked through a disguise.
-A link works only once, and only for the email it was sent to, so a link which was sent to an earlier email no longer works.
+A link works only once, and stops working once the email of the user changes.
+
+The page of a link needs the token on every submit, so the samples have it as a hidden input: `<h:form>` posts to the page without its query string.
+With [OmniFaces](https://omnifaces.org), use `<o:form>` and leave the hidden input out: it posts to the URL with the token.
 
 ### Sign-up
 
@@ -1061,15 +1064,198 @@ public class EmailVerificationResource {
 
 #### Change the email
 
-Whoever controls the email can take over the account by a password reset, so protect a change of the email in your application:
+A logged-in user can change the email by `sendEmailChange(currentPassword, newEmail)` of `SecurityAuthenticator`.
+OmniSecurity mails a link to the new email and a notice to the current email, see also [Links by mail](#links-by-mail).
+The email changes only once the user opens that link and confirms it, so it is verified from the start.
+Until then, the user logs in by the current email.
+The link works for one hour by default: configure it by `@SecurityConfig(emailChangeMaxAge)`, from one minute to one day.
 
-1. Ask for the current password, or for a new login when the user has none, so that a stolen session cannot change it.
-2. Store the new email as `SecurityUserStore.normalizeEmail(email)` returns it, let `isEmailVerified()` return `false` again, and commit.
-   For a user with MFA, verify the new email before you store it, see also [Turn MFA on and off](#turn-mfa-on-and-off).
-3. Send a new link by `sendEmailVerification(email)`.
-4. Mail a notice to the old email, so that the user knows of a change by somebody else.
+The old email then gets a link which [undoes the change](#undo-an-email-change), for 7 days by default.
+During that time, the user cannot change the email again.
 
-Until the new email is verified, the user cannot log in, also not by a remember me cookie.
+Configure the page of the link by `@SecurityConfig(emailChangePage)`; it has no default, and `sendEmailChange` throws an exception without it.
+The user must be logged in there, so protect it by a security constraint: on another device, the user then logs in first, and returns to the link by itself.
+
+```java
+@SecurityConfig(…, 
+    baseURL = "https://example.com",
+    emailChangePage = "/user/email.xhtml")
+public class ApplicationConfig {
+}
+```
+
+It also needs these methods, whose javadoc shows an example:
+
+- `updateEmail` of your [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) implementation, which stores the new email as verified
+- `persist` with an email of your [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) implementation, and `getEmail` of your [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) entity, which keep the new email in the optional `email` column of the token table, so that it is not in the link and your access log
+- `sendEmailChange` of your [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the link to the new email
+- `sendEmailChangeNotice` of your `SecurityMailer` implementation, which mails a notice to the current email, so that the user knows of a change by somebody else, and can stop it by a password reset, as long as the link is not used yet
+- `sendEmailChangeUndo` of your `SecurityMailer` implementation, which mails the link which undoes the change to the old email
+- `sendEmailChangeUndoNotice` of your `SecurityMailer` implementation, which mails a notice to the email which an undo took away
+
+Asking for the current password makes sure that a stolen session is not enough.
+A user without a password cannot change the email this way: let such a user set a password by a [password reset](#password-reset) first.
+When another user has the new email already, only the notice goes out, and the user sees the same message, so it does not tell that the email is registered.
+
+A user who has [MFA](#mfa) on also needs a code: use `sendEmailChange(currentPassword, newEmail, code)`, with a code of the authenticator app or a recovery code.
+It ignores the code of a user without MFA, so one form can serve all users.
+
+Only the user who asked for the link can use it, and must be logged in.
+So when the user made a typo, whoever receives the mail cannot take over the account.
+The user stays logged in, and keeps the password, MFA, remember me and linked providers.
+A password change, a password reset and `revokeLogins(user)` make the link stop working.
+
+When your application lets `getCallerUniqueId` return the email, it cannot use this, because the caller unique ID of a user may never change.
+
+<details open>
+<summary><b>Faces</b></summary>
+
+A form on the account page sends the link:
+
+```xml
+<h:form>
+    <h:inputSecret value="#{yourAccountBacking.currentPassword}" required="true" />
+    <h:inputText value="#{yourAccountBacking.newEmail}" required="true" />
+    <h:commandButton value="Change email" action="#{security.sendEmailChange(yourAccountBacking.currentPassword, yourAccountBacking.newEmail)}">
+        <f:ajax execute="@form" render=":messages" />
+    </h:commandButton>
+</h:form>
+<h:messages id="messages" />
+```
+
+With MFA, add a field for the code, `rendered="#{security.mfaEnabled}"`, and pass it as third argument.
+Hide the form by `rendered="#{security.emailChangeAllowed}"` as long as the user cannot change the email again.
+
+Put `@Email` of Jakarta Validation on `newEmail`: `sendEmailChange` throws an exception for a malformed email.
+
+The page of the link shows the new email and has a button.
+The button also updates the `<h:panelGroup>` around the form, so that the page tells when the link was used up in the meantime.
+
+```xml
+<c:set var="newEmail" value="#{security.getEmailChange(param.token)}" scope="request" />
+<h:panelGroup id="link" layout="block">
+    <c:if test="#{not empty param.token and empty newEmail}">
+        <p>This link is used or expired, or it is for another user.</p>
+    </c:if>
+    <c:if test="#{not empty newEmail}">
+        <h:form>
+            <p>Change your email to #{newEmail}?</p>
+            <input type="hidden" name="token" value="#{param.token}" />
+            <h:commandButton value="Change" action="#{security.changeEmail(param.token)}">
+                <f:ajax execute="@form" render=":link :messages" />
+            </h:commandButton>
+        </h:form>
+    </c:if>
+</h:panelGroup>
+<h:messages id="messages" />
+```
+
+After the change, the user goes to the `@SecurityConfig(landingPage)`.
+Configure the messages by `@SecurityConfig(emailChangeSentMessage)`, `emailChangedMessage`, `emailChangeFailedMessage` and `emailChangeTooSoonMessage`.
+
+</details>
+
+<details>
+<summary><b>Servlet and REST</b></summary>
+
+Use the same methods of `SecurityAuthenticator`.
+Call `changeEmail` only on a POST request, because a mail scanner may open the link before the user does.
+
+```java
+authenticator.sendEmailChange(currentPassword, newEmail); // Returns false when the password is wrong, a code is needed, the last change is too recent, or a rate limit refuses it.
+authenticator.sendEmailChange(currentPassword, newEmail, code); // The same, for a user who has MFA on.
+authenticator.isEmailChangeAllowed(); // Returns false when the last change is too recent.
+authenticator.getEmailChange(token); // Returns the new email, or empty when the link does not work for this user.
+authenticator.changeEmail(token); // Returns whether the email is changed.
+```
+
+</details>
+
+#### Undo an email change
+
+Somebody who took over a session and knows the password can change the email at once, and then a password reset by the old email no longer helps.
+So right before OmniSecurity stores the new email, it mails an undo link to the old email, by which the user takes the account back.
+When your `SecurityMailer` throws while sending that undo link, the user keeps the old email, and can use the link in the mail to the new email again.
+
+Configure the page of that link by `@SecurityConfig(emailChangeUndoPage)`.
+It is required when `emailChangePage` is set, unless `emailChangeUndoGracePeriod` is `0`, and has no default: without it, your application does not start.
+
+```java
+@SecurityConfig(…, 
+    baseURL = "https://example.com",
+    emailChangeUndoPage = "/recover-my-email.xhtml")
+public class ApplicationConfig {
+}
+```
+
+It must be public, because the user cannot log in at that moment.
+On that page:
+
+- Show the old email by `getEmailChangeUndo(token)`, which does not use the link up.
+- Let a form set a new password by `undoEmailChange(token, newPassword)`, and check its strength, e.g. by [`@SecurePassword`](#password-strength).
+
+An undo restores the old email, and further does [what a password reset does](#what-a-password-reset-does).
+It does not log in.
+A notice goes to the email which the user had until then.
+
+The link works for the `@SecurityConfig(emailChangeUndoGracePeriod)`, by default `P7D`, from one day to 30 days.
+In that time:
+
+- The user cannot change the email again, so there is never more than one such link.
+  Changing back to the old email is always allowed, and ends the link.
+  To disallow another change for a longer time, implement your own check: store the time of the change in `updateEmail` of your `SecurityUserStore` implementation, and check it before you call `sendEmailChange`.
+- Nobody else gets the old email by `signUp`, by a [login by a provider](#login-by-a-provider) or by an email change.
+  That includes the email with another `+tag`, but no other ways to write it, such as with other dots.
+  When several users share one mailbox by such tags, the other tags are free again once the first change is over; each user keeps the own old email.
+  When your application signs up users by itself, it can still give the old email to another user, and the undo then fails.
+- Whoever can read the old mailbox can take the account back, so do not choose it longer than needed.
+- A password change, a password reset and `revokeLogins(user)` do not end the link, because a thief can do these too.
+
+Set `emailChangeUndoGracePeriod = "0"` and no `emailChangeUndoPage` for no undo and no limit.
+A change of an email which was never verified has no undo and no limit either, because that email may be of somebody else.
+
+MFA stays as it is, so that whoever controls the old mailbox does not get past it.
+When a thief turned MFA on, the user cannot log in after the undo without a code of the thief.
+Tell the user in the mail and on the page whom to contact then, and let an administrator turn MFA off by `deleteTotpSecret` of your `SecurityUserStore` implementation.
+
+<details open>
+<summary><b>Faces</b></summary>
+
+```xml
+<c:set var="oldEmail" value="#{security.getEmailChangeUndo(param.token)}" scope="request" />
+<h:panelGroup id="link" layout="block">
+    <c:if test="#{not empty param.token and empty oldEmail}">
+        <p>This link is used or expired.</p>
+    </c:if>
+    <c:if test="#{not empty oldEmail}">
+        <h:form>
+            <p>Change your email back to #{oldEmail}, and set a new password.</p>
+            <input type="hidden" name="token" value="#{param.token}" />
+            <h:inputSecret value="#{yourUndoBacking.newPassword}" required="true" />
+            <h:commandButton value="Undo" action="#{security.undoEmailChange(param.token, yourUndoBacking.newPassword)}">
+                <f:ajax execute="@form" render=":link :messages" />
+            </h:commandButton>
+        </h:form>
+    </c:if>
+</h:panelGroup>
+<h:messages id="messages" />
+```
+
+After the undo, the user goes to the `@SecurityConfig(loginPage)`, with the `@SecurityConfig(emailChangeUndoneMessage)`.
+
+</details>
+
+<details>
+<summary><b>Servlet and REST</b></summary>
+
+Use the same methods of `SecurityAuthenticator`, and call `undoEmailChange` only on a POST request.
+
+```java
+authenticator.getEmailChangeUndo(token); // Returns the old email, or empty when the link does not work.
+authenticator.undoEmailChange(token, newPassword); // Returns whether the change is undone.
+```
+
+</details>
 
 #### Automatic login by the verification link
 
@@ -1243,7 +1429,7 @@ public class PasswordResetResource {
 The link proves that the user controls the email, so a reset takes the account back from anybody else:
 
 - It stores the hash of the new password by `updatePasswordHash` of your `SecurityUserStore` implementation, and marks the email verified.
-- It forgets every [remember me](#remember-me) of the user, and deletes all its links.
+- It forgets every [remember me](#remember-me) of the user, and deletes all its links, except the one which [undoes an email change](#undo-an-email-change).
 - It unlinks every [login by a provider](#login-by-a-provider), because whoever linked it need not be the one who controls the email.
   The user can link it again.
 - It logs out a caller who is logged in as the user at once, and every other session of the user on its next request, see also [Logged-in sessions](#logged-in-sessions).
@@ -2004,8 +2190,8 @@ To move to another phone, the user turns MFA off and on again.
 When a user lost both the phone and the recovery codes, let an administrator check who it is, and let your application call `deleteTotpSecret(user)` of your `SecurityUserStore`.
 
 A change of the email does not turn MFA off.
-So for a user with MFA, store the new email only after it is verified: the user could else give the account the email of another person, who is then locked out.
-OmniSecurity has no link which verifies an email before it is stored: mail one with a token of your own, or let the user turn MFA off, change and verify the email, and turn MFA on again.
+So never store a new email which is not verified yet: the user could else give the account the email of another person, who is then locked out.
+Let the user [change the email](#change-the-email) by `sendEmailChange`, which stores it only once it is verified.
 
 #### Ask for the MFA code
 
@@ -2268,7 +2454,7 @@ This servlet redirects, so let the script post the answer by a form.
 When the script calls `fetch`, use `loginVerifiedUser`, which returns the `AuthenticationStatus` as `login` does.
 
 A password reset does not delete passkeys, because OmniSecurity does not know them.
-Delete those of the user in `updatePasswordHash` of your `SecurityUserStore` implementation, which OmniSecurity calls only for a password reset: whoever added them need not be the one who controls the email.
+Delete those of the user in `updatePasswordHash` of your `SecurityUserStore` implementation, which OmniSecurity calls only for a password reset and an [undo of an email change](#undo-an-email-change): whoever added them need not be the one who controls the email.
 The user can add them again.
 
 Such a passkey is two factors by itself: the device, and the fingerprint, face or PIN.
@@ -2326,10 +2512,10 @@ Configure the limits by these settings of `@SecurityConfig`:
 
 | Setting | Default | Counts |
 |---|---|---|
-| `clientRateLimit` | `20/PT1M` | every password login, password change, turning on of MFA, linking of a provider, code, sign-up, sending of a link, use of a link and return from a provider to a login which waits for it, together, per IP address of the client |
-| `loginRateLimit` | `10/PT1M` | every password login, password change, and turning on of MFA or linking of a provider by password, per email |
-| `mfaRateLimit` | `5/PT15M` | every code of an authenticator app and recovery code, the valid ones included, per user |
-| `linkRateLimit` | `3/PT15M` | every sign-up and every sending of an email verification, password reset or magic link, together, per email |
+| `clientRateLimit` | `20/PT1M` | every password login, password change, email change request, turning on of MFA, linking of a provider, code, sign-up, sending of a link, use of a link and return from a provider to a login which waits for it, together, per IP address of the client |
+| `loginRateLimit` | `10/PT1M` | every password login, password change, email change request, and turning on of MFA or linking of a provider by password, per email |
+| `mfaRateLimit` | `5/PT15M` | every code of an authenticator app and recovery code, the valid ones included and also for an email change, per user |
+| `linkRateLimit` | `3/PT15M` | every sign-up and every sending of an email verification, password reset, email change or magic link, together, per email; an email change counts by the new email, and apart from the others also by the current one |
 | `rateLimitMaxCounters` | `100000` | the most counters in the memory of each node |
 
 A limit is a number of attempts, a slash, and a duration of at least one second and at most one day, e.g. `20/PT1M` for 20 per minute.
@@ -2341,7 +2527,7 @@ Users behind one router share one IP address, so keep that one generous.
 The limits do not count a [sign-up without mail](#sign-up-without-mail): your application does that itself, so limit it there or in front of it.
 Unknown emails count as well, so a limit tells nothing about whether an email is registered.
 An IPv6 client counts by its `/56` network prefix, which one client usually has as a whole, and an IPv4-mapped or NAT64 address by its IPv4 address.
-A `+tag` in the local part of an email does not count, so that `john+shop@example.com` counts as `john@example.com`; the user is still found by the exact email.
+A `+tag` in the local part of an email does not count, so that `john+shop@example.com` counts as `john@example.com`; the user is still found by the email with its tag, unless `findByEmail` of your `SecurityUserStore` implementation drops it.
 A limit per email counts by the email as given, and also by the email of the user which your `SecurityUserStore` implementation finds, so that every spelling which finds one user counts together, also when its database ignores accents.
 A refusal by the latter looks like a wrong password, and for a link nothing is sent, so that it tells nothing about whether an email is registered either.
 
@@ -2432,7 +2618,7 @@ Browsers do not tell the encoding of a form, and without this a server may read 
 A password with e.g. `é`, which was set on a Faces page, then fails there.
 
 GlassFish, Payara and TomEE need no server change.
-Open Liberty needs the feature `concurrent` for `signUp`, `sendEmailVerification`, `sendPasswordReset` and `sendMagicLink`, next to the features of your application.
+Open Liberty needs the feature `concurrent` for `signUp`, `sendEmailVerification`, `sendPasswordReset`, `sendEmailChange` and `sendMagicLink`, next to the features of your application.
 
 WildFly checks the caller of a Jakarta Security login against its own Elytron security domain as well, which knows nothing about the users of your application.
 The login then fails with `ELY01177: Authorization failed`.

@@ -20,9 +20,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 
@@ -33,6 +36,7 @@ import jakarta.enterprise.inject.UnsatisfiedResolutionException;
 import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityMailer;
 import org.omnifaces.security.SecurityToken;
 import org.omnifaces.security.SecurityTokenStore;
@@ -53,6 +57,7 @@ public class TokenLinks {
     private static final String AMBIGUOUS_MAILER = "Sending links needs one CDI bean which implements SecurityMailer, not more.";
     private static final String SEND_FAILED = "Sending a link failed: ";
     private static final char ENCODED = '%';
+    private static final String TOO_SOON_KEY = TokenLinks.class.getName() + ".TOO_SOON";
     private static final String FOLDER_END = "/";
     private static final List<LinkKind> MAGIC_LINK_FIRST = Stream
         .concat(Stream.of(LinkKind.MAGIC_LINK), Arrays.stream(LinkKind.values()).filter(kind -> kind != LinkKind.MAGIC_LINK))
@@ -79,7 +84,7 @@ public class TokenLinks {
     @Inject
     private ExternalLogins externalLogins;
 
-    private record Link(SecurityUser user, URI uri) {
+    private record Link(SecurityUser user, URI uri, String hash, String email) {
     }
 
     /**
@@ -132,11 +137,16 @@ public class TokenLinks {
     /**
      * Checks that links of the given kind can be sent, before the caller changes anything.
      *
+     * @param kind The kind of link.
      * @throws IllegalStateException When the link settings are invalid, the application has no {@link SecurityTokenStore} or not one {@link SecurityMailer},
      * the server offers no managed executor, or the current thread is no thread of the application.
      * @throws UnsatisfiedResolutionException When the application has no {@link SecurityUserStore}.
      */
-    void requireSendable(LinkKind kind) {
+    public void requireSendable(LinkKind kind) {
+        if (kind == LinkKind.EMAIL_CHANGE) {
+            SecuritySettings.current().requireEmailChangeUndo();
+        }
+
         userStores.get();
         rateLimits.linkSendOfUser(Settings.of(kind).rateLimit());
         tokenStores.get();
@@ -163,10 +173,19 @@ public class TokenLinks {
             return Optional.empty();
         }
 
-        var token = Tokens.generateFor(user.get().getEmail());
-        tokenStore.deleteStale(user.get(), kind.tokenType());
-        tokenStore.persist(user.get(), Tokens.hash(token), kind.tokenType(), Instant.now().plus(settings.maxAge()));
-        return Optional.of(new Link(user.get(), URI.create(settings.prefix() + token)));
+        return Optional.of(store(kind, settings, tokenStore, user.get(), null));
+    }
+
+    /**
+     * Creates a link of the given kind for the given user, stores its token instead of its earlier one of that kind, and returns the link. The new email is
+     * that of an {@link LinkKind#EMAIL_CHANGE} link, else {@code null}.
+     */
+    private static Link store(LinkKind kind, Settings settings, SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String newEmail) {
+        var token = Tokens.generateFor(user.getEmail());
+        var hash = Tokens.hash(token);
+        tokenStore.deleteStale(user, kind.tokenType());
+        persist(tokenStore, user, hash, kind, Instant.now().plus(settings.maxAge()), newEmail);
+        return new Link(user, URI.create(settings.prefix() + token), hash, newEmail);
     }
 
     /**
@@ -228,13 +247,107 @@ public class TokenLinks {
     )
     {
         var allowsUser = rateLimits.linkSendOfUser(settings.rateLimit());
+        mail(
+            mailer -> create(kind, settings, tokenStore, email, allowed.and(user -> allowsUser.test(user.getEmail())))
+                .ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri(), link.email()))
+        );
+    }
+
+    /**
+     * Returns whether the given user can change the email now, see {@link SecurityConfig#emailChangeUndoGracePeriod()}.
+     *
+     * @param user The logged-in user.
+     * @return Whether the given user can change the email now.
+     */
+    public boolean allowsChange(SecurityUser user) {
+        return SecuritySettings.current().getEmailChangeUndoGracePeriod().isEmpty() || !emailChanges().isLimited(user);
+    }
+
+    /**
+     * Returns whether the given user can change the email to the given normalized one now: also within the grace period, when it is the old one. When it
+     * returns {@code false}, {@link #isTooSoon()} returns {@code true} in the given request.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @param newEmail The new email, normalized.
+     * @return Whether the given user can change the email to the given one now.
+     */
+    public boolean allowsChange(HttpServletRequest request, SecurityUser user, String newEmail) {
+        if (allowsChange(user) || emailChanges().isReservedFor(user, newEmail)) {
+            return true;
+        }
+
+        request.setAttribute(TOO_SOON_KEY, Boolean.TRUE);
+        return false;
+    }
+
+    private EmailChanges emailChanges() {
+        return new EmailChanges(userStores.get(), tokenStores.get());
+    }
+
+    /**
+     * Mails a link to the given new email, by which the given user changes its email to that one, and a notice to its current email, in the background as
+     * {@link #send(LinkKind, String)} does. The notice goes first, so that no link goes out without it. When another user has the new email, or the password or
+     * email of the user changed meanwhile, only the notice goes out, so the outcome does not tell that the email is registered. The token is stored before the
+     * mails go out, so that a password reset meanwhile deletes it.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @param newEmail The new email, normalized and well-formed.
+     * @return {@code false} when a rate limit refuses it, see {@link RateLimits#allowsEmailChange(HttpServletRequest, Optional, String, String)}; else
+     * {@code true}, also when no link is created or mailing fails.
+     * @throws IllegalStateException As {@link #send(LinkKind, String)} throws it, and when {@link SecurityConfig#emailChangePage()} is not set.
+     */
+    public boolean sendChange(HttpServletRequest request, SecurityUser user, String newEmail) {
+        var kind = LinkKind.EMAIL_CHANGE;
+        var settings = Settings.of(kind);
+        var tokenStore = tokenStores.get();
+
+        if (!rateLimits.allowsEmailChange(request, settings.rateLimit(), user.getEmail(), newEmail)) {
+            return false;
+        }
+
+        mail(mailer -> {
+            var link = createChange(settings, tokenStore, user, newEmail);
+            mailer.get().sendEmailChangeNotice(user, newEmail);
+            link.ifPresent(created -> kind.mail(mailer.get(), created.user(), created.uri(), created.email()));
+        });
+        return true;
+    }
+
+    /**
+     * Creates the link by which the given user changes its email to the given new one, instead of its earlier one, and stores its token. It creates none when a
+     * user has the new email, or when the email or password of the given user changed since the request: what forgets the links of the user then may have run
+     * before the token was stored.
+     */
+    private Optional<Link> createChange(Settings settings, SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String newEmail) {
+        var kind = LinkKind.EMAIL_CHANGE;
+
+        if (new EmailChanges(userStores.get(), tokenStore).isInUse(user, newEmail)) {
+            tokenStore.deleteStale(user, kind.tokenType());
+            return Optional.empty();
+        }
+
+        var link = store(kind, settings, tokenStore, user, newEmail);
+
+        if (!isUnchanged(userStores.get(), user)) {
+            tokenStore.delete(link.hash());
+            return Optional.empty();
+        }
+
+        return Optional.of(link);
+    }
+
+    /**
+     * Runs the given task with the {@link SecurityMailer} of the application in the background, and logs a warning when it fails or is rejected.
+     */
+    private void mail(Consumer<Supplier<SecurityMailer<SecurityUser>>> task) {
         var mailer = mailer();
 
         try {
             executor.execute(() -> {
                 try {
-                    create(kind, settings, tokenStore, email, allowed.and(user -> allowsUser.test(user.getEmail())))
-                        .ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri()));
+                    task.accept(mailer::get);
                 }
                 catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
                     logSendFailure(e);
@@ -262,11 +375,32 @@ public class TokenLinks {
      * @return The user, if the token is valid.
      */
     public Optional<SecurityUser> find(LinkKind kind, String token) {
-        if (isEmpty(token)) {
-            return Optional.empty();
-        }
+        return findToken(kind, token).map(SecurityToken::getUser);
+    }
 
-        return tokenStores.find().flatMap(tokenStore -> find(tokenStore, kind, token));
+    /**
+     * Returns the old email of the given token of a link which undoes an email change, when it is valid, without using it up.
+     *
+     * @param token The token of the link.
+     * @return The old email, if the token is valid.
+     */
+    public Optional<String> findOldEmail(String token) {
+        return findToken(LinkKind.EMAIL_CHANGE_UNDO, token).map(SecurityToken::getEmail);
+    }
+
+    /**
+     * Returns the new email of the given token of an email change link, when it is valid and of a user whom the given predicate allows, without using it up.
+     *
+     * @param token The token of the link.
+     * @param allowed Whether the user of the token may see and use it.
+     * @return The new email, if the token is valid and of such a user.
+     */
+    public Optional<String> findNewEmail(String token, Predicate<SecurityUser> allowed) {
+        return findToken(LinkKind.EMAIL_CHANGE, token).filter(found -> allowed.test(found.getUser())).map(SecurityToken::getEmail);
+    }
+
+    private Optional<? extends SecurityToken<SecurityUser>> findToken(LinkKind kind, String token) {
+        return isEmpty(token) ? Optional.empty() : tokenStores.find().flatMap(tokenStore -> findToken(tokenStore, kind, token));
     }
 
     /**
@@ -301,20 +435,76 @@ public class TokenLinks {
      *
      * @param kind The kind of link.
      * @param token The token of the link.
-     * @param password The new password as the user typed it, for {@link LinkKind#PASSWORD_RESET}; it is hashed only when the token is valid.
+     * @param password The new password as the user typed it, for {@link LinkKind#PASSWORD_RESET} and {@link LinkKind#EMAIL_CHANGE_UNDO}; it is hashed only when
+     * the token is valid.
      * @return The user, if the token is valid; after a password reset, as stored now.
      */
     public Optional<SecurityUser> verify(LinkKind kind, String token, String password) {
         var verified = tokenStores.find()
             .flatMap(
                 tokenStore -> verify(
-                    new LinkKind.Use(userStores.get(), tokenStore, () -> passwordHashing.hash(password), externalLogins::unlinkAll), kind, token
+                    new LinkKind.Use(userStores.get(), tokenStore, () -> passwordHashing.hash(password), externalLogins::unlinkAll, this::undo), kind, token
                 )
             );
         return kind == LinkKind.PASSWORD_RESET ? verified.map(user -> userStores.get().findByCallerUniqueId(user.getCallerUniqueId()).orElse(user)) : verified;
     }
 
+    /**
+     * Returns how an email change can be undone, by the settings of the application of the current thread. The link is mailed on the current thread, so that a
+     * failure stops the change.
+     */
+    private Optional<EmailChanges.Undo> undo() {
+        var settings = SecuritySettings.current();
+        return settings.getEmailChangeUndoGracePeriod().map(maxAge -> {
+            var prefix = settings.getLinkPrefix(LinkKind.EMAIL_CHANGE_UNDO);
+            return new EmailChanges.Undo(maxAge, (user, oldEmail, token) -> {
+                var mailer = mailer();
+
+                try {
+                    LinkKind.EMAIL_CHANGE_UNDO.mail(mailer.get(), user, URI.create(prefix + token), oldEmail);
+                }
+                finally {
+                    release(mailer);
+                }
+            });
+        });
+    }
+
+    /**
+     * Undoes an email change by the given token, see {@link LinkKind#EMAIL_CHANGE_UNDO}, and mails a notice to the email which the user had until now, in the
+     * background as {@link #send(LinkKind, String)} does. When another user has the old email by now, it does nothing, so that the link stays usable.
+     *
+     * @param token The token of the link.
+     * @param newPassword The new password as the user typed it.
+     * @return The user, if the change is undone.
+     */
+    public Optional<SecurityUser> undoChange(String token, String newPassword) {
+        var kind = LinkKind.EMAIL_CHANGE_UNDO;
+        var found = findToken(kind, token).filter(stored -> !userStores.get().isEmailInUse(stored.getEmail()));
+
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+
+        requireMailer();
+        executor.requireAvailable();
+        var undoneEmail = found.get().getUser().getEmail();
+        var undone = verify(kind, token, newPassword);
+        undone.ifPresent(user -> mail(mailer -> mailer.get().sendEmailChangeUndoNotice(user, undoneEmail)));
+        return undone;
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * Returns whether {@link #allowsChange(HttpServletRequest, SecurityUser, String)} refused an email change in the current request.
+     *
+     * @return Whether an email change was refused because the last one was too recent.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public static boolean isTooSoon() {
+        return CurrentExchange.request().getAttribute(TOO_SOON_KEY) != null;
+    }
 
     /**
      * Returns the link which the given request opens: a GET request of the page of a link kind with a token, in an application which
@@ -349,6 +539,10 @@ public class TokenLinks {
         var requestedFolder = SavedRequest.requestedPathOf(request).map(TokenLinks::folderOf);
 
         for (var kind : MAGIC_LINK_FIRST) {
+            if (!settings.hasLinkPage(kind)) {
+                continue;
+            }
+
             var linkPath = settings.getLinkPath(kind);
 
             if (path.equals(linkPath) || requestedFolder.filter(folderOf(linkPath)::equals).isPresent()) {
@@ -362,7 +556,7 @@ public class TokenLinks {
     /**
      * Returns the user of the given token of a link of the given kind by the given token store, and deletes the token, when it is valid. A token which was
      * generated for an earlier email of the user is invalid, also when the email changes meanwhile. Only the call which deletes the token uses it, so a token
-     * which is used twice at the same time works once. Then {@link LinkKind#onVerify(LinkKind.Use, SecurityUser)} runs; when it throws, the token is stored
+     * which is used twice at the same time works once. Then {@link LinkKind#onVerify(LinkKind.Use, SecurityToken)} runs; when it throws, the token is stored
      * again, with its expiry, so that the link stays usable, and the exception propagates.
      */
     static Optional<SecurityUser> verify(LinkKind.Use use, LinkKind kind, String token) {
@@ -381,24 +575,35 @@ public class TokenLinks {
         var user = found.get().getUser();
 
         try {
-            return kind.onVerify(use, user) ? Optional.of(user) : Optional.empty();
+            return kind.onVerify(use, found.get()) ? Optional.of(user) : Optional.empty();
         }
         catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
-            restore(tokenStore, user, hash, kind, found.get().getExpires(), e);
+            restore(use, found.get(), hash, kind, e);
             throw e;
         }
     }
 
     /**
-     * Returns the user of the given token of a link of the given kind by the given token store, when it is valid: stored, and generated for the current email
-     * of the user, see {@link Tokens#isFor(String, String)}.
+     * Returns the stored token of the given token of a link of the given kind, when it is valid: stored, and generated for the current email of its user, see
+     * {@link Tokens#isFor(String, String)}.
      */
-    private static Optional<SecurityUser> find(SecurityTokenStore<SecurityUser> tokenStore, LinkKind kind, String token) {
-        return findToken(tokenStore, kind, token).map(SecurityToken::getUser);
-    }
-
     private static Optional<? extends SecurityToken<SecurityUser>> findToken(SecurityTokenStore<SecurityUser> tokenStore, LinkKind kind, String token) {
         return tokenStore.find(Tokens.hash(token), kind.tokenType()).filter(found -> Tokens.isFor(token, found.getUser().getEmail()));
+    }
+
+    /**
+     * Persists the given token hash, with the given email unless it is {@code null}: only an application which uses email changes stores one.
+     */
+    private static void persist(
+        SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String hash, LinkKind kind, Instant expires, String email
+    )
+    {
+        if (email == null) {
+            tokenStore.persist(user, hash, kind.tokenType(), expires);
+        }
+        else {
+            tokenStore.persist(user, hash, kind.tokenType(), expires, email);
+        }
     }
 
     /**
@@ -409,19 +614,31 @@ public class TokenLinks {
     }
 
     /**
-     * Stores the given token again after its use failed by the given exception, so that the link stays usable. When that fails too, it adds the failure to the
-     * given exception as suppressed.
+     * Stores the given token again after its use failed by the given exception, so that the link stays usable, except an email change link when the password or
+     * email of its user changed meanwhile. When storing it fails too, it adds the failure to the given exception as suppressed.
      */
-    private static void restore(
-        SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String hash, LinkKind kind, Instant expires, Exception failure
-    )
-    {
+    private static void restore(LinkKind.Use use, SecurityToken<SecurityUser> token, String hash, LinkKind kind, Exception failure) {
+        var user = token.getUser();
+
         try {
-            tokenStore.persist(user, hash, kind.tokenType(), expires);
+            persist(use.tokenStore(), user, hash, kind, token.getExpires(), kind.hasEmail() ? token.getEmail() : null);
+
+            if (kind == LinkKind.EMAIL_CHANGE && !isUnchanged(use.userStore(), user)) {
+                use.tokenStore().delete(hash);
+            }
         }
         catch (Exception e) {
             failure.addSuppressed(e);
         }
+    }
+
+    /**
+     * Returns whether the given user still has the same email and password hash in the given store.
+     */
+    private static boolean isUnchanged(SecurityUserStore<SecurityUser> userStore, SecurityUser user) {
+        return userStore.findByCallerUniqueId(user.getCallerUniqueId())
+            .filter(found -> found.getEmail().equals(user.getEmail()) && Objects.equals(found.getPasswordHash(), user.getPasswordHash()))
+            .isPresent();
     }
 
     private static void release(Instance.Handle<?> handle) {
@@ -434,8 +651,12 @@ public class TokenLinks {
         return token == null || token.isEmpty();
     }
 
+    /**
+     * Logs the given failure without its message, which may name an email; only that of an {@link UnsupportedOperationException} is logged, as it tells which
+     * method the application has to implement.
+     */
     private static void logSendFailure(Exception e) {
-        logger.log(WARNING, () -> SEND_FAILED + e.getClass().getName());
+        logger.log(WARNING, () -> SEND_FAILED + (e instanceof UnsupportedOperationException ? e : e.getClass().getName()));
         logger.log(FINE, SEND_FAILED, e);
     }
 

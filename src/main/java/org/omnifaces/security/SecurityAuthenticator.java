@@ -70,6 +70,7 @@ public class SecurityAuthenticator {
     private static final Logger logger = Logger.getLogger(SecurityAuthenticator.class.getName());
 
     private static final String NOT_LOGGED_IN = "Changing the password needs a logged-in user.";
+    private static final String EMAIL_NOT_LOGGED_IN = "Changing the email needs a logged-in user.";
     private static final String LOGIN_AFTER_SETUP_FAILED = "The login after turning MFA on failed; the user can log in again.";
     private static final String MFA_NOT_LOGGED_IN = "Turning MFA off and replacing recovery codes need a logged-in user.";
     private static final String LINK_NOT_LOGGED_IN = "Linking and unlinking a provider need a logged-in user.";
@@ -291,9 +292,10 @@ public class SecurityAuthenticator {
     /**
      * Changes the password of the logged-in user, when the given current password matches. It stores the hash of the new password by
      * {@link SecurityUserStore#replacePasswordHash(SecurityUser, String, String)}, forgets every login with remember me of the user, as
-     * {@link #forgetRememberMe(SecurityUser)} does, the one of the current device included, because its cookie may be copied, and deletes the magic links and
-     * the password reset link of the user, and an email verification link when the email is verified already. The current session stays logged in, and gets a
-     * new session ID; with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on their next request.
+     * {@link #forgetRememberMe(SecurityUser)} does, the one of the current device included, because its cookie may be copied, and deletes the magic links, the
+     * password reset link and the email change link of the user, and an email verification link when the email is verified already. The current session stays
+     * logged in, and gets a new session ID; with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on their next
+     * request.
      * <p>
      * It checks only that the new password is not empty and has at most 1,024 {@code char}s: let the application check its strength, e.g. by
      * {@link SecurePassword} on its form, before calling this. A user without a password gets {@code false}: let such a user set one by
@@ -329,10 +331,11 @@ public class SecurityAuthenticator {
 
     /**
      * Deletes everything by which the given user can log in without password, on all devices: every login with remember me, as
-     * {@link #forgetRememberMe(SecurityUser)} does, and every link which was mailed already, be it a magic link, a password reset link or an email verification
-     * link. A session which is logged in already stays logged in, and a login by a provider stays linked. Call it after the application blocked the user, or
-     * changed its password hash by itself, and committed that: a login which still comes in between is then revoked as well. Without a
-     * {@link SecurityTokenStore}, the application has none of these, and it does nothing.
+     * {@link #forgetRememberMe(SecurityUser)} does, and every link which was mailed already, be it a magic link, a password reset link, an email change link or
+     * an email verification link. Only the link which undoes an email change stays, because a thief could else end it. A session which is logged in already
+     * stays logged in, and a login by a provider stays linked. Call it after the application blocked the user, or changed its password hash by itself, and
+     * committed that: a login which still comes in between is then revoked as well. Without a {@link SecurityTokenStore}, the application has none of these,
+     * and it does nothing.
      * <p>
      * To block a user, let {@link SecurityUserStore} and {@link SecurityExternalLoginStore} no longer find it. With
      * {@link SecurityConfig#refreshLoginOnUserChange()}, its sessions are then logged out on their next request, as they are after a change of the password
@@ -478,10 +481,11 @@ public class SecurityAuthenticator {
      * Sets the given password as the new password of the user of the given password reset token, and deletes the token. It stores the hash of
      * {@link SecurityPasswords#hash(String)} by {@link SecurityUserStore#updatePasswordHash(SecurityUser, String)}, and verifies the email by
      * {@link SecurityUserStore#markEmailVerified(SecurityUser)}: the link proves that the user controls the email. It forgets every login with remember me of
-     * the user, as {@link #forgetRememberMe(SecurityUser)} does, deletes all its links, and unlinks every login by a provider, because whoever linked it need
-     * not be the one who controls the email. When a store throws, the link stays usable, and the exception propagates; with
-     * {@link SecurityConfig#passwordResetAutoLogin()}, it runs within the login, where the server decides whether the exception propagates, the login fails, or
-     * the server answers with status 500. With {@link SecurityConfig#refreshLoginOnUserChange()}, every session of the user is logged out on its next request.
+     * the user, as {@link #forgetRememberMe(SecurityUser)} does, deletes all its links except the one which undoes an email change, and unlinks every login by
+     * a provider, because whoever linked it need not be the one who controls the email. When a store throws, the link stays usable, and the exception
+     * propagates; with {@link SecurityConfig#passwordResetAutoLogin()}, it runs within the login, where the server decides whether the exception propagates,
+     * the login fails, or the server answers with status 500. With {@link SecurityConfig#refreshLoginOnUserChange()}, every session of the user is logged out
+     * on its next request.
      * <p>
      * By default, it does not log in: the user logs in by the login form with the new password, as the OWASP Forgot Password Cheat Sheet advises. A caller who
      * is logged in as the user is logged out at once. With {@link SecurityConfig#passwordResetAutoLogin()}, it also logs in, as
@@ -505,6 +509,164 @@ public class SecurityAuthenticator {
     public boolean resetPassword(String token, String newPassword) {
         PasswordRules.requireNew(newPassword);
         return use(LinkKind.PASSWORD_RESET, token, newPassword);
+    }
+
+    /**
+     * Mails a link to the given new email, by which the logged-in user changes its email to that one, and a notice to the current email, when the given current
+     * password matches. The email changes only once the link is used by {@link #changeEmail(String)}, so it is verified from the start, and until then the user
+     * logs in by the current one. It mails by the {@link SecurityMailer} of the application, which must implement
+     * {@link SecurityMailer#sendEmailChange(SecurityUser, String, URI)} and {@link SecurityMailer#sendEmailChangeNotice(SecurityUser, String)}, and stores the
+     * token by the {@link SecurityTokenStore} of the application, in the background as {@link #sendMagicLink(String)} does. The link is the configured
+     * {@link SecurityConfig#baseURL()}, {@link SecurityConfig#emailChangePage()} and the token as request parameter {@link SecurityConfig#tokenParameter()}. It
+     * works once, within {@link SecurityConfig#emailChangeMaxAge()}. The new email is stored with the token, not in the link, so
+     * {@link SecurityTokenStore#persist(SecurityUser, String, SecurityTokenType, Instant, String)} and {@link SecurityToken#getEmail()} must be implemented.
+     * <p>
+     * When the new email is in use already, only the notice goes out, and it returns {@code true} as well, so show the same response. A user without a password
+     * gets {@code false}, because a stolen session would be enough to take over the account: let such a user set one by {@link #sendPasswordReset(String)}
+     * first. A user who has MFA on gets {@code false} as well: use {@link #sendEmailChange(String, String, String)}. So does a user whose last email change is
+     * within {@link SecurityConfig#emailChangeUndoGracePeriod()}, see {@link #isEmailChangeAllowed()}, unless the new email is the old one of that change.
+     * <p>
+     * The link no longer works after another call, after a password change or reset, and after {@link #revokeLogins(SecurityUser)}. An application whose
+     * {@link SecurityUser#getCallerUniqueId()} returns the email cannot use this.
+     * <p>
+     * It counts as a password login for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#loginRateLimit()}, and for
+     * {@link SecurityConfig#linkRateLimit()} by the new email and, with a counter of its own, by the current one.
+     *
+     * @param currentPassword The current password as the user typed it, not hashed.
+     * @param newEmail The new email, in any case and with any surrounding whitespace.
+     * @return {@code false} when a rate limit refuses it, see {@link #isRateLimited()}, the current password does not match, the user has none or has MFA on,
+     * or the last email change is too recent; else {@code true}, also when the new email is in use or mailing fails.
+     * @throws IllegalArgumentException When the new email is {@code null} or not well-formed.
+     * @throws IllegalStateException When no user is logged in, when {@link SecurityConfig#emailChangePage()} or {@link SecurityConfig#emailChangeUndoPage()} is
+     * not set, or as {@link #sendMagicLink(String)} throws it.
+     */
+    public boolean sendEmailChange(String currentPassword, String newEmail) {
+        return sendEmailChange(currentPassword, newEmail, null);
+    }
+
+    /**
+     * Does what {@link #sendEmailChange(String, String)} does, also for a user who has MFA on: when the given code is valid as well. So a thief who has the
+     * session and the password cannot change the email of such a user. For a user without MFA, the code is ignored.
+     * <p>
+     * It checks the password first, then {@link #isEmailChangeAllowed()}, and then the code, which it uses up. The code counts for
+     * {@link SecurityConfig#mfaRateLimit()}.
+     *
+     * @param currentPassword The current password as the user typed it, not hashed.
+     * @param newEmail The new email, in any case and with any surrounding whitespace.
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it.
+     * @return What {@link #sendEmailChange(String, String)} returns; also {@code false} when the user has MFA on and the code is not valid.
+     * @throws IllegalArgumentException When the new email is {@code null} or not well-formed.
+     * @throws IllegalStateException As {@link #sendEmailChange(String, String)} throws it, and when a code of an authenticator app is given while
+     * {@link SecurityConfig#totpSecretKey()} is missing, invalid or another one than the secret was stored with.
+     */
+    public boolean sendEmailChange(String currentPassword, String newEmail, String code) {
+        Transactions.refuse();
+        var normalizedEmail = RateLimits.requireEmail(newEmail);
+        tokenLinks.requireSendable(LinkKind.EMAIL_CHANGE);
+        var user = requireUser(EMAIL_NOT_LOGGED_IN);
+        var request = CurrentExchange.request();
+        return passwordChanger.isConfirmedByPassword(request, user, currentPassword)
+            && tokenLinks.allowsChange(request, user, normalizedEmail)
+            && mfa.isConfirmed(request, user, code)
+            && tokenLinks.sendChange(request, user, normalizedEmail);
+    }
+
+    /**
+     * Returns whether the logged-in user can change the email now: {@code false} within {@link SecurityConfig#emailChangeUndoGracePeriod()} after the last
+     * change. Use it to hide the form, or to tell this apart from a wrong password after {@link #sendEmailChange(String, String)} returned {@code false}. A
+     * change back to the old email is allowed nevertheless.
+     *
+     * @return Whether the logged-in user can change the email now; {@code false} when nobody is logged in.
+     * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, unless {@link SecurityConfig#emailChangeUndoGracePeriod()} is
+     * {@code 0}.
+     */
+    public boolean isEmailChangeAllowed() {
+        return getUser().filter(tokenLinks::allowsChange).isPresent();
+    }
+
+    /**
+     * Returns the new email of the given token of an email change link, when it is valid and of the logged-in user, without using it up, e.g. to show it on the
+     * page of the link.
+     *
+     * @param token The token of the link.
+     * @return The new email; empty when the token is unknown, used or expired, or not of the logged-in user, or when nobody is logged in.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public Optional<String> getEmailChange(String token) {
+        return tokenLinks.findNewEmail(token, SecurityAuthenticator::isCaller);
+    }
+
+    /**
+     * Changes the email of the logged-in user by the token of an email change link, by {@link SecurityUserStore#updateEmail(SecurityUser, String)}, and uses
+     * the token up. The new email is verified by it. The user must be logged in as the one who asked for the link: whoever receives the mail after a typo in
+     * the new email then cannot confirm it, and take over the account by a password reset. The user stays logged in, and keeps its password, MFA, remember me
+     * and linked providers. Links which were mailed to the old email no longer work.
+     * <p>
+     * Before the email changes, it mails a link to the old email by {@link SecurityMailer#sendEmailChangeUndo(SecurityUser, String, URI)}, which undoes the
+     * change by {@link #undoEmailChange(String, String)}, within {@link SecurityConfig#emailChangeUndoGracePeriod()}. When that fails, the exception
+     * propagates, and the email stays. A change back to the old email, or of an email which was not verified, mails no such link.
+     * <p>
+     * Do it only by a POST request, e.g. of a button on the page of the link: a mail scanner may open the link before the user does. It counts for
+     * {@link SecurityConfig#clientRateLimit()}. When a store throws, the exception propagates, and the link stays usable. The store must commit the new email
+     * by itself, so do not call it within a transaction of the application.
+     *
+     * @param token The token of the link.
+     * @return Whether the email is changed; {@code false} when the token is unknown, used or expired, or not of the logged-in user, when nobody is logged in or
+     * the session was logged out since the request started, when another user got the new email meanwhile, or when a rate limit refuses it, see
+     * {@link #isRateLimited()}.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public boolean changeEmail(String token) {
+        Transactions.refuse();
+        return rateLimits.allowsLinkUse()
+            && tokenLinks.findNewEmail(token, user -> isCaller(user) && passwordChanger.isLoggedIn(CurrentExchange.request(), user)).isPresent()
+            && tokenLinks.verify(LinkKind.EMAIL_CHANGE, token, null).isPresent();
+    }
+
+    /**
+     * Returns the old email of the given token of a link which undoes an email change, when it is valid, without using it up, e.g. to show it on the page of
+     * the link. The caller need not be logged in.
+     *
+     * @param token The token of the link.
+     * @return The old email; empty when the token is unknown, used or expired, or the user has yet another email by now.
+     */
+    public Optional<String> getEmailChangeUndo(String token) {
+        return tokenLinks.findOldEmail(token);
+    }
+
+    /**
+     * Undoes an email change by the token of the link which was mailed to the old email, and uses the token up. It is how a user recovers an account whose
+     * email somebody else changed, so it does what a password reset does: it stores the hash of the given new password, forgets every login with remember me
+     * and every link of the user, and unlinks every login by a provider. Then it restores the old email, as verified. It does not log in, and logs out a caller
+     * who is logged in as the user; with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on their next
+     * request. The user can change the email again at once. A notice goes to the email which the user had until now, by
+     * {@link SecurityMailer#sendEmailChangeUndoNotice(SecurityUser, String)}, in the background.
+     * <p>
+     * MFA stays as it is, so that whoever controls the old mailbox does not get past it. When whoever changed the email turned it on, the administrator has to
+     * turn it off, by {@link SecurityUserStore#deleteTotpSecret(SecurityUser)}.
+     * <p>
+     * Do it only by a POST request, e.g. of a button on the page of the link: a mail scanner may open the link before the user does. It checks the new password
+     * as {@link #resetPassword(String, String)} does, and counts for {@link SecurityConfig#clientRateLimit()}. When a store throws, the exception propagates,
+     * and the link stays usable. Do not call it within a transaction of the application.
+     *
+     * @param token The token of the link.
+     * @param newPassword The new password as the user typed it, not hashed.
+     * @return Whether the change is undone; {@code false} when the token is unknown, used or expired, when another user has the old email by now, or when a
+     * rate limit refuses it, see {@link #isRateLimited()}.
+     * @throws IllegalArgumentException When the new password is {@code null}, empty, or longer than 1,024 {@code char}s.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public boolean undoEmailChange(String token, String newPassword) {
+        PasswordRules.requireNew(newPassword);
+        Transactions.refuse();
+
+        if (!rateLimits.allowsLinkUse()) {
+            return false;
+        }
+
+        var user = tokenLinks.undoChange(token, newPassword);
+        user.filter(SecurityAuthenticator::isCaller).ifPresent(found -> logout());
+        return user.isPresent();
     }
 
     /**

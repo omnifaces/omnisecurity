@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.logging.Handler;
@@ -1008,11 +1009,72 @@ class SecuritySettingsTest {
     }
 
     @Test
+    void emailChangeLinkNeedsItsOwnPage() {
+        var settings = register(servletContext(), OwnPasswordResetPage.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        assertFalse(settings.hasLinkPage(LinkKind.EMAIL_CHANGE));
+        assertTrue(settings.hasLinkPage(LinkKind.MAGIC_LINK));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.getLinkPrefix(LinkKind.EMAIL_CHANGE));
+        assertTrue(exception.getMessage().contains("emailChangePage"), exception.getMessage());
+    }
+
+    @Test
+    void emailChangeNeedsUndoPageUnlessItHasNoGracePeriod() {
+        var message = assertThrows(IllegalStateException.class, () -> resolve(NoEmailChangeUndoPage.class)).getMessage();
+        assertTrue(message.contains("needs @SecurityConfig(emailChangeUndoPage)"), message);
+        message = assertThrows(IllegalStateException.class, () -> resolve(EmailChangeUndoPageWithoutGracePeriod.class)).getMessage();
+        assertTrue(message.contains("emailChangeUndoGracePeriod) is 0"), message);
+        assertEquals(Optional.empty(), resolve(NoEmailChangeUndoGracePeriod.class).getEmailChangeUndoGracePeriod());
+    }
+
+    @Test
+    void emailChangeUndoGracePeriodIsSevenDaysAndWithinOneAndThirtyDays() {
+        var message = assertThrows(IllegalStateException.class, () -> resolve(TooShortEmailChangeUndoGracePeriod.class)).getMessage();
+        assertTrue(message.contains("emailChangeUndoGracePeriod"), message);
+        message = assertThrows(IllegalStateException.class, () -> resolve(TooLongEmailChangeUndoGracePeriod.class)).getMessage();
+        assertTrue(message.contains("emailChangeUndoGracePeriod"), message);
+        assertEquals(Optional.of(Duration.ofDays(7)), register(servletContext(), null).getEmailChangeUndoGracePeriod());
+    }
+
+    private SecuritySettings resolve(Class<?> config) {
+        var settings = register(servletContext(), config.getAnnotation(SecurityConfig.class));
+
+        try {
+            settings.resolve();
+            return settings;
+        }
+        finally {
+            settings.unregister();
+        }
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/email")
+    private static final class NoEmailChangeUndoPage {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/email", emailChangeUndoPage = "/undo", emailChangeUndoGracePeriod = "0")
+    private static final class EmailChangeUndoPageWithoutGracePeriod {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/email", emailChangeUndoGracePeriod = "0")
+    private static final class NoEmailChangeUndoGracePeriod {
+    }
+
+    @SecurityConfig(emailChangeUndoGracePeriod = "PT23H")
+    private static final class TooShortEmailChangeUndoGracePeriod {
+    }
+
+    @SecurityConfig(emailChangeUndoGracePeriod = "P31D")
+    private static final class TooLongEmailChangeUndoGracePeriod {
+    }
+
+    @Test
     void onlyMagicLinkLogsInByDefault() {
         var settings = register(servletContext(), null);
         assertTrue(settings.isLinkAutoLogin(LinkKind.MAGIC_LINK));
         assertFalse(settings.isLinkAutoLogin(LinkKind.EMAIL_VERIFICATION));
         assertFalse(settings.isLinkAutoLogin(LinkKind.PASSWORD_RESET));
+        assertFalse(settings.isLinkAutoLogin(LinkKind.EMAIL_CHANGE));
     }
 
     @Test

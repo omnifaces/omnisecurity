@@ -32,6 +32,7 @@ final class Tokens {
     private static final int TOKEN_BYTES = 32;
     private static final int CHECK_BYTES = 16;
     private static final char SEPARATOR = '.';
+    private static final char MARKER = '#';
     private static final String HASH_ALGORITHM = "SHA-256";
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -72,6 +73,14 @@ final class Tokens {
      */
     static String hash(String token) {
         return Base64.getEncoder().encodeToString(digest(token));
+    }
+
+    /**
+     * Returns the 44 characters under which the token store keeps a row which is no token, made of the given value. They are never the {@link #hash(String)} of
+     * anything, so nobody can use, change or delete the row by a token, such as a forged remember me cookie, also when the value can be guessed.
+     */
+    static String marker(String value) {
+        return MARKER + Base64.getUrlEncoder().withoutPadding().encodeToString(digest(value));
     }
 
     /**

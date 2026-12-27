@@ -33,6 +33,9 @@ public class UserStores {
     @Inject
     private Instance<SecurityUserStore<?>> userStores;
 
+    @Inject
+    private TokenStores tokenStores;
+
     @SuppressWarnings("unchecked")
     private final FirstUse<SecurityUserStore<SecurityUser>> userStore = new FirstUse<>(() -> (SecurityUserStore<SecurityUser>) userStores.get());
 
@@ -58,13 +61,15 @@ public class UserStores {
     }
 
     /**
-     * Returns whether a user has the given email, also one whom {@link #findByEmail(String)} hides, see {@link SecurityUserStore#isEmailInUse(String)}.
+     * Returns whether a user has the given email, also one whom {@link #findByEmail(String)} hides, see {@link SecurityUserStore#isEmailInUse(String)}, or it
+     * is reserved for a user who changed it, see {@link EmailChanges}.
      *
      * @param email The email, in any case and with any surrounding whitespace.
-     * @return Whether a user has the given email.
+     * @return Whether a user has the given email, or it is reserved.
      */
     boolean isEmailInUse(String email) {
-        return get().isEmailInUse(SecurityUserStore.normalizeEmail(email));
+        var normalized = SecurityUserStore.normalizeEmail(email);
+        return get().isEmailInUse(normalized) || tokenStores.find().filter(tokenStore -> EmailChanges.isReserved(tokenStore, normalized)).isPresent();
     }
 
 }

@@ -175,8 +175,8 @@ public interface SecurityExternalLoginStore<U extends SecurityUser> {
     List<String> findProviders(U user);
 
     /**
-     * Unlinks all logins by the given provider from the given user. OmniSecurity also calls it for each provider of a user who resets the password: whoever
-     * linked these logins need not be the one who controls the email.
+     * Unlinks all logins by the given provider from the given user. OmniSecurity also calls it for each provider of a user who resets the password or undoes an
+     * email change: whoever linked these logins need not be the one who controls the email.
      *
      * @param user The user.
      * @param provider The {@link SecurityOAuthProvider#name()}.
@@ -191,8 +191,9 @@ public interface SecurityExternalLoginStore<U extends SecurityUser> {
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
      * @param login The user as the provider knows it. Its email is lower cased; the user can change it at some providers, so never take it as proof of who the
-     * user is. Store {@link SecurityOAuthUser#emailVerified()}, so that {@link SecurityUser#isEmailVerified()} returns it: when {@code false}, OmniSecurity
-     * sends an email verification link, see {@link SecurityConfig#emailVerificationRequired()}.
+     * user is. Store it as is. When {@link SecurityUserStore#findByEmail(String)} normalizes further, e.g. drops a {@code +tag}, store that form too, in a
+     * unique column of its own. Store {@link SecurityOAuthUser#emailVerified()}, so that {@link SecurityUser#isEmailVerified()} returns it: when {@code false},
+     * OmniSecurity sends an email verification link, see {@link SecurityConfig#emailVerificationRequired()}.
      * @return The created user, or empty when this user may not sign up.
      */
     default Optional<U> createUser(String provider, SecurityOAuthUser login) {

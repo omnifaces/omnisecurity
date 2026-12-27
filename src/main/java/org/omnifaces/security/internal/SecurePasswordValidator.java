@@ -133,7 +133,9 @@ public class SecurePasswordValidator implements ConstraintValidator<SecurePasswo
         var settings = SecuritySettings.of(request.getServletContext());
 
         if (settings.hasLinks()) {
-            authenticator.getPasswordResetUser(request.getParameter(settings.getTokenParameter())).ifPresent(user -> addWordsOf(user, words));
+            var token = request.getParameter(settings.getTokenParameter());
+            authenticator.getPasswordResetUser(token).ifPresent(user -> addWordsOf(user, words));
+            authenticator.getEmailChangeUndo(token).ifPresent(email -> words.addAll(PasswordRules.wordsOf(email)));
             words.addAll(PasswordRules.wordsOfURL(settings.getBaseURL()));
         }
 

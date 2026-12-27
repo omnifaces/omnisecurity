@@ -33,7 +33,6 @@ public class SignUps {
     private static final Logger logger = Logger.getLogger(SignUps.class.getName());
 
     private static final String CREATE_FAILED = "Storing a new user failed, and its email is in use now, so a password reset link is sent: ";
-    private static final String INVALID_EMAIL = "The email must be a valid email address.";
 
     @Inject
     private UserStores userStores;
@@ -59,7 +58,7 @@ public class SignUps {
      */
     public boolean signUp(String email, String password, SecurityUserCreator creator) {
         requireNonNull(creator, "creator");
-        var normalizedEmail = requireEmail(email);
+        var normalizedEmail = RateLimits.requireEmail(email);
         PasswordRules.requireNew(password);
         tokenLinks.requireSendable(LinkKind.EMAIL_VERIFICATION);
         tokenLinks.requireSendable(LinkKind.PASSWORD_RESET);
@@ -116,16 +115,6 @@ public class SignUps {
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
-
-    private static String requireEmail(String email) {
-        var normalized = email == null ? "" : SecurityUserStore.normalizeEmail(email);
-
-        if (!RateLimits.isEmail(normalized)) {
-            throw new IllegalArgumentException(INVALID_EMAIL);
-        }
-
-        return normalized;
-    }
 
     private static void logCreateFailure(Exception e) {
         logger.log(WARNING, () -> CREATE_FAILED + e.getClass().getName());

@@ -57,6 +57,7 @@ class TokenLinksTest {
     private static final String EMAIL = "alice@example.com";
     private static final String TOKEN = Tokens.generateFor(EMAIL);
     private static final String HASH = "newhash";
+    private static final String NEW_EMAIL = "new@example.com";
     private static final Instant EXPIRES = Instant.parse("2030-01-01T00:00:00Z");
 
     private boolean emailVerified;
@@ -68,6 +69,8 @@ class TokenLinksTest {
     });
     private final List<String> calls = new ArrayList<>();
     private boolean marksEmailVerified = true;
+    private boolean emailInUse;
+    private boolean updatesEmail = true;
     private boolean failingDeleteStale;
     private boolean failingPersist;
     private int destroyedMailers;
@@ -221,10 +224,12 @@ class TokenLinksTest {
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
                 "deleteStale " + SecurityTokenType.PASSWORD_RESET,
+                "deleteStale " + SecurityTokenType.EMAIL_CHANGE,
                 "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION, "markEmailVerified", "updatePasswordHash " + HASH, "unlinkProviders",
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
                 "deleteStale " + SecurityTokenType.PASSWORD_RESET,
+                "deleteStale " + SecurityTokenType.EMAIL_CHANGE,
                 "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION
             ),
             calls
@@ -248,6 +253,23 @@ class TokenLinksTest {
             assertTrue(TokenLinks.verify(use(store(true), userStore()), kind, TOKEN).isEmpty());
             assertEquals("markEmailVerified", calls.get(calls.size() - 1));
         }
+    }
+
+    @Test
+    void emailChangeStoresNewEmailUnlessInUseOrChangedMeanwhile() {
+        assertSame(user, TokenLinks.verify(use(store(true), userStore()), LinkKind.EMAIL_CHANGE, TOKEN).orElseThrow());
+        assertEquals("updateEmail " + NEW_EMAIL, calls.get(calls.size() - 1));
+        updatesEmail = false;
+        assertTrue(TokenLinks.verify(use(store(true), userStore()), LinkKind.EMAIL_CHANGE, TOKEN).isEmpty());
+        calls.clear();
+        emailInUse = true;
+        assertTrue(TokenLinks.verify(use(store(true), userStore()), LinkKind.EMAIL_CHANGE, TOKEN).isEmpty());
+        assertFalse(calls.contains("updateEmail " + NEW_EMAIL), calls::toString);
+    }
+
+    @Test
+    void nobodyGetsEmailChangeLinkByEmail() {
+        assertFalse(LinkKind.EMAIL_CHANGE.isFor(user, false));
     }
 
     @Test
@@ -494,6 +516,11 @@ class TokenLinksTest {
                 calls.add(method);
                 yield marksEmailVerified;
             }
+            case "isEmailInUse" -> emailInUse;
+            case "updateEmail" -> {
+                calls.add(method + " " + args[1]);
+                yield updatesEmail;
+            }
             case "updatePasswordHash" -> {
                 calls.add(method + " " + args[1]);
                 yield null;
@@ -506,7 +533,7 @@ class TokenLinksTest {
         return new LinkKind.Use(userStore, tokenStore, () -> {
             calls.add("hash");
             return HASH;
-        }, unlinked -> calls.add("unlinkProviders"));
+        }, unlinked -> calls.add("unlinkProviders"), Optional::empty);
     }
 
     @SuppressWarnings("unchecked")
@@ -514,12 +541,13 @@ class TokenLinksTest {
         SecurityToken<SecurityUser> token = stub(SecurityToken.class, (method, args) -> switch (method) {
             case "getUser" -> user;
             case "getExpires" -> EXPIRES;
+            case "getEmail" -> NEW_EMAIL;
             default -> throw new UnsupportedOperationException(method);
         });
         return stub(SecurityTokenStore.class, (method, args) -> switch (method) {
             case "find" -> {
                 calls.add("find " + args[0] + " " + args[1]);
-                yield Optional.of(token);
+                yield args[1] == SecurityTokenType.EMAIL_CHANGE_LIMIT ? Optional.empty() : Optional.of(token);
             }
             case "delete" -> {
                 calls.add("delete " + args[0]);

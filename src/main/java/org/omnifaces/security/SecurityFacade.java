@@ -31,6 +31,7 @@ import org.omnifaces.security.internal.Mfa;
 import org.omnifaces.security.internal.ProviderOutcome;
 import org.omnifaces.security.internal.RateLimits;
 import org.omnifaces.security.internal.SecuritySettings;
+import org.omnifaces.security.internal.TokenLinks;
 
 /**
  * The {@code security} bean, for Faces pages, e.g.:
@@ -61,25 +62,28 @@ public class SecurityFacade {
     private List<String> linkedProviders;
     private SecurityTotpSetup totpSetup;
     private List<String> recoveryCodes = List.of();
-    private final LinkUser emailVerificationUser = new LinkUser();
-    private final LinkUser passwordResetUser = new LinkUser();
-    private final LinkUser magicLinkUser = new LinkUser();
+    private final LinkLookup<SecurityUser> emailVerificationUser = new LinkLookup<>();
+    private final LinkLookup<SecurityUser> passwordResetUser = new LinkLookup<>();
+    private Boolean emailChangeAllowed;
+    private final LinkLookup<String> emailChange = new LinkLookup<>();
+    private final LinkLookup<String> emailChangeUndo = new LinkLookup<>();
+    private final LinkLookup<SecurityUser> magicLinkUser = new LinkLookup<>();
 
     /**
-     * The user of the last token which was looked up, so that a page looks a token up once per request.
+     * What the last token which was looked up is for, so that a page looks a token up once per request.
      */
-    private static final class LinkUser {
+    private static final class LinkLookup<T> {
 
         private String token;
-        private SecurityUser user;
+        private T found;
 
-        SecurityUser find(String token, Function<String, Optional<SecurityUser>> finder) {
+        T find(String token, Function<String, Optional<T>> finder) {
             if (!Objects.equals(token, this.token)) {
                 this.token = token;
-                user = finder.apply(token).orElse(null);
+                found = finder.apply(token).orElse(null);
             }
 
-            return user;
+            return found;
         }
 
     }
@@ -259,6 +263,125 @@ public class SecurityFacade {
     public void resetPassword(String token, String newPassword) throws IOException {
         if (authenticator.resetPassword(token, newPassword)) {
             redirectAfterLink(settings().getPasswordResetMessage());
+        }
+        else {
+            addTooManyAttemptsMessageIfMarked();
+        }
+    }
+
+    /**
+     * Mails a link which changes the email of the logged-in user to the given new one, see {@link SecurityAuthenticator#sendEmailChange(String, String)}, and
+     * adds the configured {@link SecurityConfig#emailChangeSentMessage()} as a global info message, whether another user has the new email or not, or the
+     * {@link SecurityConfig#passwordChangeFailedMessage()} as a global error message when the current password does not match or the user has none, or the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it. It adds the {@link SecurityConfig#emailChangeTooSoonMessage()} when the
+     * last email change of the user is too recent, and the {@link SecurityConfig#mfaFailedMessage()} when the user has MFA on: use
+     * {@link #sendEmailChange(String, String, String)} for such a user. Let a user without a password set one by {@link #sendPasswordReset(String)} first.
+     *
+     * @param currentPassword The current password as the user typed it.
+     * @param newEmail The new email, in any case and with any surrounding whitespace; let the form require it and check it, e.g. by {@code @Email}.
+     * @throws IllegalArgumentException When the new email is {@code null} or not well-formed.
+     * @throws IllegalStateException As {@link SecurityAuthenticator#sendEmailChange(String, String)} throws it.
+     */
+    public void sendEmailChange(String currentPassword, String newEmail) {
+        sendEmailChange(currentPassword, newEmail, null);
+    }
+
+    /**
+     * Does what {@link #sendEmailChange(String, String)} does, with a code for a user who has MFA on, see
+     * {@link SecurityAuthenticator#sendEmailChange(String, String, String)}.
+     *
+     * @param currentPassword The current password as the user typed it.
+     * @param newEmail The new email, in any case and with any surrounding whitespace; let the form require it and check it, e.g. by {@code @Email}.
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it; ignored for a user without MFA.
+     * @throws IllegalArgumentException When the new email is {@code null} or not well-formed.
+     * @throws IllegalStateException As {@link SecurityAuthenticator#sendEmailChange(String, String, String)} throws it.
+     */
+    public void sendEmailChange(String currentPassword, String newEmail, String code) {
+        if (authenticator.sendEmailChange(currentPassword, newEmail, code)) {
+            addGlobalMessage(false, settings().getEmailChangeSentMessage());
+        }
+        else if (TokenLinks.isTooSoon()) {
+            addGlobalMessage(true, settings().getEmailChangeTooSoonMessage());
+        }
+        else if (Mfa.isWrongCode()) {
+            addMfaFailedMessage();
+        }
+        else {
+            addFailureMessage(settings().getPasswordChangeFailedMessage());
+        }
+    }
+
+    /**
+     * Returns whether the logged-in user can change the email now, e.g. to hide the form, see {@link SecurityAuthenticator#isEmailChangeAllowed()}. It looks it
+     * up once per request.
+     *
+     * @return Whether the logged-in user can change the email now.
+     */
+    public boolean isEmailChangeAllowed() {
+        if (emailChangeAllowed == null) {
+            emailChangeAllowed = authenticator.isEmailChangeAllowed();
+        }
+
+        return emailChangeAllowed;
+    }
+
+    /**
+     * Returns the new email of the given email change token, when it is valid and of the logged-in user, without using it up, see
+     * {@link SecurityAuthenticator#getEmailChange(String)}. It looks the token up once per request.
+     *
+     * @param token The token of the email change link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#emailChangePage()}.
+     * @return The new email, or {@code null} when the token is unknown, used or expired, or not of the logged-in user.
+     */
+    public String getEmailChange(String token) {
+        return emailChange.find(token, authenticator::getEmailChange);
+    }
+
+    /**
+     * Changes the email of the logged-in user by the token of an email change link, see {@link SecurityAuthenticator#changeEmail(String)}. On success, it adds
+     * the configured {@link SecurityConfig#emailChangedMessage()} as a global info message, keeps it in the flash, and redirects as
+     * {@link #login(String, String)} does. On failure, it adds the {@link SecurityConfig#emailChangeFailedMessage()} as a global error message, or the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     *
+     * @param token The token of the email change link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#emailChangePage()}.
+     * @throws IOException When the redirect fails.
+     */
+    public void changeEmail(String token) throws IOException {
+        if (authenticator.changeEmail(token)) {
+            redirectAfterLink(settings().getEmailChangedMessage());
+        }
+        else {
+            addFailureMessage(settings().getEmailChangeFailedMessage());
+        }
+    }
+
+    /**
+     * Returns the old email of the given token of a link which undoes an email change, when it is valid, without using it up, see
+     * {@link SecurityAuthenticator#getEmailChangeUndo(String)}. It looks the token up once per request.
+     *
+     * @param token The token of the link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#emailChangeUndoPage()}.
+     * @return The old email, or {@code null} when the token is unknown, used or expired.
+     */
+    public String getEmailChangeUndo(String token) {
+        return emailChangeUndo.find(token, authenticator::getEmailChangeUndo);
+    }
+
+    /**
+     * Undoes an email change and sets the new password, by the token of the link which was mailed to the old email, see
+     * {@link SecurityAuthenticator#undoEmailChange(String, String)}. On success, it adds the configured {@link SecurityConfig#emailChangeUndoneMessage()} as a
+     * global info message, keeps it in the flash, and redirects to the {@link SecurityConfig#loginPage()}. When a rate limit refused it, it adds the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message. On another failure, it does nothing more: the page tells by
+     * {@link #getEmailChangeUndo(String)} that the link is used or expired.
+     *
+     * @param token The token of the link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#emailChangeUndoPage()}.
+     * @param newPassword The new password as the user typed it; let the form require it and check its strength, e.g. by {@link SecurePassword}.
+     * @throws IOException When the redirect fails.
+     * @throws IllegalArgumentException When the password is {@code null} or empty.
+     */
+    public void undoEmailChange(String token, String newPassword) throws IOException {
+        if (authenticator.undoEmailChange(token, newPassword)) {
+            redirectAfterLink(settings().getEmailChangeUndoneMessage());
         }
         else {
             addTooManyAttemptsMessageIfMarked();

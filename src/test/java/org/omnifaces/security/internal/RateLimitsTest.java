@@ -14,11 +14,14 @@ package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Optional;
+
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.jupiter.api.Test;
 
@@ -94,6 +97,28 @@ class RateLimitsTest {
             assertTrue(rateLimits.allowsLinkSend(once, null));
             assertTrue(rateLimits.allowsLinkSend(once, "alice"));
             assertEquals(i == 0, rateLimits.allowsLinkSend(once, "alice@example.com"));
+        }
+    }
+
+    @Test
+    void emailChangeCountsByNewEmailAsOtherLinksAndByCurrentEmailApart() {
+        var request = Stubs.<HttpServletRequest>stub(HttpServletRequest.class, (method, args) -> null);
+        var rateLimits = new RateLimits();
+        Stubs.inject(rateLimits, "rateLimiter", new FirstUse<>(() -> new MemoryRateLimiter(10)));
+        var once = Optional.of(new SecuritySettings.RateLimit(1, Duration.ofMinutes(1)));
+        assertTrue(rateLimits.allowsLinkSend(once, "alice@example.com"));
+        assertTrue(rateLimits.allowsEmailChange(request, once, "alice@example.com", "new@example.com"));
+        assertFalse(rateLimits.allowsEmailChange(request, once, "alice@example.com", "other@example.com"));
+        assertFalse(rateLimits.allowsEmailChange(request, once, "bob@example.com", "new@example.com"));
+        assertFalse(rateLimits.allowsLinkSend(once, "new@example.com"));
+    }
+
+    @Test
+    void requiredEmailIsNormalizedAndNamesOneMailbox() {
+        assertEquals("alice+a@example.com", RateLimits.requireEmail(" Alice+A@Example.com "));
+
+        for (var email : Arrays.asList(null, "", "alice", "a<b@example.com>", "a,b@example.com", "a\0@example.com", "\"a\"@example.com")) {
+            assertThrows(IllegalArgumentException.class, () -> RateLimits.requireEmail(email), email);
         }
     }
 

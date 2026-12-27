@@ -49,7 +49,10 @@ public class RateLimits {
     private static final String MFA = "omnisecurity:mfa:";
     private static final String LINK = "omnisecurity:link:";
     private static final String LINK_USER = "omnisecurity:link-user:";
+    private static final String EMAIL_CHANGE = "omnisecurity:email-change:";
     private static final int MAX_EMAIL_LENGTH = 254;
+    private static final String INVALID_EMAIL = "The email must be a valid email address.";
+    private static final Pattern ADDRESS_SYNTAX = Pattern.compile("[\\p{Cntrl}<>()\\[\\],;:\\\\\"]"); // RFC 5322 specials: a mailer may read another address.
     private static final char EMAIL_AT = '@';
     private static final char EMAIL_TAG = '+';
     private static final char IPV6_SEPARATOR = ':';
@@ -156,6 +159,22 @@ public class RateLimits {
     }
 
     /**
+     * Counts the sending of an email change link to the given new email, and of its notice to the given current email, in the current request, and returns
+     * whether the given limit lets both through. The notice has a counter of its own, so that whoever asks for other links to the current email cannot stop its
+     * user from changing it.
+     *
+     * @param request The request of the logged-in user.
+     * @param limit The {@link SecurityConfig#linkRateLimit()}.
+     * @param email The current email.
+     * @param newEmail The new email.
+     * @return Whether the given limit lets both through.
+     * @throws AmbiguousResolutionException When the application has more than one {@link SecurityRateLimiter}.
+     */
+    boolean allowsEmailChange(HttpServletRequest request, Optional<SecuritySettings.RateLimit> limit, String email, String newEmail) {
+        return allowsEmail(request, limit, EMAIL_CHANGE, email) && allowsEmail(request, limit, LINK, newEmail);
+    }
+
+    /**
      * Counts the use of a link by the client of the current request, if any, and returns whether the limit lets it through.
      *
      * @return Whether {@link SecurityConfig#clientRateLimit()} lets it through; {@code true} outside a request.
@@ -206,6 +225,24 @@ public class RateLimits {
         var at = normalized.indexOf(EMAIL_AT);
         return normalized.length() <= MAX_EMAIL_LENGTH && at > 0 && at == normalized.lastIndexOf(EMAIL_AT) && at < normalized.length() - 1
             && normalized.chars().noneMatch(Character::isWhitespace);
+    }
+
+    /**
+     * Returns the given email, normalized, when it is well-formed, see {@link #isEmail(String)}, and has no character by which a mailer may read another
+     * address or more than one, such as {@code a<b@example.com>}.
+     *
+     * @param email The email, in any case and with any surrounding whitespace.
+     * @return The normalized email.
+     * @throws IllegalArgumentException When the email is {@code null} or not well-formed.
+     */
+    public static String requireEmail(String email) {
+        var normalized = email == null ? "" : SecurityUserStore.normalizeEmail(email);
+
+        if (!isEmail(normalized) || ADDRESS_SYNTAX.matcher(normalized).find()) {
+            throw new IllegalArgumentException(INVALID_EMAIL);
+        }
+
+        return normalized;
     }
 
     /**

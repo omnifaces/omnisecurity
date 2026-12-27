@@ -18,15 +18,19 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URI;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.omnifaces.security.test.notokenstore.control.StubTokenStore;
 
 /**
- * What an application gets when it implements only the required methods: no MFA, no sign-up by a provider, and no outdated password hashes.
+ * What an application gets when it implements only the required methods: no MFA, no sign-up by a provider, no email verification, no password reset, no email
+ * change, no magic link, and no outdated password hashes.
  */
 class OptionalMethodsTest {
 
@@ -59,6 +63,20 @@ class OptionalMethodsTest {
 
     }
 
+    private static final class Mailer implements SecurityMailer<User> {
+
+        @Override
+        public void sendEmailVerification(User user, URI link) {
+            throw new AssertionError();
+        }
+
+        @Override
+        public void sendPasswordReset(User user, URI link) {
+            throw new AssertionError();
+        }
+
+    }
+
     private static class UserStore implements SecurityUserStore<User> {
 
         @Override
@@ -72,20 +90,13 @@ class OptionalMethodsTest {
         }
 
         @Override
-        public void updatePasswordHash(User user, String passwordHash) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
         public boolean replacePasswordHash(User user, String currentHash, String newHash) {
             throw new UnsupportedOperationException();
         }
 
-        @Override
-        public boolean markEmailVerified(User user) {
-            throw new UnsupportedOperationException();
-        }
+    }
 
+    private record Token(User getUser, Instant getExpires) implements SecurityToken<User> {
     }
 
     private static final class ExternalLoginStore implements SecurityExternalLoginStore<User> {
@@ -154,6 +165,31 @@ class OptionalMethodsTest {
         assertUnsupported("createTotpSecret", () -> store.createTotpSecret(user, "secret", 0));
         assertUnsupported("updateTotpTimeStep", () -> store.updateTotpTimeStep(user, 0));
         assertUnsupported("deleteTotpSecret", () -> store.deleteTotpSecret(user));
+    }
+
+    @Test
+    void emailVerificationAndPasswordResetTellWhichMethodIsMissing() {
+        var userStore = new UserStore();
+        assertUnsupported("SecurityUserStore#markEmailVerified", () -> userStore.markEmailVerified(user));
+        assertUnsupported("SecurityUserStore#updatePasswordHash", () -> userStore.updatePasswordHash(user, "hash"));
+    }
+
+    @Test
+    void emailChangeAndMagicLinkTellWhichMethodIsMissing() {
+        var mailer = new Mailer();
+        var link = URI.create("https://example.com");
+        assertUnsupported("SecurityMailer#sendMagicLink", () -> mailer.sendMagicLink(user, link));
+        assertUnsupported("SecurityMailer#sendEmailChange ", () -> mailer.sendEmailChange(user, "new@example.com", link));
+        assertUnsupported("SecurityMailer#sendEmailChangeNotice", () -> mailer.sendEmailChangeNotice(user, "new@example.com"));
+        assertUnsupported("SecurityMailer#sendEmailChangeUndo ", () -> mailer.sendEmailChangeUndo(user, "old@example.com", link));
+        assertUnsupported("SecurityMailer#sendEmailChangeUndoNotice", () -> mailer.sendEmailChangeUndoNotice(user, "new@example.com"));
+        assertUnsupported("SecurityUserStore#updateEmail", () -> new UserStore().updateEmail(user, "new@example.com"));
+        SecurityToken<User> token = new Token(user, Instant.EPOCH);
+        assertUnsupported("SecurityToken#getEmail", token::getEmail);
+        assertUnsupported(
+            "SecurityTokenStore#persist with email",
+            () -> new StubTokenStore().persist(user, "hash", SecurityTokenType.EMAIL_CHANGE, Instant.EPOCH, "new@example.com")
+        );
     }
 
     @Test

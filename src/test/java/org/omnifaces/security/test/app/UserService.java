@@ -48,7 +48,10 @@ public class UserService implements SecurityUserStore<User> {
 
     @Override
     public Optional<User> findByCallerUniqueId(String callerUniqueId) {
-        return findByEmail(SecurityUserStore.normalizeEmail(callerUniqueId));
+        return entityManager.createQuery("SELECT u FROM User u WHERE u.callerUniqueId = :callerUniqueId", User.class)
+            .setParameter("callerUniqueId", callerUniqueId)
+            .getResultStream()
+            .findFirst();
     }
 
     @Override
@@ -82,6 +85,16 @@ public class UserService implements SecurityUserStore<User> {
     public boolean markEmailVerified(User user) {
         return isUpdated(
             user, entityManager.createQuery("UPDATE User u SET u.emailVerified = TRUE WHERE u.id = :id AND u.email = :email")
+                .setParameter("id", user.getId())
+                .setParameter("email", user.getEmail())
+        );
+    }
+
+    @Override
+    public boolean updateEmail(User user, String newEmail) {
+        return isUpdated(
+            user, entityManager.createQuery("UPDATE User u SET u.email = :newEmail, u.emailVerified = TRUE WHERE u.id = :id AND u.email = :email")
+                .setParameter("newEmail", newEmail)
                 .setParameter("id", user.getId())
                 .setParameter("email", user.getEmail())
         );

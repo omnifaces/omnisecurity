@@ -43,6 +43,9 @@ public class User implements SecurityUser {
     @GeneratedValue
     private Long id;
 
+    @Column(name = "caller_unique_id", nullable = false, unique = true, updatable = false, length = 254)
+    private String callerUniqueId;
+
     @Column(nullable = false, unique = true, length = 254)
     private String email;
 
@@ -62,6 +65,7 @@ public class User implements SecurityUser {
     }
 
     public User(String email) {
+        this.callerUniqueId = email;
         this.email = email;
     }
 
@@ -69,9 +73,13 @@ public class User implements SecurityUser {
         return id;
     }
 
+    /**
+     * Returns the email which the user was created with, so that a test can log in by an email and compare the caller with it. It stays the same when the email
+     * changes.
+     */
     @Override
     public String getCallerUniqueId() {
-        return email;
+        return callerUniqueId;
     }
 
     @Override

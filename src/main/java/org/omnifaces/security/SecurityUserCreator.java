@@ -26,8 +26,8 @@ public interface SecurityUserCreator {
      * It is called only for an email which is not in use by {@link SecurityUserStore#isEmailInUse(String)}, so a failure by any other field, e.g. a name which
      * is too long, tells that the email is not registered. Validate those fields before the sign-up.
      *
-     * @param email The email, normalized by {@link SecurityUserStore#normalizeEmail(String)}. Store it so that {@link SecurityUserStore#findByEmail(String)}
-     * finds the user by it: when that normalizes further, e.g. drops a {@code +tag}, store it normalized the same way.
+     * @param email The email, normalized by {@link SecurityUserStore#normalizeEmail(String)}. Store it as is. When
+     * {@link SecurityUserStore#findByEmail(String)} normalizes further, e.g. drops a {@code +tag}, store that form too, in a unique column of its own.
      * @param passwordHash The password hash. Store it as is.
      * @return Whether the user is stored; {@code false} when the application refuses the email, e.g. because of its domain. No mail is sent then.
      */

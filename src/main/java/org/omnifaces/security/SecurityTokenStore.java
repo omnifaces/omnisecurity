@@ -17,8 +17,8 @@ import java.util.Collection;
 import java.util.Optional;
 
 /**
- * Stores tokens. Must be a CDI bean, when the application uses a feature which needs tokens: remember me, email verification links, password reset links, magic
- * links and MFA. OmniSecurity generates the tokens: the store only ever sees their hashes.
+ * Stores tokens. Must be a CDI bean, when the application uses a feature which needs tokens: remember me, email verification links, password reset links, email
+ * change links, magic links and MFA. OmniSecurity generates the tokens: the store only ever sees their hashes.
  * <p>
  * OmniSecurity takes it once and keeps it for the lifetime of the application, as an {@code @Inject} into an {@code @ApplicationScoped} bean would: a
  * {@code @Dependent} one must therefore keep no state per request or per user. A {@code @Stateless} EJB, or an {@code @ApplicationScoped} bean, fits.
@@ -92,6 +92,13 @@ import java.util.Optional;
  *         SecurityTokenStore.super.replace(user, hashes, type, expires); // In one transaction.
  *     }
  *
+ *     // Only for sendEmailChange, with the optional email column.
+ *
+ *     &#64;Override
+ *     public void persist(User user, String hash, SecurityTokenType type, Instant expires, String email) {
+ *         entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type.name(), expires, email));
+ *     }
+ *
  * }
  * </pre>
  *
@@ -110,6 +117,24 @@ public interface SecurityTokenStore<U extends SecurityUser> {
      * @param expires When the token expires.
      */
     void persist(U user, String hash, SecurityTokenType type, Instant expires);
+
+    /**
+     * Persists a new token as {@link #persist(SecurityUser, String, SecurityTokenType, Instant)} does, with an email which {@link SecurityToken#getEmail()}
+     * then returns. OmniSecurity calls it only for the token of an email change link, with the new email, and for the token of the link which undoes the
+     * change, with the old email. The default throws {@link UnsupportedOperationException}: only an application which uses
+     * {@link SecurityAuthenticator#sendEmailChange(String, String)} must override it.
+     * <p>
+     * See the token table recommended in {@link SecurityToken}.
+     *
+     * @param user The user the token belongs to.
+     * @param hash The hash of the token. It is unique.
+     * @param type The type of the token.
+     * @param expires When the token expires.
+     * @param email The email to store with the token.
+     */
+    default void persist(U user, String hash, SecurityTokenType type, Instant expires, String email) {
+        throw new UnsupportedOperationException("Please implement SecurityTokenStore#persist with email so that we can change email.");
+    }
 
     /**
      * Returns the token with the given hash when it is of the given type and not expired.
@@ -152,10 +177,11 @@ public interface SecurityTokenStore<U extends SecurityUser> {
      * type by {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}, by {@link SecurityAuthenticator#revokeLogins(SecurityUser)}, by
      * {@link SecurityAuthenticator#sendEmailVerification(String)}, by {@link SecurityAuthenticator#sendPasswordReset(String)}, by
      * {@link SecurityAuthenticator#resetPassword(String, String)}, by {@link SecurityAuthenticator#changePassword(String, String)}, by
-     * {@link SecurityAuthenticator#sendMagicLink(String)}, by {@link SecurityAuthenticator#enableMfa(String, String)}, by
-     * {@link SecurityAuthenticator#disableMfa(String)}, by {@link SecurityAuthenticator#replaceRecoveryCodes(String)}, by
-     * {@link SecurityAuthenticator#unlinkProvider(String)}, and when a {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace period or by
-     * a logout.
+     * {@link SecurityAuthenticator#sendMagicLink(String)}, by {@link SecurityAuthenticator#sendEmailChange(String, String)}, by
+     * {@link SecurityAuthenticator#changeEmail(String)}, by {@link SecurityAuthenticator#undoEmailChange(String, String)}, by
+     * {@link SecurityAuthenticator#enableMfa(String, String)}, by {@link SecurityAuthenticator#disableMfa(String)}, by
+     * {@link SecurityAuthenticator#replaceRecoveryCodes(String)}, by {@link SecurityAuthenticator#unlinkProvider(String)}, and when a
+     * {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace period or by a logout.
      * <p>
      * See the token table recommended in {@link SecurityToken}.
      *

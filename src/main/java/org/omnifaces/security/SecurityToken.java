@@ -42,8 +42,8 @@ import java.time.Instant;
  * <td>{@code hash}</td>
  * <td>{@code VARCHAR(44)}</td>
  * <td>not null, unique</td>
- * <td>Base64 of the SHA-256 of the token, always 44 characters; {@link SecurityTokenStore#find}, {@link SecurityTokenStore#update},
- * {@link SecurityTokenStore#delete} and {@link SecurityTokenStore#deleteOthers} look up by it</td>
+ * <td>Base64 of the SHA-256 of the token, or a marker for {@link SecurityTokenType#EMAIL_CHANGE_LIMIT}, always 44 characters; {@link SecurityTokenStore#find},
+ * {@link SecurityTokenStore#update}, {@link SecurityTokenStore#delete} and {@link SecurityTokenStore#deleteOthers} look up by it</td>
  * </tr>
  * <tr>
  * <td>{@code type}</td>
@@ -57,6 +57,12 @@ import java.time.Instant;
  * <td>{@code TIMESTAMP}</td>
  * <td>not null</td>
  * <td>{@link #getExpires()}; {@link SecurityTokenStore#find} skips expired tokens; {@link SecurityTokenStore#deleteStale} deletes them</td>
+ * </tr>
+ * <tr>
+ * <td>{@code email}</td>
+ * <td>{@code VARCHAR(254)}</td>
+ * <td>none, so nullable</td>
+ * <td>optional: {@link #getEmail()}, only needed to let users change their email by {@link SecurityAuthenticator#sendEmailChange(String, String)}</td>
  * </tr>
  * </table>
  * <p>
@@ -90,7 +96,10 @@ import java.time.Instant;
  *     &#64;Column(nullable = false)
  *     private Instant expires;
  *
- *     // Constructors, and the getters of the user and the expiry.
+ *     &#64;Column(length = 254)
+ *     private String email; // Optional: only for sendEmailChange.
+ *
+ *     // Constructors, and the getters of the user, the expiry and the email.
  * }
  * </pre>
  * <p>
@@ -119,5 +128,17 @@ public interface SecurityToken<U extends SecurityUser> {
      * @return When this token expires.
      */
     Instant getExpires();
+
+    /**
+     * Returns the email which was stored with this token by {@link SecurityTokenStore#persist(SecurityUser, String, SecurityTokenType, Instant, String)}.
+     * OmniSecurity calls it only for a token of an email change link, whose new email it is, and of a link which undoes an email change, whose old email it is.
+     * The default throws {@link UnsupportedOperationException}: only an application which uses {@link SecurityAuthenticator#sendEmailChange(String, String)}
+     * must override it.
+     *
+     * @return The email which was stored with this token.
+     */
+    default String getEmail() {
+        throw new UnsupportedOperationException("Please implement SecurityToken#getEmail so that we can change email.");
+    }
 
 }

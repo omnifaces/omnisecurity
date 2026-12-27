@@ -48,6 +48,7 @@ public class Mfa {
     private static final String USER_NOT_FOUND = "No user by caller unique ID %s, so its login is refused. " + SessionLoginInterceptor.CALLER_UNIQUE_ID_HINT;
     private static final String SETUP_KEY = Mfa.class.getName() + ".SETUP";
     private static final String WRONG_PASSWORD_KEY = Mfa.class.getName() + ".WRONG_PASSWORD";
+    private static final String WRONG_CODE_KEY = Mfa.class.getName() + ".WRONG_CODE";
     private static final String URI_FORMAT = "otpauth://totp/%1$s:%2$s?secret=%3$s&issuer=%1$s&algorithm=SHA1&digits=" + Totp.DIGITS + "&period="
         + Totp.TIME_STEP_SECONDS;
     private static final String PLUS = "+";
@@ -452,6 +453,27 @@ public class Mfa {
     }
 
     /**
+     * Returns whether the given code is valid for the given logged-in user, or the user does not have MFA on, so that the password alone does not change how
+     * the user logs in. Call it after {@link PasswordChanger#isConfirmed(HttpServletRequest, SecurityUser, String)}, which counts the attempt of the client.
+     * When it returns {@code false}, {@link #isWrongCode()} returns {@code true} in the given request.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it, for a user who has MFA on.
+     * @return Whether the given code is valid, or not needed.
+     * @throws IllegalStateException When a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another
+     * one than the secret was stored with.
+     */
+    public boolean isConfirmed(HttpServletRequest request, SecurityUser user, String code) {
+        if (user.getTotpSecret() == null || verify(request, user, code)) {
+            return true;
+        }
+
+        request.setAttribute(WRONG_CODE_KEY, Boolean.TRUE);
+        return false;
+    }
+
+    /**
      * Returns whether the given code is valid for the given logged-in user, and its session was not logged out and got no new ID since the request started,
      * e.g. by a password reset: a thief can hold back the body of a request until after that.
      */
@@ -470,6 +492,16 @@ public class Mfa {
      */
     public static boolean isWrongPassword() {
         return CurrentExchange.request().getAttribute(WRONG_PASSWORD_KEY) != null;
+    }
+
+    /**
+     * Returns whether {@link #isConfirmed(HttpServletRequest, SecurityUser, String)} refused the code in the current request.
+     *
+     * @return Whether the code was refused in the current request.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public static boolean isWrongCode() {
+        return CurrentExchange.request().getAttribute(WRONG_CODE_KEY) != null;
     }
 
     private static SecretKey secretKey(HttpServletRequest request) {

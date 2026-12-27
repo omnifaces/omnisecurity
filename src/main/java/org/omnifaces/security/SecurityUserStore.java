@@ -53,15 +53,6 @@ import java.util.Optional;
  *     }
  *
  *     &#64;Override
- *     public void updatePasswordHash(User user, String passwordHash) {
- *         isUpdated(
- *             user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :passwordHash WHERE c.userId = :id")
- *                 .setParameter("passwordHash", passwordHash)
- *                 .setParameter("id", user.getId())
- *         );
- *     }
- *
- *     &#64;Override
  *     public boolean replacePasswordHash(User user, String currentHash, String newHash) {
  *         return isUpdated(
  *             user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :newHash WHERE c.userId = :id AND c.passwordHash = :currentHash")
@@ -71,10 +62,33 @@ import java.util.Optional;
  *         );
  *     }
  *
+ *     // Only for signUp, sendPasswordReset, sendEmailVerification and sendEmailChange.
+ *
+ *     &#64;Override
+ *     public void updatePasswordHash(User user, String passwordHash) {
+ *         isUpdated(
+ *             user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :passwordHash WHERE c.userId = :id")
+ *                 .setParameter("passwordHash", passwordHash)
+ *                 .setParameter("id", user.getId())
+ *         );
+ *     }
+ *
  *     &#64;Override
  *     public boolean markEmailVerified(User user) {
  *         return isUpdated(
  *             user, entityManager.createQuery("UPDATE User u SET u.emailVerified = TRUE WHERE u.id = :id AND u.email = :email")
+ *                 .setParameter("id", user.getId())
+ *                 .setParameter("email", user.getEmail())
+ *         );
+ *     }
+ *
+ *     // Only for sendEmailChange and changeEmail.
+ *
+ *     &#64;Override
+ *     public boolean updateEmail(User user, String newEmail) {
+ *         return isUpdated(
+ *             user, entityManager.createQuery("UPDATE User u SET u.email = :newEmail, u.emailVerified = TRUE WHERE u.id = :id AND u.email = :email")
+ *                 .setParameter("newEmail", newEmail)
  *                 .setParameter("id", user.getId())
  *                 .setParameter("email", user.getEmail())
  *         );
@@ -140,7 +154,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
 
     /**
      * Returns the user with the given email. It may normalize the email further, e.g. drop a {@code +tag} of the local part for the mail providers which ignore
-     * it, so that one mailbox has one user.
+     * it, so that one mailbox has one user. {@link SecurityUser#getEmail()} must nevertheless return the email as it was stored, because the links are mailed
+     * to it and are bound to it. So keep the further normalized email in a unique column of its own, and look the user up by that one.
      * <p>
      * See the tables recommended in {@link SecurityUser}.
      *
@@ -151,12 +166,15 @@ public interface SecurityUserStore<U extends SecurityUser> {
 
     /**
      * Returns whether a user has the given email. The default returns whether {@link #findByEmail(String)} finds one. Override this method whenever you use
-     * OmniSecurity-provided sign-up facility and {@link #findByEmail(String)} hides specific users, e.g. blocked users. It must find those too, else their
-     * sign-up fails on the unique constraint of the email, which tells that the email is registered. When {@link #findByEmail(String)} normalizes the email
-     * further, e.g. drops a {@code +tag}, do the same here.
+     * OmniSecurity-provided sign-up facility or {@link SecurityAuthenticator#sendEmailChange(String, String)}, and {@link #findByEmail(String)} hides specific
+     * users, e.g. blocked users. It must find those too, else a sign-up or an email change with their email fails on the unique constraint of the email, which
+     * tells that the email is registered. When {@link #findByEmail(String)} normalizes the email further, e.g. drops a {@code +tag}, do the same here; a user
+     * can then not change the email to one with another tag of the same mailbox.
      * <p>
      * OmniSecurity calls it before it lets the application store a new user, by {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} or
-     * {@link SecurityExternalLoginStore#createUser(String, SecurityOAuthUser)}.
+     * {@link SecurityExternalLoginStore#createUser(String, SecurityOAuthUser)}, and before it mails an email change link or changes the email of a user, by
+     * {@link SecurityAuthenticator#sendEmailChange(String, String)}, {@link SecurityAuthenticator#changeEmail(String)} or
+     * {@link SecurityAuthenticator#undoEmailChange(String, String)}.
      *
      * @param email The email, normalized by {@link #normalizeEmail(String)}.
      * @return Whether a user has the given email, also a hidden one.
@@ -167,7 +185,10 @@ public interface SecurityUserStore<U extends SecurityUser> {
 
     /**
      * Changes the password hash of the given user, whatever it is now. OmniSecurity calls it after a password reset by
-     * {@link SecurityAuthenticator#resetPassword(String, String)}.
+     * {@link SecurityAuthenticator#resetPassword(String, String)}, and when {@link SecurityAuthenticator#undoEmailChange(String, String)} undoes an email
+     * change. The default throws {@link UnsupportedOperationException}: an application which uses {@link SecurityAuthenticator#sendPasswordReset(String)} or
+     * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} must override it and {@link #markEmailVerified(SecurityUser)}. So must one
+     * which uses {@link SecurityAuthenticator#sendEmailChange(String, String)}, whose undo needs only this one.
      * <p>
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update only the column of the password hash, by the
      * ID, as above.
@@ -177,7 +198,9 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * @param user The user.
      * @param passwordHash The new password hash, as generated by {@link SecurityPasswords#hash(String)}.
      */
-    void updatePasswordHash(U user, String passwordHash);
+    default void updatePasswordHash(U user, String passwordHash) {
+        throw new UnsupportedOperationException("Please implement SecurityUserStore#updatePasswordHash so that we can update password hash.");
+    }
 
     /**
      * Changes the password hash of the given user, if it still is the given current one. OmniSecurity calls it after a password change by
@@ -206,7 +229,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * return {@code true} as well, unless the user has another email by now. The link proves only the {@link SecurityUser#getEmail()} of the given user, and
      * the user may change the email at the same time. It must therefore compare the email and store this at once, e.g. by one
      * {@code UPDATE ... WHERE email = :email} as in the example above, and return whether that changed a row. Then refresh the user in the
-     * {@code EntityManager}, which may live longer than one call of the store.
+     * {@code EntityManager}, which may live longer than one call of the store. The default throws {@link UnsupportedOperationException}: an application which
+     * sends email verification or password reset links must override it.
      * <p>
      * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID and email.
      * <p>
@@ -215,7 +239,31 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * @param user The user, with the email which the link proved.
      * @return Whether the email is verified now; {@code false} when the user has another email by now, and the link then fails.
      */
-    boolean markEmailVerified(U user);
+    default boolean markEmailVerified(U user) {
+        throw new UnsupportedOperationException("Please implement SecurityUserStore#markEmailVerified so that we can mark email verified.");
+    }
+
+    /**
+     * Changes the email of the given user, and records that the user proved to control the new one, so that {@link SecurityUser#isEmailVerified()} returns
+     * {@code true}. OmniSecurity calls it when an email change link of {@link SecurityAuthenticator#sendEmailChange(String, String)}, or the link which undoes
+     * the change, is used, after {@link #isEmailInUse(String)} returned {@code false}. The email of the user may change at the same time, and only one of both
+     * may win. It must therefore compare the current email and store the new one at once, e.g. by one {@code UPDATE ... WHERE email = :email} as in the example
+     * above, and return whether that changed a row. Then refresh the user in the {@code EntityManager}, which may live longer than one call of the store. When
+     * another user got the new email meanwhile, let the exception of the unique constraint through. The default throws {@link UnsupportedOperationException}:
+     * an application which uses {@link SecurityAuthenticator#sendEmailChange(String, String)} must override it.
+     * <p>
+     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID and email.
+     * <p>
+     * See the tables recommended in {@link SecurityUser}.
+     *
+     * @param user The user, with the current email.
+     * @param newEmail The new email, normalized by {@link #normalizeEmail(String)}. Store it as is. When {@link #findByEmail(String)} normalizes further,
+     * update the column with that form too.
+     * @return Whether the email was changed; {@code false} when the user has another one by now.
+     */
+    default boolean updateEmail(U user, String newEmail) {
+        throw new UnsupportedOperationException("Please implement SecurityUserStore#updateEmail so that we can update email.");
+    }
 
     /**
      * Gives the given user, who has no secret yet, the secret which it shares with its authenticator app, and the last used time step, see
@@ -236,7 +284,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * @return Whether the secret was stored; {@code false} when the user has one already.
      */
     default boolean createTotpSecret(U user, String totpSecret, long timeStep) {
-        throw new UnsupportedOperationException("MFA needs SecurityUserStore#createTotpSecret.");
+        throw new UnsupportedOperationException("Please implement SecurityUserStore#createTotpSecret so that we can create TOTP secret for MFA.");
     }
 
     /**
@@ -255,7 +303,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * @return Whether the last used time step was changed.
      */
     default boolean updateTotpTimeStep(U user, long timeStep) {
-        throw new UnsupportedOperationException("MFA needs SecurityUserStore#updateTotpTimeStep.");
+        throw new UnsupportedOperationException("Please implement SecurityUserStore#updateTotpTimeStep so that we can update TOTP time step for MFA.");
     }
 
     /**
@@ -269,7 +317,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * @param user The user.
      */
     default void deleteTotpSecret(U user) {
-        throw new UnsupportedOperationException("MFA needs SecurityUserStore#deleteTotpSecret.");
+        throw new UnsupportedOperationException("Please implement SecurityUserStore#deleteTotpSecret so that we can delete TOTP secret for MFA.");
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

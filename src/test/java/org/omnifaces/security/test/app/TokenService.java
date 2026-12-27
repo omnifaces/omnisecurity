@@ -41,7 +41,12 @@ public class TokenService implements SecurityTokenStore<User> {
 
     @Override
     public void persist(User user, String hash, SecurityTokenType type, Instant expires) {
-        entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type.name(), expires));
+        persist(user, hash, type, expires, null);
+    }
+
+    @Override
+    public void persist(User user, String hash, SecurityTokenType type, Instant expires, String email) {
+        entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type.name(), expires, email));
     }
 
     @Override

@@ -55,15 +55,19 @@ public class LoginToken implements SecurityToken<User> {
     @Column(nullable = false)
     private LocalDateTime expires;
 
+    @Column(length = 254)
+    private String email;
+
     public LoginToken() {
         // Required by JPA.
     }
 
-    public LoginToken(User user, String hash, String type, Instant expires) {
+    public LoginToken(User user, String hash, String type, Instant expires, String email) {
         this.user = user;
         this.hash = hash;
         this.type = type;
         this.expires = LocalDateTime.ofInstant(expires, ZoneOffset.UTC);
+        this.email = email;
     }
 
     @Override
@@ -74,6 +78,11 @@ public class LoginToken implements SecurityToken<User> {
     @Override
     public Instant getExpires() {
         return expires.toInstant(ZoneOffset.UTC);
+    }
+
+    @Override
+    public String getEmail() {
+        return email;
     }
 
     void age(Duration age) {

@@ -134,6 +134,9 @@ class ProviderLoginsTest {
         settings = SecuritySettings.register(context, Config.class.getAnnotation(SecurityConfig.class));
         settings.resolve();
         Faces.setCurrent(new Faces());
+        var tokenStores = new TokenStores();
+        Stubs.inject(tokenStores, "tokenStore", new FirstUse<>(Optional::empty));
+        Stubs.inject(userStores, "tokenStores", tokenStores);
         Stubs.inject(userStores, "userStore", new FirstUse<>(UncommittableUserStore::new));
         Stubs.inject(providerLogins, "userStores", userStores);
         Stubs.inject(providerLogins, "client", new ProviderClient() {

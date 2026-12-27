@@ -43,6 +43,28 @@ public enum SecurityTokenType {
     PASSWORD_RESET,
 
     /**
+     * Changes the email of a logged-in user once by a link, see {@link SecurityAuthenticator#sendEmailChange(String, String)}. Lives an hour by default, and is
+     * deleted on use.
+     */
+    EMAIL_CHANGE,
+
+    /**
+     * Undoes an email change once by a link which is mailed to the old email, see {@link SecurityAuthenticator#undoEmailChange(String, String)}. Lives as long
+     * as {@link SecurityConfig#emailChangeUndoGracePeriod()}, seven days by default, and is deleted on use, and when the user changes back to the old email. A
+     * password change, a password reset and {@link SecurityAuthenticator#revokeLogins(SecurityUser)} leave it alone, because a thief can do these too. A
+     * password reset by the new email which is used at the very moment of the undo can still win from its new password; the old email is then restored
+     * nevertheless, so the user can reset the password by it.
+     */
+    EMAIL_CHANGE_UNDO,
+
+    /**
+     * Records an email change, for {@link SecurityConfig#emailChangeUndoGracePeriod()}, so that the user cannot change the email again, and nobody else gets
+     * the old one. It is no token: its hash is a marker made of the ID of the user, of the old email, or of the old email without {@code +tag}, so each change
+     * stores up to three. They are deleted when the change is undone, and when the user changes back to the old email.
+     */
+    EMAIL_CHANGE_LIMIT,
+
+    /**
      * Stands in once for the code of an authenticator app, see {@link SecurityAuthenticator#enableMfa(String, String)}. Lives 100 years, so practically
      * forever, and is deleted on use, when the user gets new ones, and when MFA is turned off.
      */

@@ -14,11 +14,15 @@ package org.omnifaces.security.internal;
 
 import java.net.URI;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityMailer;
+import org.omnifaces.security.SecurityToken;
 import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityTokenType;
 import org.omnifaces.security.SecurityUser;
@@ -41,12 +45,13 @@ public enum LinkKind {
         }
 
         @Override
-        boolean onVerify(Use use, SecurityUser user) {
+        boolean onVerify(Use use, SecurityToken<SecurityUser> token) {
+            var user = token.getUser();
             return user.isEmailVerified() || use.userStore().markEmailVerified(user);
         }
 
         @Override
-        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link) {
+        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link, String email) {
             mailer.sendEmailVerification(user, link);
         }
 
@@ -54,10 +59,10 @@ public enum LinkKind {
 
     /**
      * A password reset link, which sets a new password, and therefore goes to every user: it is also how a user whose email is not verified recovers. Its use
-     * proves that the user controls the email, so it verifies the email too. It forgets every login with remember me and every link of the user, and unlinks
-     * every login by a provider: whoever linked it need not be the one who controls the email. The verification comes right before the new password: a session
-     * of somebody else could turn MFA on in between. So when the email of the user changes during its use, it forgets all of these as well, but keeps the
-     * password.
+     * proves that the user controls the email, so it verifies the email too. It forgets every login with remember me and every link of the user, except the one
+     * which undoes an email change, and unlinks every login by a provider: whoever linked it need not be the one who controls the email. The verification comes
+     * right before the new password: a session of somebody else could turn MFA on in between. So when the email of the user changes during its use, it forgets
+     * all of these as well, but keeps the password.
      */
     PASSWORD_RESET(
         SecurityTokenType.PASSWORD_RESET, false, "passwordResetPage", "passwordResetMaxAge", "passwordResetAutoLogin", Duration.ofMinutes(1), Duration.ofDays(1)
@@ -69,7 +74,8 @@ public enum LinkKind {
         }
 
         @Override
-        boolean onVerify(Use use, SecurityUser user) {
+        boolean onVerify(Use use, SecurityToken<SecurityUser> token) {
+            var user = token.getUser();
             var passwordHash = use.passwordHash().get();
 
             return PasswordChanger.changeAndForget(() -> {
@@ -79,14 +85,11 @@ public enum LinkKind {
 
                 use.userStore().updatePasswordHash(user, passwordHash);
                 return true;
-            }, () -> {
-                use.unlinkProviders().accept(user);
-                PasswordChanger.forgetLogins(use.tokenStore(), user, true);
-            });
+            }, () -> use.forgetLogins(user));
         }
 
         @Override
-        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link) {
+        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link, String email) {
             mailer.sendPasswordReset(user, link);
         }
 
@@ -101,30 +104,107 @@ public enum LinkKind {
         }
 
         @Override
-        boolean onVerify(Use use, SecurityUser user) {
+        boolean onVerify(Use use, SecurityToken<SecurityUser> token) {
             return true; // A magic link only logs in.
         }
 
         @Override
-        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link) {
+        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link, String email) {
             mailer.sendMagicLink(user, link);
+        }
+
+    },
+
+    /**
+     * An email change link, which changes the email of a user to the one which is stored with its token, and goes to that new one, so its use verifies it. Only
+     * the user itself asks for it, by {@link TokenLinks#sendChange(HttpServletRequest, SecurityUser, String)}, so nobody gets one by email.
+     */
+    EMAIL_CHANGE(SecurityTokenType.EMAIL_CHANGE, false, "emailChangePage", "emailChangeMaxAge", null, Duration.ofMinutes(1), Duration.ofDays(1)) {
+
+        @Override
+        boolean isFor(SecurityUser user, boolean emailVerificationRequired) {
+            return false;
+        }
+
+        @Override
+        boolean onVerify(Use use, SecurityToken<SecurityUser> token) {
+            return use.emailChanges().change(token.getUser(), token.getEmail(), use.undo().get());
+        }
+
+        @Override
+        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link, String email) {
+            mailer.sendEmailChange(user, email, link);
+        }
+
+    },
+
+    /**
+     * A link which undoes an email change, and goes to the old email, which is stored with its token. {@link EmailChanges} creates it for the new email, so it
+     * works only as long as the user has that one. Its use sets a new password, and forgets every login as a password reset does, because whoever changed the
+     * email knows the old password. The email comes last: when that fails, the user still has the new one, so the link stays usable.
+     */
+    EMAIL_CHANGE_UNDO(
+        SecurityTokenType.EMAIL_CHANGE_UNDO, false, "emailChangeUndoPage", "emailChangeUndoGracePeriod", null, Duration.ofDays(1), Duration.ofDays(30)
+    ) {
+
+        @Override
+        boolean isFor(SecurityUser user, boolean emailVerificationRequired) {
+            return false;
+        }
+
+        @Override
+        boolean onVerify(Use use, SecurityToken<SecurityUser> token) {
+            var user = token.getUser();
+            var oldEmail = token.getEmail();
+            var passwordHash = use.passwordHash().get();
+            PasswordChanger.changeAndForget(() -> {
+                use.userStore().updatePasswordHash(user, passwordHash);
+                return true;
+            }, () -> use.forgetLogins(user));
+
+            if (!use.userStore().updateEmail(user, oldEmail)) {
+                return false;
+            }
+
+            use.emailChanges().forgetChangedBack(user);
+            return true;
+        }
+
+        @Override
+        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link, String email) {
+            mailer.sendEmailChangeUndo(user, email, link);
         }
 
     };
 
     /**
-     * What {@link LinkKind#onVerify(Use, SecurityUser)} works with: the stores of the application, and the hash of the new password, which is computed only
+     * What {@link LinkKind#onVerify(Use, SecurityToken)} works with: the stores of the application, and the hash of the new password, which is computed only
      * when needed.
      *
      * @param userStore The user store of the application.
      * @param tokenStore The token store of the application.
-     * @param passwordHash The hash of the new password, for {@link LinkKind#PASSWORD_RESET}.
+     * @param passwordHash The hash of the new password, for {@link LinkKind#PASSWORD_RESET} and {@link LinkKind#EMAIL_CHANGE_UNDO}.
      * @param unlinkProviders What unlinks every login by a provider from a user.
+     * @param undo How an email change can be undone, for {@link LinkKind#EMAIL_CHANGE}.
      */
     record Use(
         SecurityUserStore<SecurityUser> userStore, SecurityTokenStore<SecurityUser> tokenStore, Supplier<String> passwordHash,
-        Consumer<SecurityUser> unlinkProviders
+        Consumer<SecurityUser> unlinkProviders, Supplier<Optional<EmailChanges.Undo>> undo
     ) {
+
+        EmailChanges emailChanges() {
+            return new EmailChanges(userStore, tokenStore);
+        }
+
+        /**
+         * Forgets every login with remember me and every link of the given user, except the one which undoes an email change, and unlinks every login by a
+         * provider.
+         */
+        void forgetLogins(SecurityUser user) {
+            unlinkProviders.accept(user);
+            PasswordChanger.forgetLogins(tokenStore, user, true);
+        }
+
     }
 
     private final SecurityTokenType tokenType;
@@ -170,7 +250,22 @@ public enum LinkKind {
     }
 
     /**
-     * Returns the attribute which tells whether a link of this kind logs in, or {@code null} when it always logs in.
+     * Returns whether a link of this kind opens the {@link SecurityConfig#loginPage()} when it has no page of its own.
+     */
+    boolean defaultsToLoginPage() {
+        return !hasEmail();
+    }
+
+    /**
+     * Returns whether the token of a link of this kind is stored with an email: the new one, or the old one to change back to.
+     */
+    boolean hasEmail() {
+        return this == EMAIL_CHANGE || this == EMAIL_CHANGE_UNDO;
+    }
+
+    /**
+     * Returns the attribute which tells whether a link of this kind logs in, or {@code null} when it has none: a magic link always logs in, a link which
+     * changes the email, or undoes that, never.
      */
     String loginAttribute() {
         return loginAttribute;
@@ -185,19 +280,20 @@ public enum LinkKind {
     }
 
     /**
-     * Returns whether a link of this kind is for the given user.
+     * Returns whether a link of this kind is for the given user, when it is asked by email.
      */
     abstract boolean isFor(SecurityUser user, boolean emailVerificationRequired);
 
     /**
-     * Acts on the use of a valid token of this kind of the given user, after the token is claimed by its deletion; when it throws, the token is stored again.
-     * Returns whether the link still is for the current email of the user.
+     * Acts on the use of the given valid token of this kind, after the token is claimed by its deletion; when it throws, the token is stored again. Returns
+     * whether it did: {@code false} when the email of the user changed meanwhile, or another user has the new one.
      */
-    abstract boolean onVerify(Use use, SecurityUser user);
+    abstract boolean onVerify(Use use, SecurityToken<SecurityUser> token);
 
     /**
-     * Mails the given link of this kind to the given user by the given mailer.
+     * Mails the given link of this kind to the given user by the given mailer. The email is the one which is stored with its token, when it
+     * {@link #hasEmail()}, else {@code null}.
      */
-    abstract void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link);
+    abstract void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link, String email);
 
 }

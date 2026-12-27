@@ -21,6 +21,7 @@ import static org.omnifaces.security.internal.Stubs.stub;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -62,6 +63,9 @@ class SignUpsTest {
 
             return inUse;
         });
+        var tokenStores = new TokenStores();
+        Stubs.inject(tokenStores, "tokenStore", new FirstUse<>(Optional::empty));
+        Stubs.inject(userStores, "tokenStores", tokenStores);
         Stubs.inject(userStores, "userStore", new FirstUse<>(() -> userStore));
         Stubs.inject(signUps, "userStores", userStores);
         Stubs.inject(signUps, "passwordHashing", new PasswordHashing() {
@@ -76,7 +80,7 @@ class SignUpsTest {
         Stubs.inject(signUps, "tokenLinks", new TokenLinks() {
 
             @Override
-            void requireSendable(LinkKind kind) {
+            public void requireSendable(LinkKind kind) {
                 calls.add("check " + kind);
 
                 if (notSendable != null) {

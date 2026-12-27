@@ -81,8 +81,8 @@ public final class SecuritySettings {
     private static final String INVALID_MAX_COUNTERS = "@SecurityConfig(rateLimitMaxCounters) must be at least %d, as each client and email needs counters of"
         + " its own, and a new one is refused once they are all in use: %d";
     private static final String EXAMPLE_BASE_URL = "https://example.com/app";
-    private static final String MISSING_BASE_URL = "Email verification links, password reset links and magic links need @SecurityConfig(baseURL): "
-        + "the absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
+    private static final String MISSING_BASE_URL = "Email verification links, password reset links, email change links and magic links need"
+        + " @SecurityConfig(baseURL): the absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
     private static final String INVALID_BASE_URL = "@SecurityConfig(baseURL) must be an absolute http or https URL without query, fragment or user info, such as "
         + EXAMPLE_BASE_URL + ": %s";
     private static final String PROVIDERS_NEED_BASE_URL = "@SecurityConfig(oauthProviders) needs baseURL, which the redirect URI of each provider starts with: the"
@@ -92,12 +92,18 @@ public final class SecuritySettings {
     private static final String INVALID_ORIGIN = "@SecurityConfig(additionalAllowedOrigins) must be http or https URLs of only a scheme, a host and optionally a"
         + " port, such as https://app.example.com: %s";
     private static final String UNKNOWN_PROVIDER = "@SecurityConfig(oauthProviders) has no provider with name %s, only: %s";
-    private static final String NO_BASE_URL = "@SecurityConfig(baseURL) is not set, so no email verification link, no password reset link and no magic link"
-        + " can be created, and a user whose email is not verified cannot log in unless emailVerificationRequired is false. Cross-site"
+    private static final String NO_BASE_URL = "@SecurityConfig(baseURL) is not set, so no email verification link, password reset link, email change"
+        + " link or magic link can be created, and a user whose email is not verified cannot log in unless emailVerificationRequired is false. Cross-site"
         + " requests are not refused either. Set it to the absolute URL of the application, such as "
         + EXAMPLE_BASE_URL + ".";
     private static final String HTTP_BASE_URL = "@SecurityConfig(baseURL) is http on a host which is not local, so links go out without TLS: %s";
     private static final String INVALID_PAGE = "@SecurityConfig(%s) must be a normalized path which starts with one slash, without fragment: %s";
+    private static final String MISSING_PAGE = "@SecurityConfig(%s) is not set, and it has no default.";
+    private static final String NO_EMAIL_CHANGE_UNDO_GRACE_PERIOD = "0";
+    private static final String NO_EMAIL_CHANGE_UNDO = "@SecurityConfig(emailChangeUndoGracePeriod) is 0, so an email change cannot be undone, but"
+        + " @SecurityConfig(emailChangeUndoPage) is set.";
+    private static final String MISSING_EMAIL_CHANGE_UNDO = "@SecurityConfig(emailChangePage) needs @SecurityConfig(emailChangeUndoPage), where the old email"
+        + " can undo the change, or @SecurityConfig(emailChangeUndoGracePeriod = \"0\") for no undo.";
     private static final String INVALID_PAGE_START = "@SecurityConfig(%s) must be a path which starts with one slash: %s";
     private static final Pattern PAGE_START = Pattern.compile("/(?![\\t\\n\\r]*[/\\\\])"); // Browsers drop tabs and newlines in a URL.
     private static final String INVALID_TOKEN_PARAMETER = "@SecurityConfig(tokenParameter) must be a name of letters, digits, -, ., _ or ~: %s";
@@ -137,6 +143,9 @@ public final class SecuritySettings {
         Expression emailVerifiedMessage, Expression emailNotVerifiedMessage, Expression emailVerificationAutoLogin,
         Expression passwordResetPage, Expression passwordResetMaxAge, Expression passwordResetSentMessage, Expression passwordResetMessage,
         Expression passwordResetAutoLogin,
+        Expression emailChangePage, Expression emailChangeMaxAge, Expression emailChangeSentMessage, Expression emailChangedMessage,
+        Expression emailChangeFailedMessage, Expression emailChangeUndoGracePeriod, Expression emailChangeTooSoonMessage, Expression emailChangeUndoPage,
+        Expression emailChangeUndoneMessage,
         Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkAutoLogin,
         List<ProviderSettings> providers, Expression providerLinkPage, Expression providerNotLinkedMessage, Expression providerLinkedMessage,
         Expression providerLinkFailedMessage,
@@ -266,6 +275,15 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.passwordResetSentMessage(), el),
             ExpressionResolver.parse(config.passwordResetMessage(), el),
             ExpressionResolver.parse(config.passwordResetAutoLogin(), el),
+            ExpressionResolver.parse(config.emailChangePage(), el),
+            ExpressionResolver.parse(config.emailChangeMaxAge(), el),
+            ExpressionResolver.parse(config.emailChangeSentMessage(), el),
+            ExpressionResolver.parse(config.emailChangedMessage(), el),
+            ExpressionResolver.parse(config.emailChangeFailedMessage(), el),
+            ExpressionResolver.parse(config.emailChangeUndoGracePeriod(), el),
+            ExpressionResolver.parse(config.emailChangeTooSoonMessage(), el),
+            ExpressionResolver.parse(config.emailChangeUndoPage(), el),
+            ExpressionResolver.parse(config.emailChangeUndoneMessage(), el),
             ExpressionResolver.parse(config.magicLinkPage(), el),
             ExpressionResolver.parse(config.magicLinkMaxAge(), el),
             ExpressionResolver.parse(config.magicLinkSentMessage(), el),
@@ -373,7 +391,7 @@ public final class SecuritySettings {
         for (var kind : LinkKind.values()) {
             var expressions = linkExpressions(resolved, kind);
 
-            if (!expressions.maxAge().hasEL()) {
+            if (!expressions.maxAge().hasEL() && !isNoEmailChangeUndoGracePeriod(kind)) {
                 getLinkMaxAge(kind);
             }
 
@@ -391,9 +409,13 @@ public final class SecuritySettings {
             }
 
             for (var kind : LinkKind.values()) {
-                if (!hasLinkPageEL(resolved, kind)) {
+                if (!hasLinkPageEL(resolved, kind) && hasLinkPage(kind)) {
                     getLinkPageURI(kind);
                 }
+            }
+
+            if (!resolved.emailChangePage().hasEL() && !resolved.emailChangeUndoGracePeriod().hasEL() && !resolved.emailChangeUndoPage().hasEL()) {
+                requireEmailChangeUndo();
             }
         }
 
@@ -716,20 +738,41 @@ public final class SecuritySettings {
 
     /**
      * Returns the evaluated page which a link of the given kind opens: {@link SecurityConfig#emailVerificationPage()},
-     * {@link SecurityConfig#passwordResetPage()} or {@link SecurityConfig#magicLinkPage()}, else the {@link SecurityConfig#loginPage()}.
+     * {@link SecurityConfig#passwordResetPage()} or {@link SecurityConfig#magicLinkPage()}, else the {@link SecurityConfig#loginPage()}; or
+     * {@link SecurityConfig#emailChangePage()} or {@link SecurityConfig#emailChangeUndoPage()}, which have no other.
      *
      * @param kind The kind of link.
      * @return The evaluated page which a link of the given kind opens.
-     * @throws IllegalStateException When it is the login page, and that does not start with one slash.
+     * @throws IllegalStateException When it is the login page, and that does not start with one slash, or when the kind has no page, see
+     * {@link #hasLinkPage(LinkKind)}.
      */
     String getLinkPage(LinkKind kind) {
         var page = linkExpressions(expressions(), kind).page().evaluate();
-        return page.isEmpty() ? getLoginPage() : page;
+
+        if (!page.isEmpty()) {
+            return page;
+        }
+
+        if (!kind.defaultsToLoginPage()) {
+            throw new IllegalStateException(String.format(MISSING_PAGE, kind.pageAttribute()));
+        }
+
+        return getLoginPage();
     }
 
     /**
-     * Returns how long a link of the given kind works: {@link SecurityConfig#emailVerificationMaxAge()}, {@link SecurityConfig#passwordResetMaxAge()} or
-     * {@link SecurityConfig#magicLinkMaxAge()}.
+     * Returns whether a link of the given kind has a page to open: its own, or the {@link SecurityConfig#loginPage()}.
+     *
+     * @param kind The kind of link.
+     * @return Whether a link of the given kind has a page to open.
+     */
+    boolean hasLinkPage(LinkKind kind) {
+        return kind.defaultsToLoginPage() || !linkExpressions(expressions(), kind).page().evaluate().isEmpty();
+    }
+
+    /**
+     * Returns how long a link of the given kind works: {@link SecurityConfig#emailVerificationMaxAge()}, {@link SecurityConfig#passwordResetMaxAge()},
+     * {@link SecurityConfig#emailChangeMaxAge()}, {@link SecurityConfig#emailChangeUndoGracePeriod()} or {@link SecurityConfig#magicLinkMaxAge()}.
      *
      * @param kind The kind of link.
      * @return How long a link of the given kind works.
@@ -741,8 +784,42 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns whether the use of a link of the given kind logs in: always for a magic link, else by {@link SecurityConfig#emailVerificationAutoLogin()} or
-     * {@link SecurityConfig#passwordResetAutoLogin()}.
+     * Returns how long the old email can undo an email change, and the user cannot change the email again, see
+     * {@link SecurityConfig#emailChangeUndoGracePeriod()}.
+     *
+     * @return The grace period, or empty when it is {@code 0}.
+     * @throws IllegalStateException When the configured value is neither {@code 0} nor a duration within its bounds.
+     */
+    Optional<Duration> getEmailChangeUndoGracePeriod() {
+        return isNoEmailChangeUndoGracePeriod(LinkKind.EMAIL_CHANGE_UNDO) ? Optional.empty() : Optional.of(getLinkMaxAge(LinkKind.EMAIL_CHANGE_UNDO));
+    }
+
+    private boolean isNoEmailChangeUndoGracePeriod(LinkKind kind) {
+        return kind == LinkKind.EMAIL_CHANGE_UNDO && NO_EMAIL_CHANGE_UNDO_GRACE_PERIOD.equals(expressions().emailChangeUndoGracePeriod().evaluate());
+    }
+
+    /**
+     * Checks that an application with an {@link SecurityConfig#emailChangePage()} has an {@link SecurityConfig#emailChangeUndoPage()} as well, unless the
+     * {@link SecurityConfig#emailChangeUndoGracePeriod()} is {@code 0}: then it may not have one.
+     *
+     * @throws IllegalStateException When it does not.
+     */
+    void requireEmailChangeUndo() {
+        var hasUndoPage = hasLinkPage(LinkKind.EMAIL_CHANGE_UNDO);
+
+        if (getEmailChangeUndoGracePeriod().isEmpty()) {
+            if (hasUndoPage) {
+                throw new IllegalStateException(NO_EMAIL_CHANGE_UNDO);
+            }
+        }
+        else if (!hasUndoPage && hasLinkPage(LinkKind.EMAIL_CHANGE)) {
+            throw new IllegalStateException(MISSING_EMAIL_CHANGE_UNDO);
+        }
+    }
+
+    /**
+     * Returns whether the use of a link of the given kind logs in: always for a magic link, never for a link which changes the email or undoes that, else by
+     * {@link SecurityConfig#emailVerificationAutoLogin()} or {@link SecurityConfig#passwordResetAutoLogin()}.
      *
      * @param kind The kind of link.
      * @return Whether the use of a link of the given kind logs in.
@@ -750,7 +827,7 @@ public final class SecuritySettings {
      */
     boolean isLinkAutoLogin(LinkKind kind) {
         var login = linkExpressions(expressions(), kind).login();
-        return login == null || parseBoolean(kind.loginAttribute(), login.evaluate());
+        return login == null ? kind == LinkKind.MAGIC_LINK : parseBoolean(kind.loginAttribute(), login.evaluate());
     }
 
     /**
@@ -846,6 +923,54 @@ public final class SecuritySettings {
      */
     public String getPasswordResetMessage() {
         return message("passwordResetMessage", expressions().passwordResetMessage()::evaluate, DEFAULTS.passwordResetMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#emailChangeSentMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#emailChangeSentMessage()}.
+     */
+    public String getEmailChangeSentMessage() {
+        return message("emailChangeSentMessage", expressions().emailChangeSentMessage()::evaluate, DEFAULTS.emailChangeSentMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#emailChangedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#emailChangedMessage()}.
+     */
+    public String getEmailChangedMessage() {
+        return message("emailChangedMessage", expressions().emailChangedMessage()::evaluate, DEFAULTS.emailChangedMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#emailChangeFailedMessage()}. When evaluating fails, it returns the default, and logs a warning the first
+     * time.
+     *
+     * @return The evaluated {@link SecurityConfig#emailChangeFailedMessage()}.
+     */
+    public String getEmailChangeFailedMessage() {
+        return message("emailChangeFailedMessage", expressions().emailChangeFailedMessage()::evaluate, DEFAULTS.emailChangeFailedMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#emailChangeTooSoonMessage()}. When evaluating fails, it returns the default, and logs a warning the first
+     * time.
+     *
+     * @return The evaluated {@link SecurityConfig#emailChangeTooSoonMessage()}.
+     */
+    public String getEmailChangeTooSoonMessage() {
+        return message("emailChangeTooSoonMessage", expressions().emailChangeTooSoonMessage()::evaluate, DEFAULTS.emailChangeTooSoonMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#emailChangeUndoneMessage()}. When evaluating fails, it returns the default, and logs a warning the first
+     * time.
+     *
+     * @return The evaluated {@link SecurityConfig#emailChangeUndoneMessage()}.
+     */
+    public String getEmailChangeUndoneMessage() {
+        return message("emailChangeUndoneMessage", expressions().emailChangeUndoneMessage()::evaluate, DEFAULTS.emailChangeUndoneMessage());
     }
 
     /**
@@ -1193,6 +1318,10 @@ public final class SecuritySettings {
             );
             case PASSWORD_RESET -> new LinkExpressions(
                 resolved.passwordResetPage(), resolved.passwordResetMaxAge(), DEFAULTS.passwordResetMaxAge(), resolved.passwordResetAutoLogin()
+            );
+            case EMAIL_CHANGE -> new LinkExpressions(resolved.emailChangePage(), resolved.emailChangeMaxAge(), DEFAULTS.emailChangeMaxAge(), null);
+            case EMAIL_CHANGE_UNDO -> new LinkExpressions(
+                resolved.emailChangeUndoPage(), resolved.emailChangeUndoGracePeriod(), DEFAULTS.emailChangeUndoGracePeriod(), null
             );
             case MAGIC_LINK -> new LinkExpressions(resolved.magicLinkPage(), resolved.magicLinkMaxAge(), DEFAULTS.magicLinkMaxAge(), null);
         };

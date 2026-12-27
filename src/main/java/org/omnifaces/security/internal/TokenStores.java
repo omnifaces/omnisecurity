@@ -29,8 +29,8 @@ import org.omnifaces.security.SecurityUser;
 @ApplicationScoped
 public class TokenStores {
 
-    private static final String MISSING = "Remember me, email verification links, password reset links, magic links and MFA need a CDI bean which implements"
-        + " SecurityTokenStore.";
+    private static final String MISSING = "Remember me, email verification links, password reset links, email change links, magic links and MFA need a"
+        + " CDI bean which implements SecurityTokenStore.";
 
     @Inject
     private Instance<SecurityTokenStore<?>> tokenStores;

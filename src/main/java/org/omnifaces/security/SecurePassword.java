@@ -39,16 +39,17 @@ import org.omnifaces.security.internal.SecurePasswordValidator;
  * <li>it has fewer than {@link #min()} or more than {@link #max()} Unicode code points;</li>
  * <li>the entire password, without regard to case, is made of repeats, sequences, keyboard walks and common words, e.g. {@code passwordpassword},
  * {@code qwerty123456} or {@code P@ssw0rd2024!}, each by its own attribute, and of the words of the context: the email of the logged-in user, or of the user of
- * the password reset link in the request parameter {@link SecurityConfig#tokenParameter()}, the part of that email before the {@code @}, and the host of
- * {@link SecurityConfig#baseURL()} and its labels but the last. Words match also with look-alike characters, such as {@code 0} for {@code o} or {@code @} for
- * {@code a}. Adding up to 5 characters other than letters to a word, before and after together, does not help: {@code password2024!} is refused as well.</li>
+ * the password reset link or the link which undoes an email change in the request parameter {@link SecurityConfig#tokenParameter()}, the part of that email
+ * before the {@code @}, and the host of {@link SecurityConfig#baseURL()} and its labels but the last. Words match also with look-alike characters, such as
+ * {@code 0} for {@code o} or {@code @} for {@code a}. Adding up to 5 characters other than letters to a word, before and after together, does not help:
+ * {@code password2024!} is refused as well.</li>
  * </ul>
  * Each case has its own message, so the user learns why. The default {@link #min()} of 8 is what NIST allows when the password is only one factor of
  * multi-factor authentication: set {@code min = 15} when the password is the only factor, as NIST requires. NIST also asks to compare the password with a
  * blocklist of breached passwords and dictionary words; the common words are a short list of base words, not such a blocklist. Add a constraint of your own for
  * that, e.g. a check against a breach service. A {@code null} value is valid: add {@code @NotNull} when the password is required. Use it on the new password of
- * the forms for sign-up, {@link SecurityAuthenticator#changePassword(String, String)} and {@link SecurityAuthenticator#resetPassword(String, String)}, never on
- * the login form: a password set before still logs in.
+ * the forms for sign-up, {@link SecurityAuthenticator#changePassword(String, String)}, {@link SecurityAuthenticator#resetPassword(String, String)} and
+ * {@link SecurityAuthenticator#undoEmailChange(String, String)}, never on the login form: a password set before still logs in.
  *
  * <pre>
  *

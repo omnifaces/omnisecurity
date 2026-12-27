@@ -215,8 +215,9 @@ public interface SecurityUser {
     /**
      * Returns whether this user proved to control its email, by an email verification link, see {@link SecurityAuthenticator#sendEmailVerification(String)} and
      * {@link SecurityUserStore#markEmailVerified(SecurityUser)}. Unless {@link SecurityConfig#emailVerificationRequired()} is {@code false}, a user whose email
-     * is not verified cannot log in: not by password, not by magic link, not by a provider, not by a check of the application, and not by remember me. Return
-     * {@code false} again after the email changes, and send a new verification link: a link which was sent to the old email no longer works.
+     * is not verified cannot log in: not by password, not by magic link, not by a provider, not by a check of the application, and not by remember me. When
+     * your application changes the email by itself, and not by {@link SecurityAuthenticator#sendEmailChange(String, String)}, return {@code false} again after
+     * it, and send a new verification link: a link which was sent to the old email no longer works.
      *
      * @return Whether the email of this user is verified.
      */
