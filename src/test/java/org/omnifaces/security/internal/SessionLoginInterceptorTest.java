@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.omnifaces.security.internal.Stubs.stub;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -94,7 +95,7 @@ class SessionLoginInterceptorTest {
             case "proceed" -> AuthenticationStatus.SUCCESS;
             default -> throw new UnsupportedOperationException(method);
         });
-        sessionAttributes.put(KEY, new SessionLoginInterceptor.Login("alice", Set.of(), "stamp", null, false));
+        sessionAttributes.put(KEY, new SessionLoginInterceptor.Login("alice", Set.of(), "stamp", null, false, Instant.now()));
         var warnings = RecordedLog
             .of(SessionLoginInterceptor.class, () -> assertEquals(AuthenticationStatus.SUCCESS, interceptor.intercept(invocation)));
         assertEquals(1, warnings.size(), warnings::toString);
@@ -102,7 +103,7 @@ class SessionLoginInterceptorTest {
     }
 
     private void logout() throws Exception {
-        sessionAttributes.put(KEY, new SessionLoginInterceptor.Login("alice", Set.of(), "stamp", null, false));
+        sessionAttributes.put(KEY, new SessionLoginInterceptor.Login("alice", Set.of(), "stamp", null, false, Instant.now()));
         var session = stub(HttpSession.class, (method, args) -> switch (method) {
             case "removeAttribute" -> sessionAttributes.remove(args[0]);
             default -> throw new UnsupportedOperationException(method);

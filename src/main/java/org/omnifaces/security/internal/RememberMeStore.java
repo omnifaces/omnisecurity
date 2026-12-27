@@ -269,7 +269,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
      */
     static Optional<SecurityUser> validate(SecurityTokenStore<SecurityUser> tokenStore, HttpServletRequest request, String hash, Duration maxAge) {
         var now = Instant.now();
-        var token = tokenStore.find(hash, SecurityTokenType.REMEMBER_ME);
+        var token = tokenStore.find(hash, SecurityTokenType.REMEMBER_ME).filter(Tokens::isActive);
         var expires = token.map(SecurityToken::getExpires);
 
         if (token.isPresent() && tokenStore.update(hash, SecurityTokenType.REMEMBER_ME_ROTATED, now.plus(maxAge))) {

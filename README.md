@@ -435,7 +435,7 @@ It checks the entire password, without regard to case, after NFC normalization.
 It also refuses a password made of several of these in a row, such as `password123456`: a common word and a sequence.
 Words match also with common look-alike characters, such as `0` for `o` or `@` for `a`.
 Adding up to 5 characters other than letters to a word, before and after together, does not help: `password2024!` is refused as well.
-Each reason has its own message, which `@SecurePassword(tooShortMessage)`, `@SecurePassword(tooLongMessage)` and `@SecurePassword(message)` change.
+Each reason has its own message: change it by `@SecurePassword(tooShortMessage)`, `@SecurePassword(tooLongMessage)`, and `@SecurePassword(message)` for a password which is too easy to guess.
 
 A `null` password is valid, so add `@NotNull` when it is required.
 `@SecurePassword` refuses an empty password as too short, so `@NotNull` is enough next to it.
@@ -488,6 +488,13 @@ That is discouraged: a thief who is logged in then stays so after a password cha
 
 Finding the user costs one lookup per request of a logged-in session; the primary key has an index already, any other column needs one.
 When you cache the lookup, use a cache which every node of a cluster sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password change until then.
+
+A session ends when it is not used for the time of `<session-timeout>` in `web.xml`.
+A session which stays in use ends 30 days after the login, as [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal1reauth) advises when one factor is enough.
+Configure it by `@SecurityConfig(sessionMaxAge)`, from one minute to one year.
+When your application [needs two factors for everyone](#require-mfa), NIST advises [at most 24 hours](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal2reauth): set `sessionMaxAge = "P1D"` then.
+A [remember me](#remember-me) cookie logs in again after it, so do not set `rememberMeMaxAge` longer.
+`0` turns the maximum off, which is discouraged: a thief of a session could then use it without end.
 
 A login needs cookies: OmniSecurity automatically turns off session IDs in URLs, such as `;jsessionid=...`, because they leak, and does not start when your application turns them on again.
 Do **not** call `changeSessionId` yourself: OmniSecurity already does.
@@ -548,7 +555,7 @@ Logout deletes the token; its cookie is removed on logout or on its next use.
 When another request replaced the token of that cookie already, a thief may have the new one, so logout then deletes all remember me tokens of the user.
 
 A login with remember me lasts 30 days by default, counted from the login itself: a login by the cookie does not extend it.
-A session which is open at that moment goes on until it expires.
+A session which is open at that moment goes on until it expires, or until its `@SecurityConfig(sessionMaxAge)`, see also [Logged-in sessions](#logged-in-sessions).
 Configure it by `@SecurityConfig(rememberMeMaxAge)`, as `java.time.Duration` takes it, from one day to one year, e.g. 14 days.
 
 ```java
@@ -1331,7 +1338,7 @@ A form on the account page sends the link:
 ```
 
 With MFA, add a field for the code, `rendered="#{security.mfaEnabled}"`, and pass it as third argument.
-Hide the form by `rendered="#{security.emailChangeAllowed}"` as long as the user cannot change the email again.
+Hide the form by `rendered="#{security.emailChangeAllowed}"` as long as the user cannot change the email again, or has no password.
 
 Put `@Email` of Jakarta Validation on `newEmail`: `sendEmailChange` throws an exception for a malformed email.
 
@@ -1371,7 +1378,7 @@ Call `changeEmail` only on a POST request, because a mail scanner may open the l
 ```java
 authenticator.sendEmailChange(currentPassword, newEmail); // Returns false when the password is wrong, a code is needed, the last change is too recent, or a rate limit refuses it.
 authenticator.sendEmailChange(currentPassword, newEmail, code); // The same, for a user who has MFA on.
-authenticator.isEmailChangeAllowed(); // Returns false when the last change is too recent.
+authenticator.isEmailChangeAllowed(); // Returns false when the last change is too recent, or the user has no password.
 authenticator.getEmailChange(token); // Returns the new email, or empty when the link does not work for this user.
 authenticator.changeEmail(token); // Returns whether the email is changed.
 ```
@@ -1472,6 +1479,10 @@ A magic link logs in without password.
 Send it by `sendMagicLink(email)`.
 It sends nothing for an unknown email, nor for one which is not verified, unless `@SecurityConfig(emailVerificationRequired)` is `false`, see also [Email verification](#email-verification).
 The link works for 15 minutes by default: configure it by `@SecurityConfig(magicLinkMaxAge)`, from one minute to one day.
+It also works in another browser than the one which asked for it.
+
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#ooba) and level 3 of OWASP ASVS 5.0 do not accept email as a way to log in, because a password may be all which protects the mailbox.
+When you want to follow either, do not offer magic links in your application at all.
 
 The link opens the page of `@SecurityConfig(magicLinkPage)`, by default the `@SecurityConfig(loginPage)`.
 On that page:
@@ -1863,8 +1874,10 @@ public class ProviderResource {
 #### Link and unlink a provider
 
 A logged-in user can also link a login by a provider from an account page, with any email.
-It asks for the current password, unless the user has none, so that a stolen session cannot add a login of the thief.
-A user without a password can still set one by [Password reset](#password-reset), also after unlinking the last provider.
+It asks for the current password, so that a stolen session cannot add a login of the thief.
+A user without a password, e.g. one who signed up by a provider, cannot link another one this way: let such a user set a password by a [password reset](#password-reset) first.
+That also works after unlinking the last provider.
+The reset unlinks every provider, so the user links them again afterwards, by the new password.
 Unlinking a provider also forgets every [remember me](#remember-me) of the user, except the one of the current device.
 A session which is logged in already stays logged in; to log out every other session as well, change the password.
 
@@ -1878,9 +1891,8 @@ A session which is logged in already stays logged in; to log out every other ses
             rendered="#{security.linkedProviders.contains('google')}">
             <f:ajax render="google" />
         </h:commandButton>
-        <ui:fragment rendered="#{not security.linkedProviders.contains('google')}">
-            <h:inputSecret value="#{yourAccountBacking.password}" autocomplete="current-password"
-                rendered="#{not empty security.user.passwordHash}" />
+        <ui:fragment rendered="#{security.isProviderLinkable('google')}">
+            <h:inputSecret value="#{yourAccountBacking.password}" autocomplete="current-password" />
             <h:commandButton value="Link Google" action="#{security.linkProvider('google', yourAccountBacking.password)}">
                 <f:ajax execute="@form" render=":messages" />
             </h:commandButton>
@@ -2041,14 +2053,17 @@ Until then, the password alone is enough, also for an attacker who knows it, so 
 
 On a page for logged-in users, let the user turn MFA on and off for their own login.
 To turn it on, the user scans a QR code with the authenticator app, and enters the first code of the app together with the current password.
-The password is needed so that a stolen session cannot lock out the user; a user without a password leaves it empty.
+The password is needed so that a stolen session cannot lock out the user.
+A user without a password cannot turn MFA on this way: let such a user set a password by a [password reset](#password-reset) first.
+When your application has no passwords at all, [require MFA](#require-mfa): the user then sets it up during the login, without password.
 
 The `isEmailVerified()` of `SecurityUser` also needs to return `true`, even with `@SecurityConfig(emailVerificationRequired = "false")`.
 Else someone could sign up with the email of another person, turn MFA on, and so lock out that person.
 [Login](#login) tells when `isEmailVerified()` may return a hardcoded `true`.
 
 `getTotpSetup()` of `SecurityAuthenticator`, or `#{security.totpSetup}` in Faces, returns the `uri` for the QR code, and the `secret` to type when the user cannot scan it.
-It returns nothing when the user has MFA already, or has no verified email.
+It returns nothing when the user has MFA already, has no verified email, or has no password.
+`isMfaSetupAvailable()` of `SecurityAuthenticator`, or `#{security.mfaSetupAvailable}` in Faces, tells the same without making a secret, so that the page can hide the form.
 The app shows the codes under the host of `@SecurityConfig(baseURL)`, or of the request when that is not set.
 Set `@SecurityConfig(totpIssuer = "My Shop")` to show the name of your application.
 
@@ -2073,7 +2088,7 @@ Do not draw the QR code by `<p:barcode type="qr">` of PrimeFaces: it keeps the `
 ```xml
 <h:panelGroup id="mfa" layout="block">
     <h:form>
-        <ui:fragment rendered="#{not security.mfaEnabled and security.user.emailVerified and not security.user.mfaRequired}">
+        <ui:fragment rendered="#{security.mfaSetupAvailable}">
             <p>Show the QR code when you're ready to scan it, and make sure no other person or camera can see it.</p>
             <details>
                 <summary>Show the QR code</summary>
@@ -2525,7 +2540,6 @@ Do not let `isMfaRequired()` return `false` for a user who has a passkey: a logi
 
 When a user without an app loses the passkey, let an administrator check who it is, and delete the passkey: the user then sets up an app at the next login.
 To prevent that, let the user add an app on a page for logged-in users, see also [Turn MFA on and off](#turn-mfa-on-and-off).
-The Faces example there hides it from a user who must have MFA, so leave out `not security.user.mfaRequired`.
 A user who must have MFA and has no app gets no remember me, also when you ask for it.
 
 ### Rate limits
@@ -2544,10 +2558,13 @@ Configure the limits by these settings of `@SecurityConfig`:
 A limit is a number of attempts, a slash, and a duration of at least one second and at most one day, e.g. `20/PT1M` for 20 per minute.
 The number of attempts is at most 1000; for more, set `0` and limit in front of your application.
 `0` turns a limit off.
-That is discouraged, unless something in front of your application limits the same: a script can then try passwords and codes, or flood a mailbox, without end.
+That is discouraged, unless something in front of your application limits the same: a script can otherwise try passwords and codes, or flood a mailbox, without end.
+
 The limit per email stops an attacker who tries many passwords for one account from many IP addresses.
+It does not disable the password after 100 failures in a row, as [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#throttle) asks.
 The limit per client caps the work which one client causes, since hashing or checking a password costs a lot of CPU on purpose.
 Users behind one router share one IP address, so keep that one generous.
+
 The limits do not count a [sign-up without mail](#sign-up-without-mail): your application does that itself, so limit it there or in front of it.
 Unknown emails count as well, so a limit tells nothing about whether an email is registered.
 An IPv6 client counts by its `/56` network prefix, which one client usually has as a whole, and an IPv4-mapped or NAT64 address by its IPv4 address.

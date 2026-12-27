@@ -386,8 +386,20 @@ public final class PasswordRules {
 
     // Helpers ---------------------------------------------------------------------------------------------------------
 
-    private static String fold(String value) {
-        return normalize(value).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+    /**
+     * Returns the given value without case. A character may become up to three, e.g. {@code ß} becomes {@code ss}, but only as long as the result has at most
+     * {@link #HIGHEST_MAX_LENGTH} code points: else each stays one, because the time to check a password is cubic in its length.
+     */
+    static String fold(String value) {
+        var normalized = normalize(value);
+        var folded = normalized.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+
+        if (length(folded) <= HIGHEST_MAX_LENGTH) {
+            return folded;
+        }
+
+        var codePoints = normalized.codePoints().map(Character::toUpperCase).map(Character::toLowerCase).toArray();
+        return new String(codePoints, 0, codePoints.length);
     }
 
     private static int countNonLetters(int[] codePoints, int from, int step) {

@@ -16,6 +16,7 @@ import static jakarta.interceptor.Interceptor.Priority.PLATFORM_BEFORE;
 import static java.util.logging.Level.WARNING;
 
 import java.io.Serializable;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.Set;
 import java.util.logging.Logger;
@@ -72,11 +73,12 @@ class SessionLoginInterceptor implements Serializable {
      * @param stamp The stamp of the user, see {@link #stampOf(SecurityUser)}.
      * @param nextStamp The stamp which the user gets by a change which this session is making, if any, see {@link #prepareStamp}.
      * @param byApplication Whether the application itself verified the user, so that the login needs no MFA.
+     * @param since When the user logged in.
      */
-    record Login(String callerUniqueId, Set<String> groups, String stamp, String nextStamp, boolean byApplication) implements Serializable {
+    record Login(String callerUniqueId, Set<String> groups, String stamp, String nextStamp, boolean byApplication, Instant since) implements Serializable {
 
         private Login withStamps(String stamp, String nextStamp) {
-            return new Login(callerUniqueId, groups, stamp, nextStamp, byApplication);
+            return new Login(callerUniqueId, groups, stamp, nextStamp, byApplication, since);
         }
 
         private boolean isOf(SecurityUser user) {
@@ -152,7 +154,7 @@ class SessionLoginInterceptor implements Serializable {
 
         var decision = request.getAttribute(DECISION_KEY) instanceof Decision decided ? decided : new Decision(stampOf(user), false);
         request.removeAttribute(DECISION_KEY);
-        var login = new Login(callerUniqueId, Set.copyOf(user.getCallerGroups()), decision.stamp(), null, decision.byApplication());
+        var login = new Login(callerUniqueId, Set.copyOf(user.getCallerGroups()), decision.stamp(), null, decision.byApplication(), Instant.now());
         Sessions.createWithNewId(request, KEY, login);
         markBySession(request);
     }
@@ -191,18 +193,23 @@ class SessionLoginInterceptor implements Serializable {
 
     /**
      * Returns the groups to log in with by the given login of the session of the given request: those of the login, or with
-     * {@link SecuritySettings#isRefreshLoginOnUserChange()} the current ones of its user. Returns {@code null} when it logs out, because its user is gone, has
-     * another password hash or TOTP secret, has an email which is no longer verified, or must have MFA and has none unless the application itself verified the
-     * user.
+     * {@link SecuritySettings#isRefreshLoginOnUserChange()} the current ones of its user. Returns {@code null} when it logs out, because it
+     * {@link #isExpired(HttpServletRequest, Login)}, or because its user is gone, has another password hash or TOTP secret, has an email which is no longer
+     * verified, or must have MFA and has none unless the application itself verified the user.
      */
-    private Set<String> restore(HttpServletRequest request, Login login) {
+    Set<String> restore(HttpServletRequest request, Login login) {
+        if (isExpired(request, login)) {
+            Sessions.invalidateIfAny(request);
+            return null;
+        }
+
         if (!SecuritySettings.of(request.getServletContext()).isRefreshLoginOnUserChange()) {
             return login.groups();
         }
 
         var user = findCurrent(userStores.get(), request, login.callerUniqueId());
 
-        if (user == null || UnverifiedLogin.refuses(request, user) || PendingLogin.needsSetup(user) && !login.byApplication()) {
+        if (user == null || UnverifiedLogin.refuses(request, user) || needsMfa(user, login)) {
             Sessions.invalidateIfAny(request);
             return null;
         }
@@ -266,6 +273,28 @@ class SessionLoginInterceptor implements Serializable {
 
     private static HttpMessageContext contextOf(InvocationContext invocation) {
         return (HttpMessageContext) invocation.getParameters()[CONTEXT_PARAMETER];
+    }
+
+    /**
+     * Returns whether the session of the given request is logged out on its next request because the given logged-in user must have MFA and has none.
+     */
+    static boolean endsWithoutMfa(HttpServletRequest request, SecurityUser user) {
+        var login = find(request);
+        return login != null && needsMfa(user, login) && SecuritySettings.of(request.getServletContext()).isRefreshLoginOnUserChange();
+    }
+
+    private static boolean needsMfa(SecurityUser user, Login login) {
+        return PendingLogin.needsSetup(user) && !login.byApplication();
+    }
+
+    /**
+     * Returns whether the given login is longer ago than {@link SecuritySettings#getSessionMaxAge()}.
+     */
+    private static boolean isExpired(HttpServletRequest request, Login login) {
+        return SecuritySettings.of(request.getServletContext())
+            .getSessionMaxAge()
+            .filter(maxAge -> login.since().plus(maxAge).isBefore(Instant.now()))
+            .isPresent();
     }
 
     private static Login find(HttpServletRequest request) {

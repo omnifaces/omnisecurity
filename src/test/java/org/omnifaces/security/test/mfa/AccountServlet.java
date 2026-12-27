@@ -40,6 +40,7 @@ import org.omnifaces.security.test.app.UserService;
  */
 @WebServlet(
     { "/create", "/require", "/forbidsetup", "/sethash", "/unverify", "/createlink", "/login", "/link", "/verify", "/reset", "/code", "/pending", "/setup",
+        "/setupavailable",
         "/latesetup", "/enable", "/disable", "/recoverycodes", "/changepassword", "/authenticate", "/logout" }
 )
 public class AccountServlet extends HttpServlet {
@@ -95,6 +96,7 @@ public class AccountServlet extends HttpServlet {
                 response.flushBuffer();
                 writer.print(authenticator.getTotpSetup().orElseThrow().getUri());
             }
+            case "/setupavailable" -> writer.print(authenticator.isMfaSetupAvailable());
             case "/enable" -> writer.print(print(authenticator.enableMfa(password, code)));
             case "/disable" -> writer.print(authenticator.disableMfa(code));
             case "/recoverycodes" -> writer.print(print(authenticator.replaceRecoveryCodes(code)));

@@ -350,10 +350,34 @@ public class MfaIT extends OmniSecurityIT {
     }
 
     @Test
-    void userWithoutPasswordTurnsOnByCodeAlone() {
+    void userWithoutPasswordTurnsOnOnlyAfterPasswordReset() {
         var email = createUser(null);
         assertEquals(SUCCESS, post("link", Map.of("token", createToken(LinkKind.MAGIC_LINK, email))).body());
-        assertNotEquals("", post("enable", Map.of("code", scan().nextCode())).body());
+        var code = WRONG_CODE;
+        assertEquals("", post("enable", Map.of("code", code)).body());
+        assertEquals("", post("enable", Map.of("password", PASSWORD, "code", code)).body());
+        post("reset", Map.of("token", createToken(LinkKind.PASSWORD_RESET, email), "password", PASSWORD));
+        assertNotEquals("", post("enable", Map.of("password", PASSWORD, "code", scan().nextCode())).body());
+    }
+
+    @Test
+    void setupIsAvailableToLoggedInUserWithPasswordAndVerifiedEmailAndWithoutMfa() {
+        assertEquals("false", setupAvailable());
+
+        var email = createUser(PASSWORD);
+        login(email);
+        assertEquals("true", setupAvailable());
+        enable(email, PASSWORD);
+        assertEquals("false", setupAvailable());
+
+        newBrowser();
+        login(createRequiredUser());
+        assertEquals("false", setupAvailable());
+
+        newBrowser();
+        post("link", Map.of("token", createToken(LinkKind.MAGIC_LINK, createUser(null))));
+        assertEquals("false", setupAvailable());
+        assertEquals(NONE, post("setup", Map.of()).body());
     }
 
     @Test
@@ -983,6 +1007,10 @@ public class MfaIT extends OmniSecurityIT {
 
         assertEquals(200, post("create", fields).statusCode());
         return email;
+    }
+
+    private String setupAvailable() {
+        return post("setupavailable", Map.of()).body();
     }
 
     private String createRequiredUser() {

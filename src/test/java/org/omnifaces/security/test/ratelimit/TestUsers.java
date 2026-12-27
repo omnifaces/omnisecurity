@@ -41,14 +41,12 @@ public class TestUsers {
     public static final String LEO = "leo@example.com";
     public static final String MIA = "mia@example.com";
     public static final String NED = "ned@example.com";
-    public static final String OLA_WITHOUT_PASSWORD = "ola@example.com";
+    public static final String OLA = "ola@example.com";
 
     void create(@Observes @Initialized(ApplicationScoped.class) Object event, UserService userService, SecurityPasswords passwords) {
-        for (var email : new String[] { ANN, BEN, CID, DAN, EVE, FAY, GUS, HAL, IVY, JAY, KIM, LEO, MIA, NED }) {
+        for (var email : new String[] { ANN, BEN, CID, DAN, EVE, FAY, GUS, HAL, IVY, JAY, KIM, LEO, MIA, NED, OLA }) {
             userService.create(email, passwords.hash(PASSWORD));
         }
-
-        userService.create(OLA_WITHOUT_PASSWORD, null);
     }
 
 }

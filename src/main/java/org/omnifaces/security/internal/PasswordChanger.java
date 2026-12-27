@@ -68,34 +68,17 @@ public class PasswordChanger {
     }
 
     /**
-     * Returns whether the client may try, and the given password is the current one of the given logged-in user, if the user has one: so that a stolen session
-     * cannot change how the user logs in. Neither can a session which was logged out since the request started, e.g. because the user turned MFA on: a thief
-     * can hold back the body of a request until after that.
-     *
-     * @param request The request of the logged-in user.
-     * @param user The logged-in user.
-     * @param password The password, for a user who has one.
-     * @return Whether the rate limits let the attempt through, and the given password is the current one, if the user has one.
-     */
-    public boolean isConfirmed(HttpServletRequest request, SecurityUser user, String password) {
-        if (!isLoggedIn(request, user)) {
-            return false;
-        }
-
-        return user.getPasswordHash() == null ? rateLimits.allowsClient(request) : password != null && isCurrent(request, user, password);
-    }
-
-    /**
-     * Returns what {@link #isConfirmed(HttpServletRequest, SecurityUser, String)} does, but never {@code true} for a user without password, for whom a stolen
-     * session would be enough.
+     * Returns whether the client may try, and the given password is the current one of the given logged-in user: so that a stolen session cannot change how the
+     * user logs in. For a user without a password it is never {@code true}, because the session would be enough. Neither is it for a session which was logged
+     * out since the request started, e.g. because the user turned MFA on: a thief can hold back the body of a request until after that.
      *
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
      * @param password The password.
      * @return Whether the rate limits let the attempt through, and the user has a password, which is the given one.
      */
-    public boolean isConfirmedByPassword(HttpServletRequest request, SecurityUser user, String password) {
-        return user.getPasswordHash() != null && isConfirmed(request, user, password);
+    public boolean isConfirmed(HttpServletRequest request, SecurityUser user, String password) {
+        return user.getPasswordHash() != null && password != null && isLoggedIn(request, user) && isCurrent(request, user, password);
     }
 
     /**

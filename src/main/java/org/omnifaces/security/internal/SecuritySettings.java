@@ -59,6 +59,9 @@ public final class SecuritySettings {
         + " put the omnisecurity JAR in WEB-INF/lib of each web application.";
     private static final String RESOLVING = "OmniSecurity is resolving its settings: a bean of a ${...} expression in @SecurityConfig may not use them while "
         + "it is created or while its property is read.";
+    private static final Duration MIN_SESSION_MAX_AGE = Duration.ofMinutes(1);
+    private static final Duration MAX_SESSION_MAX_AGE = Duration.ofDays(365);
+    private static final String NO_SESSION_MAX_AGE = "0";
     private static final Duration MIN_REMEMBER_ME_MAX_AGE = Duration.ofDays(1);
     private static final Duration MAX_REMEMBER_ME_MAX_AGE = Duration.ofDays(365);
     private static final Duration MIN_MFA_MAX_AGE = Duration.ofMinutes(1);
@@ -135,7 +138,7 @@ public final class SecuritySettings {
      */
     private record Expressions(
         Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage, Expression tooManyAttemptsMessage,
-        Expression refreshLoginOnUserChange, Expression passwordChangedMessage, Expression passwordChangeFailedMessage,
+        Expression refreshLoginOnUserChange, Expression sessionMaxAge, Expression passwordChangedMessage, Expression passwordChangeFailedMessage,
         Expression clientRateLimit, Expression loginRateLimit,
         Expression rememberMeMaxAge, Expression rememberMeSliding,
         Expression baseURL, Expression refuseCrossSiteRequests, List<Expression> additionalAllowedOrigins, Expression tokenParameter, Expression linkRateLimit,
@@ -252,6 +255,7 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.loginFailedMessage(), el),
             ExpressionResolver.parse(config.tooManyAttemptsMessage(), el),
             ExpressionResolver.parse(config.refreshLoginOnUserChange(), el),
+            ExpressionResolver.parse(config.sessionMaxAge(), el),
             ExpressionResolver.parse(config.passwordChangedMessage(), el),
             ExpressionResolver.parse(config.passwordChangeFailedMessage(), el),
             ExpressionResolver.parse(config.clientRateLimit(), el),
@@ -379,6 +383,10 @@ public final class SecuritySettings {
         }
 
         getRateLimitMaxCounters();
+
+        if (!resolved.sessionMaxAge().hasEL()) {
+            getSessionMaxAge();
+        }
 
         if (!resolved.rememberMeMaxAge().hasEL()) {
             getRememberMeMaxAge();
@@ -637,6 +645,19 @@ public final class SecuritySettings {
         }
 
         return maxCounters;
+    }
+
+    /**
+     * Returns how long a session stays logged in at most, see {@link SecurityConfig#sessionMaxAge()}.
+     *
+     * @return How long a session stays logged in at most, or empty for no maximum.
+     * @throws IllegalStateException When the configured value is neither {@code 0} nor a duration of at least one minute and at most one year.
+     */
+    Optional<Duration> getSessionMaxAge() {
+        var value = expressions().sessionMaxAge().evaluate();
+        return NO_SESSION_MAX_AGE.equals(value)
+            ? Optional.empty()
+            : Optional.of(parseMaxAge("sessionMaxAge", DEFAULTS.sessionMaxAge(), value, MIN_SESSION_MAX_AGE, MAX_SESSION_MAX_AGE));
     }
 
     /**

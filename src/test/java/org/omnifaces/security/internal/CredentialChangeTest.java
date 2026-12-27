@@ -81,6 +81,7 @@ class CredentialChangeTest {
     private static final String OUTDATED = "outdated:";
     private static final String CURRENT = "current:";
     private static final Duration MAX_AGE = Duration.ofDays(30);
+    private static final Duration SESSION_MAX_AGE = Duration.ofDays(30);
     private static final Duration REMAINING = Duration.ofDays(1);
     private static final Duration TOLERANCE = Duration.ofMinutes(1);
 
@@ -96,6 +97,7 @@ class CredentialChangeTest {
     private final RateLimits rateLimits = new RateLimits();
     private SecuritySettings settings;
     private Cookie rememberMeCookie;
+    private Instant loggedInSince = Instant.now();
     private boolean linked;
     private boolean loggedOut;
     private boolean linkLimited;
@@ -109,6 +111,10 @@ class CredentialChangeTest {
         case "getAttribute" -> sessionAttributes.get(args[0]);
         case "setAttribute" -> sessionAttributes.put((String) args[0], args[1]);
         case "removeAttribute" -> sessionAttributes.remove(args[0]);
+        case "invalidate" -> {
+            sessionAttributes.clear();
+            yield null;
+        }
         default -> throw new UnsupportedOperationException(method);
     });
 
@@ -141,6 +147,10 @@ class CredentialChangeTest {
 
     @SecurityConfig(refreshLoginOnUserChange = "false")
     private static class ConfigWithoutRefresh {
+    }
+
+    @SecurityConfig(refreshLoginOnUserChange = "false", sessionMaxAge = "0")
+    private static class ConfigWithoutRefreshAndSessionMaxAge {
     }
 
     @SecurityConfig(rememberMeSliding = "true")
@@ -673,7 +683,7 @@ class CredentialChangeTest {
 
     @Test
     void requestWhichStartedBeforeMfaWasTurnedOffElsewhereGetsNoSetup() {
-        users.user = new User(EMAIL, null, true, "secret");
+        users.user = new User(EMAIL, CURRENT + OLD, true, "secret");
         logInSession();
         users.setTotpSecret(null);
         assertTrue(mfa().getSetup(request, Optional.of(users.user)).isEmpty());
@@ -681,14 +691,14 @@ class CredentialChangeTest {
 
     @Test
     void requestWhichStartedBeforeSessionGotNewIdNeitherSetsUpMfaNorChangesPassword() {
-        users.user = new User(EMAIL, null, true, null);
+        users.user = new User(EMAIL, CURRENT + OLD, true, null);
         logInSession();
         Sessions.rememberEpoch(request);
         var user = Optional.<SecurityUser>of(users.user);
         var secret = mfa().getSetup(request, user).orElseThrow().getSecret();
         Sessions.changeIdIfAny(request(new HashMap<>()));
         assertTrue(mfa().getSetup(request, user).isEmpty());
-        assertTrue(mfa().enable(request, user, null, codeOf(secret)).isEmpty());
+        assertTrue(mfa().enable(request, user, OLD, codeOf(secret)).isEmpty());
         assertNull(users.user.totpSecret());
         users.reset(CURRENT + OLD);
         logInSession();
@@ -703,6 +713,31 @@ class CredentialChangeTest {
         sessionAttributes.clear();
         assertFalse(changer().change(request, users.user, OLD, NEW));
         assertEquals(CURRENT + OLD, users.user.passwordHash());
+    }
+
+    @Test
+    void sessionInUseIsLoggedOutAfterItsMaxAgeAlsoWithoutRefresh() {
+        loggedInSince = Instant.now().minus(SESSION_MAX_AGE).plus(TOLERANCE);
+        assertTrue(isSessionRestored());
+        loggedInSince = Instant.now().minus(SESSION_MAX_AGE).minus(TOLERANCE);
+        assertFalse(isSessionRestored());
+        assertEquals(Map.of(), sessionAttributes);
+
+        settings.unregister();
+        configure(ConfigWithoutRefresh.class);
+        assertFalse(isSessionRestored());
+
+        settings.unregister();
+        configure(ConfigWithoutRefreshAndSessionMaxAge.class);
+        assertTrue(isSessionRestored());
+    }
+
+    @Test
+    void passwordChangeDoesNotStartMaxAgeOfSessionAgain() {
+        loggedInSince = Instant.now().minus(REMAINING);
+        logInSession();
+        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertEquals(loggedInSince, loginOfSession().since());
     }
 
     @Test
@@ -747,10 +782,10 @@ class CredentialChangeTest {
 
     @Test
     void sessionOfUnverifiedUserCannotTurnMfaOnDuringReset() {
-        users.user = new User(EMAIL, null, false, null);
+        users.user = new User(EMAIL, CURRENT + OLD, false, null);
         tokens.afterDeleteRotated = () -> {
             var user = Optional.<SecurityUser>of(users.user);
-            mfa().getSetup(request, user).ifPresent(setup -> assertTrue(mfa().enable(request, user, null, codeOf(setup.getSecret())).isEmpty()));
+            mfa().getSetup(request, user).ifPresent(setup -> assertTrue(mfa().enable(request, user, OLD, codeOf(setup.getSecret())).isEmpty()));
         };
         assertTrue(resetByLink(() -> CURRENT + NEW));
         assertTrue(users.user.emailVerified());
@@ -1091,8 +1126,20 @@ class CredentialChangeTest {
         SessionLoginInterceptor.markBySession(request);
         var stamp = SessionLoginInterceptor.stampOf(users.user);
         sessionAttributes.put(
-            SessionLoginInterceptor.class.getName(), new SessionLoginInterceptor.Login(users.user.getCallerUniqueId(), Set.of(), stamp, null, false)
+            SessionLoginInterceptor.class.getName(),
+            new SessionLoginInterceptor.Login(users.user.getCallerUniqueId(), Set.of(), stamp, null, false, loggedInSince)
         );
+    }
+
+    private SessionLoginInterceptor.Login loginOfSession() {
+        return (SessionLoginInterceptor.Login) sessionAttributes.get(SessionLoginInterceptor.class.getName());
+    }
+
+    private boolean isSessionRestored() {
+        logInSession();
+        var interceptor = new SessionLoginInterceptor();
+        Stubs.inject(interceptor, "userStores", userStores);
+        return interceptor.restore(request, loginOfSession()) != null;
     }
 
     private void logInSessionWithRememberMe() {

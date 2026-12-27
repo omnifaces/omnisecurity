@@ -91,6 +91,13 @@ class RememberMeStoreTest {
     }
 
     @Test
+    void expiredTokenDoesNotLogInNorRotateAlsoWhenStoreReturnsIt() {
+        assertEquals(Optional.empty(), validate(store(token(Instant.now().minusSeconds(1)), null, true)));
+        assertEquals(Optional.empty(), RememberMeStore.getRotating(request));
+        assertEquals(List.of(), calls);
+    }
+
+    @Test
     void rotatedTokenWhoseRotationLiesSecondsInFutureLogsIn() {
         assertEquals(Optional.of(user), validate(store(null, token(rotatedAgo(CLOCK_DIFFERENCE.negated())), true)));
         assertEquals(List.of(), calls);

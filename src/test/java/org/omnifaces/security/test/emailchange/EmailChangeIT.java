@@ -101,6 +101,7 @@ public class EmailChangeIT extends OmniSecurityIT {
         var email = newEmail();
         post("create", Map.of("email", email));
         assertEquals(AuthenticationStatus.SUCCESS.name(), post("loginverified", Map.of("email", email)).body());
+        assertEquals(FALSE, post("allowed", Map.of()).body());
         assertEquals(FALSE, request("", "new-" + email));
         assertEquals("", awaitNoMail("new-" + email));
     }

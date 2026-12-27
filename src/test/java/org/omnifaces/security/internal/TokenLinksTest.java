@@ -23,6 +23,7 @@ import static org.omnifaces.security.internal.Stubs.stub;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -58,8 +59,8 @@ class TokenLinksTest {
     private static final String TOKEN = Tokens.generateFor(EMAIL);
     private static final String HASH = "newhash";
     private static final String NEW_EMAIL = "new@example.com";
-    private static final Instant EXPIRES = Instant.parse("2030-01-01T00:00:00Z");
 
+    private Instant expires = Instant.now().plus(Duration.ofDays(1));
     private boolean emailVerified;
     private String email = EMAIL;
     private final SecurityUser user = stub(SecurityUser.class, (method, args) -> switch (method) {
@@ -101,6 +102,13 @@ class TokenLinksTest {
     }
 
     @Test
+    void expiredTokenGivesNoUserAndIsNotUsedAlsoWhenStoreReturnsIt() {
+        expires = Instant.now().minusSeconds(1);
+        assertTrue(TokenLinks.verify(use(store(true), userStore()), LinkKind.MAGIC_LINK, TOKEN).isEmpty());
+        assertEquals(List.of("find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.MAGIC_LINK), calls);
+    }
+
+    @Test
     void emailVerificationTokenMarksUnverifiedEmailVerifiedAfterDeletingToken() {
         assertSame(user, TokenLinks.verify(use(store(true), userStore()), LinkKind.EMAIL_VERIFICATION, TOKEN).orElseThrow());
         assertEquals(
@@ -130,14 +138,14 @@ class TokenLinksTest {
             throw new IllegalStateException(method);
         });
         assertThrows(IllegalStateException.class, () -> TokenLinks.verify(use(store(true), failing), LinkKind.EMAIL_VERIFICATION, TOKEN));
-        assertEquals("persist " + Tokens.hash(TOKEN) + " " + SecurityTokenType.EMAIL_VERIFICATION + " " + EXPIRES, calls.get(calls.size() - 1));
+        assertEquals("persist " + Tokens.hash(TOKEN) + " " + SecurityTokenType.EMAIL_VERIFICATION + " " + expires, calls.get(calls.size() - 1));
     }
 
     @Test
     void checkedExceptionOfStoreLeavesTokenUsable() {
         for (var kind : List.of(LinkKind.EMAIL_VERIFICATION, LinkKind.PASSWORD_RESET)) {
             assertThrows(TimeoutException.class, () -> TokenLinks.verify(use(store(true), new UncommittableUserStore()), kind, TOKEN));
-            assertEquals("persist " + Tokens.hash(TOKEN) + " " + kind.tokenType() + " " + EXPIRES, calls.get(calls.size() - 1));
+            assertEquals("persist " + Tokens.hash(TOKEN) + " " + kind.tokenType() + " " + expires, calls.get(calls.size() - 1));
         }
     }
 
@@ -197,7 +205,7 @@ class TokenLinksTest {
     void failingStoreLeavesPasswordResetTokenUsable() {
         failingDeleteStale = true;
         assertThrows(IllegalStateException.class, () -> TokenLinks.verify(use(store(true), userStore()), LinkKind.PASSWORD_RESET, TOKEN));
-        assertEquals("persist " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET + " " + EXPIRES, calls.get(calls.size() - 1));
+        assertEquals("persist " + Tokens.hash(TOKEN) + " " + SecurityTokenType.PASSWORD_RESET + " " + expires, calls.get(calls.size() - 1));
     }
 
     @Test
@@ -540,7 +548,7 @@ class TokenLinksTest {
     private SecurityTokenStore<SecurityUser> store(boolean deletes) {
         SecurityToken<SecurityUser> token = stub(SecurityToken.class, (method, args) -> switch (method) {
             case "getUser" -> user;
-            case "getExpires" -> EXPIRES;
+            case "getExpires" -> expires;
             case "getEmail" -> NEW_EMAIL;
             default -> throw new UnsupportedOperationException(method);
         });

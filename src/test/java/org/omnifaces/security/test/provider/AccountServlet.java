@@ -33,7 +33,7 @@ import org.omnifaces.security.test.emailverification.BlockingUserService;
  */
 @WebServlet(
     { "/create", "/createunverified", "/require", "/forbidsetup", "/block", "/delete", "/start", "/starturi", "/status", "/login", "/code",
-        "/setup", "/enable", "/logout", "/pendinglink", "/confirm", "/cancel", "/link", "/linked", "/unlink", "/createreset", "/reset", "/verify" }
+        "/setup", "/enable", "/logout", "/pendinglink", "/confirm", "/cancel", "/link", "/linked", "/linkable", "/unlink", "/createreset", "/reset", "/verify" }
 )
 public class AccountServlet extends HttpServlet {
 
@@ -83,6 +83,7 @@ public class AccountServlet extends HttpServlet {
             case "/cancel" -> authenticator.cancelProviderLink();
             case "/link" -> printUnless(authenticator.linkProvider(provider, password), response);
             case "/linked" -> writer.print(String.join(",", authenticator.getLinkedProviders()));
+            case "/linkable" -> writer.print(authenticator.isProviderLinkable(provider));
             case "/unlink" -> authenticator.unlinkProvider(provider);
             case "/createreset" -> writer.print(tokenLinks.create(LinkKind.PASSWORD_RESET, email).orElseThrow());
             case "/reset" -> writer.print(authenticator.resetPassword(token, password));

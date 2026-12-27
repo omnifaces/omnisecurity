@@ -508,18 +508,28 @@ public class ProviderIT extends OmniSecurityIT {
     }
 
     @Test
-    void userWithoutPasswordLinksWithoutPassword() {
+    void userWithoutPasswordLinksOnlyAfterPasswordReset() {
         var email = signUp();
-        get(mock.logIn(location(post("link", Map.of("provider", UNVERIFIED))), unverifiedClaims(email, email)));
-        assertEquals(CUSTOM + "," + UNVERIFIED, linked());
+        assertEquals("false", post("link", Map.of("provider", UNVERIFIED)).body());
+        assertEquals("false", link(UNVERIFIED, PASSWORD).body());
+        assertEquals(CUSTOM, linked());
+        assertEquals("false", linkable(UNVERIFIED));
+        resetPassword(email);
+        assertEquals("false", linkable(UNVERIFIED));
+        login(email);
+        assertEquals("true", linkable(UNVERIFIED));
+        get(mock.logIn(location(link(UNVERIFIED, PASSWORD)), unverifiedClaims(email, email)));
+        assertEquals(UNVERIFIED, linked());
+        assertEquals("false", linkable(UNVERIFIED));
+        assertEquals("true", linkable(CUSTOM));
     }
 
     @Test
-    void facesPageAsksOnlyUserWithPasswordForIt() {
+    void facesPageRefusesToLinkForUserWithoutPassword() {
         signUp();
         assertFalse(get(ACCOUNT_PAGE).body().contains(PASSWORD_FIELD));
-        var authorizationURL = location(submit(ACCOUNT_PAGE, Map.of(), "link"));
-        assertTrue(authorizationURL.startsWith(ProviderMock.AUTHORIZATION_URL), authorizationURL);
+        var body = submit(ACCOUNT_PAGE, Map.of(), "link").body();
+        assertTrue(body.contains(WRONG_PASSWORD), body);
 
         post("logout", Map.of());
         login(create());
@@ -656,6 +666,10 @@ public class ProviderIT extends OmniSecurityIT {
 
     private String pendingLink() {
         return post("pendinglink", Map.of()).body();
+    }
+
+    private String linkable(String provider) {
+        return post("linkable", Map.of("provider", provider)).body();
     }
 
     private String linked() {

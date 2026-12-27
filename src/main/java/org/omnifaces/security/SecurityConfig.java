@@ -174,6 +174,22 @@ public @interface SecurityConfig {
     String refreshLoginOnUserChange() default "true";
 
     /**
+     * Returns how long a session stays logged in at most, also when it stays in use, as {@link Duration#parse(CharSequence)} takes it, or {@code 0} for no
+     * maximum. The default is {@code P30D}, 30 days, which NIST SP 800-63B-4 advises as the most when one factor is enough; use {@code P1D} when every user
+     * must have MFA. It must be at least one minute, and at most one year, {@code P365D}. {@code 0} is discouraged: a thief of a session could then use it
+     * without end.
+     * <p>
+     * It counts from the login; a password change or turning MFA on or off does not start it again. The first request after it logs the session out, so the
+     * user must log in again, unless a remember me cookie does so. That one lasts for {@link #rememberMeMaxAge()}, so do not set that longer. A session which
+     * is not in use ends earlier, by the session timeout of the application.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     *
+     * @return How long a session stays logged in at most.
+     */
+    String sessionMaxAge() default "P30D";
+
+    /**
      * Returns the message which the {@code security} bean shows after {@link SecurityFacade#changePassword(String, String)} changed the password. The default
      * is {@code Your password is changed.} When evaluating it fails, the default is shown, and a warning is logged the first time.
      * <p>
@@ -225,13 +241,14 @@ public @interface SecurityConfig {
      * {@link SecurityAuthenticator#sendEmailChange(String, String)}, {@link SecurityAuthenticator#enableMfa(String, String)} and
      * {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, in the format of {@link #clientRateLimit()}, or {@code 0} for no limit. The default
      * is {@code 10/PT1M}, 10 per minute. It stops an attacker who tries many passwords for one account from many IP addresses, so {@code 0} is discouraged. It
-     * counts by the given email, and also by the email of the user it finds, so that every spelling which the {@link SecurityUserStore} finds for one user
-     * counts together; the latter refuses as a wrong password does, so that it tells nothing about whether an email is registered. Unknown emails count as
-     * well; only a well-formed email gets a counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox count
-     * together, e.g. {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the email with its tag, unless your
-     * {@link SecurityUserStore#findByEmail(String)} drops it. It refuses only the password login: a login by remember me, by magic link, by a provider or by a
-     * check of the application goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the {@link #tooManyAttemptsMessage()};
-     * {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password.
+     * does not disable the password after 100 failures in a row, as NIST SP 800-63B-4 asks. It counts by the given email, and also by the email of the user it
+     * finds, so that every spelling which the {@link SecurityUserStore} finds for one user counts together; the latter refuses as a wrong password does, so
+     * that it tells nothing about whether an email is registered. Unknown emails count as well; only a well-formed email gets a counter. A {@code +tag} in the
+     * local part of an email does not count, so that the aliases of a mailbox count together, e.g. {@code john+shop@example.com} as {@code john@example.com};
+     * the user is still found by the email with its tag, unless your {@link SecurityUserStore#findByEmail(String)} drops it. It refuses only the password
+     * login: a login by remember me, by magic link, by a provider or by a check of the application goes on, so whoever exhausts it cannot lock the user out.
+     * The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; {@link SecurityAuthenticator#login(String, String, boolean)} returns
+     * {@code SEND_FAILURE}, as for a wrong password.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *

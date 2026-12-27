@@ -584,11 +584,13 @@ public class TokenLinks {
     }
 
     /**
-     * Returns the stored token of the given token of a link of the given kind, when it is valid: stored, and generated for the current email of its user, see
-     * {@link Tokens#isFor(String, String)}.
+     * Returns the stored token of the given token of a link of the given kind, when it is valid: stored, not expired, and generated for the current email of
+     * its user, see {@link Tokens#isActive(SecurityToken)} and {@link Tokens#isFor(String, String)}.
      */
     private static Optional<? extends SecurityToken<SecurityUser>> findToken(SecurityTokenStore<SecurityUser> tokenStore, LinkKind kind, String token) {
-        return tokenStore.find(Tokens.hash(token), kind.tokenType()).filter(found -> Tokens.isFor(token, found.getUser().getEmail()));
+        return tokenStore.find(Tokens.hash(token), kind.tokenType())
+            .filter(Tokens::isActive)
+            .filter(found -> Tokens.isFor(token, found.getUser().getEmail()));
     }
 
     /**

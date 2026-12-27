@@ -21,7 +21,7 @@
     <h:panelGroup id="mfa" layout="block">
         <h:form id="form">
             <p>MFA is #{security.mfaEnabled ? 'on' : 'off'}.</p>
-            <ui:fragment rendered="#{not security.mfaEnabled and not security.user.mfaRequired}">
+            <ui:fragment rendered="#{security.mfaSetupAvailable}">
                 <o:qrCode id="qrCode" value="#{security.totpSetup.uri}" alt="QR code for your authenticator app" />
             </ui:fragment>
             <h:inputSecret id="password" value="#{mfaForm.password}" />

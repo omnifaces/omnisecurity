@@ -67,6 +67,18 @@ class SecuritySettingsTest {
     private static final class ELValue {
     }
 
+    @SecurityConfig(sessionMaxAge = "0")
+    private static final class NoSessionMaxAge {
+    }
+
+    @SecurityConfig(sessionMaxAge = "PT59S")
+    private static final class TooShortSessionMaxAge {
+    }
+
+    @SecurityConfig(sessionMaxAge = "P366D")
+    private static final class TooLongSessionMaxAge {
+    }
+
     @SecurityConfig(rememberMeMaxAge = "30D")
     private static final class UnparseableMaxAge {
     }
@@ -778,6 +790,20 @@ class SecuritySettingsTest {
     void rateLimitWithELIsNotCheckedAtStartup() {
         var settings = register(servletContext(), ELRateLimit.class.getAnnotation(SecurityConfig.class));
         assertDoesNotThrow(() -> settings.resolve());
+    }
+
+    @Test
+    void sessionMaxAgeIsThirtyDaysByDefaultAndCanBeTurnedOff() {
+        assertEquals(Optional.empty(), resolve(NoSessionMaxAge.class).getSessionMaxAge());
+        assertEquals(Optional.of(Duration.ofDays(30)), register(servletContext(), null).getSessionMaxAge());
+    }
+
+    @Test
+    void invalidSessionMaxAgeFailsAtStartup() {
+        for (var type : List.of(TooShortSessionMaxAge.class, TooLongSessionMaxAge.class)) {
+            var message = assertThrows(IllegalStateException.class, () -> resolve(type)).getMessage();
+            assertTrue(message.contains("sessionMaxAge"), message);
+        }
     }
 
     @Test

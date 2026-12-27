@@ -565,23 +565,23 @@ public class SecurityAuthenticator {
         tokenLinks.requireSendable(LinkKind.EMAIL_CHANGE);
         var user = requireUser(EMAIL_NOT_LOGGED_IN);
         var request = CurrentExchange.request();
-        return passwordChanger.isConfirmedByPassword(request, user, currentPassword)
+        return passwordChanger.isConfirmed(request, user, currentPassword)
             && tokenLinks.allowsChange(request, user, normalizedEmail)
             && mfa.isConfirmed(request, user, code)
             && tokenLinks.sendChange(request, user, normalizedEmail);
     }
 
     /**
-     * Returns whether the logged-in user can change the email now: {@code false} within {@link SecurityConfig#emailChangeUndoGracePeriod()} after the last
-     * change. Use it to hide the form, or to tell this apart from a wrong password after {@link #sendEmailChange(String, String)} returned {@code false}. A
-     * change back to the old email is allowed nevertheless.
+     * Returns whether the logged-in user can change the email now: {@code false} without a password, and within
+     * {@link SecurityConfig#emailChangeUndoGracePeriod()} after the last change. Use it to hide the form, or to tell this apart from a wrong password after
+     * {@link #sendEmailChange(String, String)} returned {@code false}. A change back to the old email is allowed nevertheless.
      *
      * @return Whether the logged-in user can change the email now; {@code false} when nobody is logged in.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, unless {@link SecurityConfig#emailChangeUndoGracePeriod()} is
      * {@code 0}.
      */
     public boolean isEmailChangeAllowed() {
-        return getUser().filter(tokenLinks::allowsChange).isPresent();
+        return getUser().filter(user -> user.getPasswordHash() != null).filter(tokenLinks::allowsChange).isPresent();
     }
 
     /**
@@ -845,15 +845,28 @@ public class SecurityAuthenticator {
     }
 
     /**
+     * Returns whether the logged-in user can link a login by the given provider, e.g. to hide the form: the user has a password, and no login by that provider
+     * yet. See {@link #createProviderLinkURI(String, String)}.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @return Whether the logged-in user can link a login by the given provider; {@code false} when nobody is logged in.
+     * @throws IllegalStateException When the application has no {@link SecurityExternalLoginStore}, or the current thread handles no request.
+     */
+    public boolean isProviderLinkable(String provider) {
+        return getUser().filter(user -> user.getPasswordHash() != null && !externalLogins.findProviders(user).contains(provider)).isPresent();
+    }
+
+    /**
      * Starts the linking of a login by the given provider to the logged-in user, when the given current password matches, and returns the URI where the user
      * logs in at the provider, as {@link #createProviderLoginURI(String, boolean)} does. The login may have another email than the user. The provider sends the
      * browser back, and OmniSecurity redirects to the page of the current request, by its {@code Referer}, else to the {@link SecurityConfig#landingPage()};
-     * {@link #consumeProviderStatus()} tells there how it ended. The password counts for the rate limits, as by {@link #changePassword(String, String)}.
+     * {@link #consumeProviderStatus()} tells there how it ended. The password counts for the rate limits, as by {@link #changePassword(String, String)}. A user
+     * without a password cannot link one, because a stolen session would be enough: let such a user set one by {@link #sendPasswordReset(String)} first, which
+     * also unlinks every login by a provider.
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
-     * @param currentPassword The current password as the user typed it, not hashed, so that a stolen session cannot link a login of the thief. It is ignored
-     * when the user has no password.
-     * @return The URI where the user logs in at the provider; empty when the password is wrong, or a rate limit refuses it.
+     * @param currentPassword The current password as the user typed it, not hashed, so that a stolen session cannot link a login of the thief.
+     * @return The URI where the user logs in at the provider; empty when the password is wrong, the user has none, or a rate limit refuses it.
      * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
      * @throws IllegalStateException When no user is logged in, when an attribute of the provider is invalid, or when the current thread handles no request.
      */
@@ -869,8 +882,8 @@ public class SecurityAuthenticator {
      * {@link #loginByProvider(String, boolean)} does.
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
-     * @param currentPassword The current password as the user typed it, not hashed; ignored when the user has no password.
-     * @return Whether it redirected; {@code false} when the password is wrong, or a rate limit refuses it, with the response left alone.
+     * @param currentPassword The current password as the user typed it, not hashed.
+     * @return Whether it redirected; {@code false} when the password is wrong, the user has none, or a rate limit refuses it, with the response left alone.
      * @throws IOException When the redirect fails.
      * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
      * @throws IllegalStateException When no user is logged in, when an attribute of the provider is invalid, or when the current thread handles no request.
@@ -1034,12 +1047,25 @@ public class SecurityAuthenticator {
     }
 
     /**
+     * Returns whether the logged-in user can turn MFA on by {@link #enableMfa(String, String)}, e.g. to hide the form: the user has no MFA yet, a verified
+     * email and a password. A user who must have MFA by {@link SecurityUser#isMfaRequired()}, and has none, is logged out on the next request when
+     * {@link SecurityConfig#refreshLoginOnUserChange()} is on, so it is {@code false} then as well, unless {@link #loginVerifiedUser(SecurityUser, boolean)}
+     * logged the user in. For a login which waits for the setup, see {@link #isMfaSetupPending()}.
+     *
+     * @return Whether the logged-in user can turn MFA on; {@code false} when nobody is logged in.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public boolean isMfaSetupAvailable() {
+        return getUser().filter(user -> mfa.isSetupAvailable(CurrentExchange.request(), user)).isPresent();
+    }
+
+    /**
      * Returns what the user needs to add the application to an authenticator app: the logged-in user, or the one whose login waits for the setup, see
      * {@link #isMfaSetupPending()}. Show its URI as QR code, drawn by the page or the application itself, and its secret as text. The session keeps the same
      * secret until {@link #enableMfa(String, String)} confirms it, or the password changes. The authenticator app shows the {@link SecurityConfig#totpIssuer()}
      * and the email of the user. The response gets {@code Cache-Control: no-store}, so call it before the response is written, or set that header earlier.
      *
-     * @return The setup; empty when nobody can set up MFA in the current request, also because the user has it already, or its email is not verified.
+     * @return The setup; empty when nobody can set up MFA in the current request, see {@link #isMfaSetupAvailable()} and {@link #isMfaSetupPending()}.
      * @throws IllegalStateException When a user can set up MFA but the application has no {@link SecurityTokenStore}, or {@link SecurityConfig#totpSecretKey()}
      * is missing or invalid, when {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid, when the current
      * thread handles no request, or when the response is committed already without that header in the Faces project stage {@code Development}; in any other
@@ -1064,6 +1090,9 @@ public class SecurityAuthenticator {
      * It needs a user whose email is verified, see {@link SecurityUser#isEmailVerified()}, also when {@link SecurityConfig#emailVerificationRequired()} is
      * {@code false}: else whoever signs up with the email of another person could lock out that person, as a password reset leaves MFA on.
      * <p>
+     * A logged-in user without a password cannot turn it on, because a stolen session would be enough: let such a user set one by
+     * {@link #sendPasswordReset(String)} first. Such a user can set MFA up in a login which waits for it, see {@link SecurityUser#isMfaRequired()}.
+     * <p>
      * A logged-in user stays logged in, with a new session ID. It forgets every login with remember me of the user, the one of the current device included,
      * because its cookie may be copied from before MFA, and with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged
      * out on their next request. A login which waits for the setup is finished, without redirect: go on by {@link #consumeContinueURL()}. When a store throws,
@@ -1076,10 +1105,10 @@ public class SecurityAuthenticator {
      * and {@link SecurityConfig#mfaRateLimit()}, and the password also for {@link SecurityConfig#loginRateLimit()}.
      *
      * @param currentPassword The current password as the user typed it, not hashed, so that a stolen session cannot lock out the user. It is ignored when the
-     * user has no password, or when the login waits for the setup.
+     * login waits for the setup.
      * @param code The code of the authenticator app, as the user typed it.
-     * @return The recovery codes; empty when nobody can set up MFA in the current request, the password is wrong, the code is not valid, a rate limit refuses
-     * it, or the password changed at the same time.
+     * @return The recovery codes; empty when nobody can set up MFA in the current request, the password is wrong, the user has none, the code is not valid, a
+     * rate limit refuses it, or the password changed at the same time.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
      * when {@link SecurityUser#getTotpSecret()} does not return the stored secret, or when the current thread handles no request.
      * @throws UnsupportedOperationException When the {@link SecurityUserStore} does not support MFA.
@@ -1107,7 +1136,7 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Turns MFA on for a login which waits for the setup, or for a logged-in user without a password: {@link #enableMfa(String, String)} without password.
+     * Turns MFA on for a login which waits for the setup: {@link #enableMfa(String, String)} without password.
      *
      * @param code The code of the authenticator app, as the user typed it.
      * @return The recovery codes, as {@link #enableMfa(String, String)} returns them.

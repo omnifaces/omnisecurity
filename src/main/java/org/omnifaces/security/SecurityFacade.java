@@ -13,7 +13,9 @@
 package org.omnifaces.security;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
@@ -60,6 +62,8 @@ public class SecurityFacade {
     private SecurityUser user;
     private boolean mfaEnabled;
     private List<String> linkedProviders;
+    private final Map<String, Boolean> linkableProviders = new HashMap<>();
+    private Boolean mfaSetupAvailable;
     private SecurityTotpSetup totpSetup;
     private List<String> recoveryCodes = List.of();
     private final LinkLookup<SecurityUser> emailVerificationUser = new LinkLookup<>();
@@ -499,13 +503,25 @@ public class SecurityFacade {
     }
 
     /**
-     * Links a login by the given provider to the logged-in user, see {@link SecurityAuthenticator#linkProvider(String, String)}. When the password is wrong, it
-     * adds the configured {@link SecurityConfig#passwordChangeFailedMessage()} as a global error message, or the
+     * Returns whether the logged-in user can link a login by the given provider, e.g. to hide the form, see
+     * {@link SecurityAuthenticator#isProviderLinkable(String)}. It looks it up once per request and provider, and again after a provider is unlinked.
+     *
+     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @return Whether the logged-in user can link a login by the given provider.
+     * @throws IllegalStateException When the application has no {@link SecurityExternalLoginStore}.
+     */
+    public boolean isProviderLinkable(String provider) {
+        return linkableProviders.computeIfAbsent(provider, authenticator::isProviderLinkable);
+    }
+
+    /**
+     * Links a login by the given provider to the logged-in user, see {@link SecurityAuthenticator#linkProvider(String, String)}. When the password is wrong, or
+     * the user has none, it adds the configured {@link SecurityConfig#passwordChangeFailedMessage()} as a global error message, or the
      * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it. After the user comes back from the provider, the page shows the
      * {@link SecurityConfig#providerLinkedMessage()} or the {@link SecurityConfig#providerLinkFailedMessage()} as a global message.
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
-     * @param currentPassword The current password as the user typed it, not hashed; ignored when the user has no password.
+     * @param currentPassword The current password as the user typed it, not hashed.
      * @throws IOException When the redirect fails.
      * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
      * @throws IllegalStateException When no user is logged in, or when an attribute of the provider is invalid.
@@ -525,6 +541,7 @@ public class SecurityFacade {
     public void unlinkProvider(String provider) {
         authenticator.unlinkProvider(provider);
         linkedProviders = null;
+        linkableProviders.clear();
     }
 
     /**
@@ -579,6 +596,20 @@ public class SecurityFacade {
     }
 
     /**
+     * Returns whether the logged-in user can turn MFA on, e.g. to hide the form, see {@link SecurityAuthenticator#isMfaSetupAvailable()}. It looks it up once
+     * per request, and again after MFA is turned on or off.
+     *
+     * @return Whether the logged-in user can turn MFA on.
+     */
+    public boolean isMfaSetupAvailable() {
+        if (mfaSetupAvailable == null) {
+            mfaSetupAvailable = authenticator.isMfaSetupAvailable();
+        }
+
+        return mfaSetupAvailable;
+    }
+
+    /**
      * Finishes a login by a code, see {@link SecurityAuthenticator#loginByCodeAndRedirect(String)}. On success, it redirects as {@link #login(String, String)}
      * does. On failure, it adds the configured {@link SecurityConfig#mfaFailedMessage()} as a global error message, or the
      * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
@@ -618,7 +649,7 @@ public class SecurityFacade {
      * the configured {@link SecurityConfig#passwordChangeFailedMessage()} as a global error message when the password is wrong, or the
      * {@link SecurityConfig#mfaFailedMessage()}, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
      *
-     * @param currentPassword The current password as the user typed it; ignored when the user has no password, or when the login waits for the setup.
+     * @param currentPassword The current password as the user typed it; ignored when the login waits for the setup.
      * @param code The code of the authenticator app, as the user typed it.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
      * or when {@link SecurityUser#getTotpSecret()} does not return the stored secret.
@@ -628,6 +659,7 @@ public class SecurityFacade {
 
         if (!recoveryCodes.isEmpty()) {
             mfaEnabled = true;
+            mfaSetupAvailable = null;
             totpSetup = null;
         }
         else if (Mfa.isWrongPassword()) {
@@ -639,7 +671,7 @@ public class SecurityFacade {
     }
 
     /**
-     * Turns MFA on for a login which waits for the setup, or for a logged-in user without a password: {@link #enableMfa(String, String)} without password.
+     * Turns MFA on for a login which waits for the setup: {@link #enableMfa(String, String)} without password.
      *
      * @param code The code of the authenticator app, as the user typed it.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
@@ -680,6 +712,7 @@ public class SecurityFacade {
     public void disableMfa(String code) {
         if (authenticator.disableMfa(code)) {
             mfaEnabled = false;
+            mfaSetupAvailable = null;
         }
         else {
             addMfaFailedMessage();

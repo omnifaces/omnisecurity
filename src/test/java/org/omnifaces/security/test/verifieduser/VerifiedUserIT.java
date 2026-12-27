@@ -154,6 +154,7 @@ public class VerifiedUserIT extends OmniSecurityIT {
         var email = createUser();
         login(LOGIN, email, Change.REQUIRE_MFA);
         post("forbidsetup", Map.of("email", email));
+        assertEquals("true", post("setupavailable", Map.of()).body());
         var app = new AuthenticatorApp(post("setup", Map.of()).body());
         assertEquals(RECOVERY_CODES, post("enable", Map.of("code", app.nextCode())).body());
         assertLoggedIn(email);

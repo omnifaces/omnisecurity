@@ -20,6 +20,7 @@
 <h:body>
     <h:form id="form">
         <h:outputText id="linked" value="linked: #{security.linkedProviders}" />
+        <h:outputText id="linkable" value="linkable: #{security.isProviderLinkable('custom')}" />
         <h:inputSecret id="password" value="#{accountForm.password}" rendered="#{not empty security.user.passwordHash}" />
         <h:commandButton id="link" value="Link" action="#{security.linkProvider('custom', accountForm.password)}" />
         <h:commandButton id="linkAjax" value="Link by ajax" action="#{security.linkProvider('custom', accountForm.password)}">

@@ -53,6 +53,13 @@ class PasswordRulesTest {
     }
 
     @Test
+    void foldingDoesNotMakeLongestPasswordLonger() {
+        var password = "\uFB03".repeat(PasswordRules.HIGHEST_MAX_LENGTH);
+        assertEquals(PasswordRules.HIGHEST_MAX_LENGTH, PasswordRules.length(PasswordRules.fold(password)));
+        assertTrue(PasswordRules.isMadeOf(password, Set.of(Run.REPEAT), List.of()));
+    }
+
+    @Test
     void lengthCountsCodePoints() {
         assertEquals(2, PasswordRules.length("\uD83D\uDD12\uD83D\uDD11"));
         assertEquals(4, PasswordRules.length(PasswordRules.normalize("cafe\u0301")));

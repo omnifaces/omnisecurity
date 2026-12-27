@@ -29,7 +29,7 @@ import static org.omnifaces.security.test.ratelimit.TestUsers.KIM;
 import static org.omnifaces.security.test.ratelimit.TestUsers.LEO;
 import static org.omnifaces.security.test.ratelimit.TestUsers.MIA;
 import static org.omnifaces.security.test.ratelimit.TestUsers.NED;
-import static org.omnifaces.security.test.ratelimit.TestUsers.OLA_WITHOUT_PASSWORD;
+import static org.omnifaces.security.test.ratelimit.TestUsers.OLA;
 import static org.omnifaces.security.test.ratelimit.TestUsers.PASSWORD;
 import static org.omnifaces.security.test.ratelimit.TestUsers.WRONG_PASSWORD;
 
@@ -252,19 +252,19 @@ public class RateLimitIT extends OmniSecurityIT {
 
     @Test
     void clientLimitRefusesCodes() {
-        assertEquals("true", send(OLA_WITHOUT_PASSWORD));
-        assertEquals(SUCCESS, use(tokenOf(awaitMail(OLA_WITHOUT_PASSWORD))));
+        assertEquals("true", send(OLA));
+        assertEquals(SUCCESS, use(tokenOf(awaitMail(OLA))));
         var app = scan();
         var code = app.nextCode();
         exhaustClientLimit();
-        assertEquals(NO_RECOVERY_CODES, enable("", code));
+        assertEquals(NO_RECOVERY_CODES, enable(PASSWORD, code));
         turnClientLimitOff();
-        var recoveryCode = enable("", code).split(",")[0];
+        var recoveryCode = enable(PASSWORD, code).split(",")[0];
         assertNotEquals(NO_RECOVERY_CODES, recoveryCode);
 
         newBrowser();
-        assertEquals("true", send(OLA_WITHOUT_PASSWORD));
-        assertEquals(SEND_FAILURE, use(tokenOf(awaitMail(OLA_WITHOUT_PASSWORD))));
+        assertEquals("true", send(OLA));
+        assertEquals(SEND_FAILURE, use(tokenOf(awaitMail(OLA))));
         code = app.nextCode();
         exhaustClientLimit();
         assertEquals(SEND_FAILURE, code(code));

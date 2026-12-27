@@ -29,7 +29,8 @@ import org.omnifaces.security.test.app.UserService;
  * Creates and changes users, and logs one in as if the application verified it. With a {@code change}, the login gets the user as found before that change.
  */
 @WebServlet(
-    { "/create", "/login", "/loginandredirect", "/loginnobody", "/passwordlogin", "/forbidsetup", "/changepassword", "/setup", "/enable", "/disable",
+    { "/create", "/login", "/loginandredirect", "/loginnobody", "/passwordlogin", "/forbidsetup", "/changepassword", "/setup", "/setupavailable", "/enable",
+        "/disable",
         "/pending", "/user/whoami", "/user/other" }
 )
 public class AccountServlet extends HttpServlet {
@@ -84,6 +85,7 @@ public class AccountServlet extends HttpServlet {
             case "/forbidsetup" -> userService.addGroup(email, User.NO_MFA_SETUP_GROUP);
             case "/changepassword" -> response.getWriter().print(authenticator.changePassword(PASSWORD, "new " + PASSWORD));
             case "/setup" -> response.getWriter().print(authenticator.getTotpSetup().map(setup -> setup.getUri().toString()).orElse(NONE));
+            case "/setupavailable" -> response.getWriter().print(authenticator.isMfaSetupAvailable());
             case "/enable" -> response.getWriter().print(authenticator.enableMfa(PASSWORD, request.getParameter("code")).size());
             case "/disable" -> response.getWriter().print(authenticator.disableMfa(request.getParameter("code")));
             case "/pending" -> response.getWriter().print(authenticator.isMfaPending() + " " + authenticator.isMfaSetupPending());

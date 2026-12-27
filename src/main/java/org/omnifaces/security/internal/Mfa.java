@@ -244,12 +244,38 @@ public class Mfa {
     }
 
     /**
-     * Returns the user who can set up MFA in the given request, without having it yet: the given logged-in user, else the one whose login waits for the setup.
-     * Its email must be verified: whoever signs up with the email of another person could else lock out that person, as a password reset leaves MFA on.
+     * Returns whether the given logged-in user can turn MFA on: it has none, its email is verified, it has a password to confirm that by, and its session does
+     * not end because it must have MFA.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @return Whether the given logged-in user can turn MFA on.
+     */
+    public boolean isSetupAvailable(HttpServletRequest request, SecurityUser user) {
+        return isSetupPossible(user) && user.getPasswordHash() != null && !SessionLoginInterceptor.endsWithoutMfa(request, user);
+    }
+
+    /**
+     * Returns whether the given user has no MFA yet, and a verified email: whoever signs up with the email of another person could else lock out that person,
+     * as a password reset leaves MFA on.
+     */
+    private static boolean isSetupPossible(SecurityUser user) {
+        return user.getTotpSecret() == null && user.isEmailVerified();
+    }
+
+    /**
+     * Returns the user who can set up MFA in the given request: the given logged-in user, see {@link #isSetupAvailable(HttpServletRequest, SecurityUser)}, else
+     * the one whose login waits for the setup.
      */
     private Optional<SecurityUser> findSetupUser(HttpServletRequest request, Optional<SecurityUser> loggedIn) {
-        return loggedIn.or(() -> PendingLogin.find(request).filter(PendingLogin::setup).flatMap(pending -> findUser(request, pending)))
-            .filter(user -> user.getTotpSecret() == null && user.isEmailVerified());
+        if (loggedIn.isPresent()) {
+            return loggedIn.filter(user -> isSetupAvailable(request, user));
+        }
+
+        return PendingLogin.find(request)
+            .filter(PendingLogin::setup)
+            .flatMap(pending -> findUser(request, pending))
+            .filter(Mfa::isSetupPossible);
     }
 
     /**
@@ -298,16 +324,17 @@ public class Mfa {
     }
 
     /**
-     * Turns MFA on for the user who can set it up in the given request, when the given code confirms the secret of {@link #getSetup}. A logged-in user who has
-     * a password must give it. It stores the secret encrypted, unless another request did so first, gives the login of the session the new stamp, so that only
-     * the other sessions of the user are logged out, changes the session ID, stores new recovery codes, and forgets every login with remember me of the user,
-     * also the one of the given request, because its cookie may be copied. When a store throws after the secret is stored, or the user does not return it, it
-     * deletes the secret again, and the exception propagates. When the password of the user changed meanwhile, e.g. by a reset, it deletes the secret again as
-     * well, and returns empty: else whoever knew the old password would keep the login, and lock out the user.
+     * Turns MFA on for the user who can set it up in the given request, when the given code confirms the secret of {@link #getSetup}. A logged-in user must
+     * give the current password, so one without a password cannot turn it on. It stores the secret encrypted, unless another request did so first, gives the
+     * login of the session the new stamp, so that only the other sessions of the user are logged out, changes the session ID, stores new recovery codes, and
+     * forgets every login with remember me of the user, also the one of the given request, because its cookie may be copied. When a store throws after the
+     * secret is stored, or the user does not return it, it deletes the secret again, and the exception propagates. When the password of the user changed
+     * meanwhile, e.g. by a reset, it deletes the secret again as well, and returns empty: else whoever knew the old password would keep the login, and lock out
+     * the user.
      *
      * @param request The request.
      * @param loggedIn The logged-in user, if any.
-     * @param currentPassword The current password, for a logged-in user who has one.
+     * @param currentPassword The current password, for a logged-in user.
      * @param code The code, as the user typed it.
      * @return The outcome, or empty when it is refused.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
@@ -398,8 +425,8 @@ public class Mfa {
     }
 
     /**
-     * Returns whether the client may try to turn MFA on, and the given password is the one of the given logged-in user, if it has one. Marks the given request
-     * when the password is wrong.
+     * Returns whether the client may try to turn MFA on, and the given password is the one of the logged-in user, if any. Marks the given request when the
+     * password is wrong.
      */
     private boolean allowsEnable(HttpServletRequest request, Optional<SecurityUser> loggedIn, String currentPassword) {
         if (loggedIn.isEmpty()) {

@@ -18,10 +18,12 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Locale;
 
+import org.omnifaces.security.SecurityToken;
 import org.omnifaces.security.SecurityTokenStore;
 
 /**
@@ -66,6 +68,14 @@ final class Tokens {
         var separator = token.lastIndexOf(SEPARATOR);
         return separator > 0
             && MessageDigest.isEqual(check(token.substring(0, separator), email).getBytes(US_ASCII), token.substring(separator + 1).getBytes(US_ASCII));
+    }
+
+    /**
+     * Returns whether the given stored token has not expired yet. {@link SecurityTokenStore#find} must skip an expired one; this holds also when the store of
+     * the application does not.
+     */
+    static boolean isActive(SecurityToken<?> token) {
+        return token.getExpires().isAfter(Instant.now());
     }
 
     /**
