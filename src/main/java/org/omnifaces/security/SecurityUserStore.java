@@ -22,14 +22,15 @@ import java.util.Optional;
  * OmniSecurity takes it once and keeps it for the lifetime of the application, as an {@code @Inject} into an {@code @ApplicationScoped} bean would: a
  * {@code @Dependent} one must therefore keep no state per request or per user. A {@code @Stateless} EJB, or an {@code @ApplicationScoped} bean, fits.
  * <p>
- * Note: when using JPA, do not use {@code merge} to manage the user entity. The user which OmniSecurity passes to a method which changes it may be stale: the
- * instance which it found before, without the changes since: those of the application, which may change it beyond the control of OmniSecurity, and those of the
- * calls of OmniSecurity itself, e.g. a password reset calls {@link #markEmailVerified(SecurityUser)} and then {@link #updatePasswordHash(SecurityUser, String)}
- * with the same instance. {@code merge} would write the stale state back, and undo those changes. Update only the asked column by the ID instead, as below.
+ * Note: when using Jakarta Persistence, do not use {@code merge} to manage the user entity. The user which OmniSecurity passes to a method which changes it may
+ * be stale: the instance which it found before, without the changes since: those of the application, which may change it beyond the control of OmniSecurity,
+ * and those of the calls of OmniSecurity itself, e.g. a password reset calls {@link #markEmailVerified(SecurityUser)} and then
+ * {@link #updatePasswordHash(SecurityUser, String)} with the same instance. {@code merge} would write the stale state back, and undo those changes. Update only
+ * the asked column by the ID instead, as below.
  * <p>
  * The recommended tables are documented in {@link SecurityUser}.
  * <p>
- * The recommended JPA service implementation:
+ * The recommended Jakarta Persistence service implementation:
  *
  * <pre>
  * &#64;ApplicationScoped
@@ -190,8 +191,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} must override it and {@link #markEmailVerified(SecurityUser)}. So must one
      * which uses {@link SecurityAuthenticator#sendEmailChange(String, String)}, whose undo needs only this one.
      * <p>
-     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update only the column of the password hash, by the
-     * ID, as above.
+     * When using Jakarta Persistence, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update only the column of the
+     * password hash, by the ID, as above.
      * <p>
      * See the tables recommended in {@link SecurityUser}.
      *
@@ -211,7 +212,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * <p>
      * During login, OmniSecurity logs a failure and lets the login succeed.
      * <p>
-     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
+     * When using Jakarta Persistence, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
      * See the tables recommended in {@link SecurityUser}.
      *
@@ -232,7 +233,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * {@code EntityManager}, which may live longer than one call of the store. The default throws {@link UnsupportedOperationException}: an application which
      * sends email verification or password reset links must override it.
      * <p>
-     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID and email.
+     * When using Jakarta Persistence, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID and email.
      * <p>
      * See the tables recommended in {@link SecurityUser}.
      *
@@ -252,7 +253,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * another user got the new email meanwhile, let the exception of the unique constraint through. The default throws {@link UnsupportedOperationException}:
      * an application which uses {@link SecurityAuthenticator#sendEmailChange(String, String)} must override it.
      * <p>
-     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID and email.
+     * When using Jakarta Persistence, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID and email.
      * <p>
      * See the tables recommended in {@link SecurityUser}.
      *
@@ -274,7 +275,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * an application which offers MFA must override it, {@link #deleteTotpSecret(SecurityUser)}, {@link #updateTotpTimeStep(SecurityUser, long)} and
      * {@link SecurityUser#getTotpSecret()}.
      * <p>
-     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
+     * When using Jakarta Persistence, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
      * See the tables recommended in {@link SecurityUser}.
      *
@@ -294,7 +295,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * before {@link #createTotpSecret(SecurityUser, String, long)}, with time step 0, which changes nothing: so MFA cannot be turned on without it. The default
      * throws {@link UnsupportedOperationException}.
      * <p>
-     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
+     * When using Jakarta Persistence, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
      * See the tables recommended in {@link SecurityUser}.
      *
@@ -310,7 +311,7 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * Deletes the secret which the given user shares with its authenticator app. OmniSecurity calls it when the user turns MFA off, and when turning it on
      * failed halfway. The default throws {@link UnsupportedOperationException}, see {@link #createTotpSecret(SecurityUser, String, long)}.
      * <p>
-     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
+     * When using Jakarta Persistence, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update it by its ID.
      * <p>
      * See the tables recommended in {@link SecurityUser}.
      *

@@ -68,7 +68,7 @@ import java.time.Instant;
  * <p>
  * On MySQL and MariaDB, give {@code expires} the type {@code DATETIME}: a recovery code expires after 100 years, and their {@code TIMESTAMP} ends before that.
  * <p>
- * The recommended JPA entity implementation:
+ * The recommended Jakarta Persistence entity implementation:
  *
  * <pre>
  * &#64;Entity

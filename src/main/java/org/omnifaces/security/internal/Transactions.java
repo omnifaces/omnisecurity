@@ -18,15 +18,15 @@ import jakarta.transaction.Status;
 import jakarta.transaction.TransactionSynchronizationRegistry;
 
 /**
- * Detects a JTA transaction of the application around a call of OmniSecurity, whose stores must commit by themselves. It does not detect a transaction of an
- * {@code EntityManager} without JTA.
+ * Detects a Jakarta transaction of the application around a call of OmniSecurity, whose stores must commit by themselves. It does not detect a transaction of
+ * an {@code EntityManager} without Jakarta Transactions.
  */
 public final class Transactions {
 
     private static final Logger logger = Logger.getLogger(Transactions.class.getName());
 
     private static final String REGISTRY = "java:comp/TransactionSynchronizationRegistry";
-    private static final String WITHIN_TRANSACTION = "SecurityAuthenticator is called within a JTA transaction of the application, so what it stores is not"
+    private static final String WITHIN_TRANSACTION = "SecurityAuthenticator is called within a Jakarta transaction of the application, so what it stores is not"
         + " committed when it returns, and what the application stored before may not be found. Call it outside the transaction, e.g. from a bean without"
         + " @Transactional which is no EJB.";
 
@@ -35,10 +35,10 @@ public final class Transactions {
     }
 
     /**
-     * Reports a call within a JTA transaction. After the commit or rollback, e.g. in an observer with {@code TransactionPhase.AFTER_SUCCESS}, the call is fine.
-     * So it is on a server without JTA.
+     * Reports a call within a Jakarta transaction. After the commit or rollback, e.g. in an observer with {@code TransactionPhase.AFTER_SUCCESS}, the call is
+     * fine. So it is on a server without Jakarta Transactions.
      *
-     * @throws IllegalStateException When the current thread is within a JTA transaction, in the Faces project stage {@code Development}, by its context
+     * @throws IllegalStateException When the current thread is within a Jakarta transaction, in the Faces project stage {@code Development}, by its context
      * parameter in {@code web.xml}. In any other stage, and without that parameter, it logs a warning instead.
      */
     public static void refuse() {

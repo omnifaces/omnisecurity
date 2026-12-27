@@ -59,7 +59,7 @@ public class LoginToken implements SecurityToken<User> {
     private String email;
 
     public LoginToken() {
-        // Required by JPA.
+        // Required by Jakarta Persistence.
     }
 
     public LoginToken(User user, String hash, String type, Instant expires, String email) {

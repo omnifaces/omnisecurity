@@ -26,10 +26,10 @@ import java.util.Optional;
  * The recommended token table is documented in {@link SecurityToken}. Each login by remember me cookie keeps the old token as
  * {@link SecurityTokenType#REMEMBER_ME_ROTATED} until it expires, so the table holds a row per such login within {@link SecurityConfig#rememberMeMaxAge()}.
  * <p>
- * Note: when using JPA, do not use {@code merge} to manage the user entity. The user which OmniSecurity passes may be stale, see {@link SecurityUserStore}, and
- * {@code merge} would write its stale state back. Refer to it by its ID instead, e.g. by {@code getReference} as below.
+ * Note: when using Jakarta Persistence, do not use {@code merge} to manage the user entity. The user which OmniSecurity passes may be stale, see
+ * {@link SecurityUserStore}, and {@code merge} would write its stale state back. Refer to it by its ID instead, e.g. by {@code getReference} as below.
  * <p>
- * The recommended JPA service implementation:
+ * The recommended Jakarta Persistence service implementation:
  *
  * <pre>
  * &#64;ApplicationScoped

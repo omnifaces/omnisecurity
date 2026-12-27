@@ -45,7 +45,7 @@ public class Credentials {
     private long totpTimeStep;
 
     protected Credentials() {
-        // Required by JPA.
+        // Required by Jakarta Persistence.
     }
 
     Credentials(User user) {

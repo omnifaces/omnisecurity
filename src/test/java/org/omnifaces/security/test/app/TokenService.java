@@ -30,7 +30,7 @@ import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityTokenType;
 
 /**
- * Stores the tokens by JPA. The expiry is a {@link LocalDateTime} in UTC, because OpenJPA does not take an {@link Instant} as query parameter.
+ * Stores the tokens by Jakarta Persistence. The expiry is a {@link LocalDateTime} in UTC, because OpenJPA does not take an {@link Instant} as query parameter.
  */
 @ApplicationScoped
 @Transactional

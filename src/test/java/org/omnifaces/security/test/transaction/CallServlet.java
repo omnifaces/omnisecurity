@@ -94,7 +94,7 @@ public class CallServlet extends HttpServlet {
             };
         }
         catch (IllegalStateException e) {
-            return e.getMessage().contains("within a JTA transaction") ? REFUSED : e.toString();
+            return e.getMessage().contains("within a Jakarta transaction") ? REFUSED : e.toString();
         }
     }
 

@@ -57,7 +57,7 @@ import java.util.Optional;
  * </tr>
  * </table>
  * <p>
- * The recommended JPA entity implementation:
+ * The recommended Jakarta Persistence entity implementation:
  *
  * <pre>
  * &#64;Entity
@@ -88,7 +88,7 @@ import java.util.Optional;
  * <p>
  * The javadoc of {@link SecurityToken} tells more about the foreign key.
  * <p>
- * The recommended JPA service implementation:
+ * The recommended Jakarta Persistence service implementation:
  *
  * <pre>
  * &#64;ApplicationScoped
@@ -158,7 +158,8 @@ public interface SecurityExternalLoginStore<U extends SecurityUser> {
      * Links the given login to the given user. It must throw when the login is linked already, e.g. by a unique constraint: when two requests link it at the
      * same time, OmniSecurity then looks up to whom it is linked.
      * <p>
-     * When using JPA, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Refer to it by {@code getReference}, as above.
+     * When using Jakarta Persistence, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Refer to it by {@code getReference},
+     * as above.
      *
      * @param user The user.
      * @param provider The {@link SecurityOAuthProvider#name()}.

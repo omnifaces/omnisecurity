@@ -91,7 +91,7 @@ import java.util.Set;
  * The groups of {@link #getCallerGroups()} typically come from a separate table with {@code user_id} and {@code group_name}, unique together. When
  * {@link #getCallerUniqueId()} returns another column than {@code id}, that column must be not null and unique as well.
  * <p>
- * The recommended JPA entity implementations:
+ * The recommended Jakarta Persistence entity implementations:
  *
  * <pre>
  * &#64;Entity
@@ -162,7 +162,7 @@ import java.util.Set;
  *     private long totpTimeStep;
  *
  *     protected Credentials() {
- *         // Required by JPA.
+ *         // Required by Jakarta Persistence.
  *     }
  *
  *     Credentials(User user) {
@@ -268,8 +268,8 @@ public interface SecurityUser {
      * by password, link or provider then fails, which {@link SecurityAuthenticator#isMfaSetupRefused()} tells apart from a wrong password, and only the check
      * of the application logs the user in. Once logged in, the user can still turn MFA on by {@link SecurityAuthenticator#enableMfa(String, String)}.
      * <p>
-     * OmniSecurity calls it outside the transaction of the {@link SecurityUserStore}, so what it reads must be loaded already: with JPA, make such a collection
-     * eager.
+     * OmniSecurity calls it outside the transaction of the {@link SecurityUserStore}, so what it reads must be loaded already: with Jakarta Persistence, make
+     * such a collection eager.
      *
      * @return Whether this user may set up MFA while logging in.
      */

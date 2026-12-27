@@ -121,13 +121,13 @@ Only `@SecurityConfig(beanName)` and `@SecurityConfig(oauthCallbackPath)` do not
 `beanName` supports neither `${bean.property}` nor `#{bean.property}`, because CDI needs the name before any bean exists.
 `oauthCallbackPath` does not support `#{bean.property}`, because the redirect URI must be the same in each request to the provider and in its registration there.
 
-OmniSecurity only calls the interfaces below, and never the database, so implement them by the persistence framework of your choice: JPA is not required.
-Their javadocs use JPA as an example.
+OmniSecurity only calls the interfaces below, and never the database, so implement them by the persistence framework of your choice: Jakarta Persistence (JPA) is not required.
+Their javadocs use Jakarta Persistence as an example.
 
-Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended tables and example JPA entities.
-Provide a custom implementation of [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) as a CDI bean so OmniSecurity can find users, change their password hashes and emails, and mark their emails verified; its javadoc shows the recommended JPA based implementation.
+Let your user entity implement [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java); its javadoc shows the recommended tables and example Jakarta Persistence entities.
+Provide a custom implementation of [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) as a CDI bean so OmniSecurity can find users, change their password hashes and emails, and mark their emails verified; its javadoc shows the recommended Jakarta Persistence based implementation.
 
-**Note: when using JPA in `SecurityUserStore` methods, do not use `merge` to manage the user entity.**
+**Note: when using Jakarta Persistence in `SecurityUserStore` methods, do not use `merge` to manage the user entity.**
 
 The user which OmniSecurity passes to `SecurityUserStore` methods may be stale: a password reset changes the password hash and marks the email verified, at the same time, while they need to be updated separately.
 `merge` would write the stale state back, and undo those changes.
@@ -142,7 +142,7 @@ Let `updatePasswordHash` and `createTotpSecret` of `SecurityUserStore` insert it
 Hibernate by default writes all columns of a changed entity, so when you save e.g. a new name while the user changes the password, the save would write the old password hash back.
 So keep the password hash and the MFA columns in a separate table, as the javadoc of `SecurityUser` shows: a save of the user does not write them.
 It's recommended to annotate the user entity with Hibernate-specific `@DynamicUpdate`, so that it writes *only* the changed columns; else such a save can make an email unverified again which the user verified meanwhile.
-With that annotation, the credential columns can also stay in your user table instead of a separate credentials table as seen in the JPA example in the javadoc of `SecurityUser`.
+With that annotation, the credential columns can also stay in your user table instead of a separate credentials table as seen in the Jakarta Persistence example in the javadoc of `SecurityUser`.
 
 </details>
 
@@ -302,8 +302,8 @@ A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless your application a
 </details>
 
 Do **not** invoke `SecurityAuthenticator` within a transaction: the login may replace an outdated password hash via `SecurityUserStore`, which that transaction may not see.
-Within a JTA transaction, such as in a `@Transactional` or `@Stateless` bean, each method which signs up, logs in, sends a link or changes a user throws an `IllegalStateException` when the context parameter `jakarta.faces.PROJECT_STAGE` in `web.xml` is `Development`, and else logs a warning.
-This check only works for JTA: a transaction of a `RESOURCE_LOCAL` persistence unit goes unnoticed.
+Within a transaction of Jakarta Transactions (JTA), such as in a `@Transactional` or `@Stateless` bean, each method which signs up, logs in, sends a link or changes a user throws an `IllegalStateException` when the context parameter `jakarta.faces.PROJECT_STAGE` in `web.xml` is `Development`, and else logs a warning.
+This check only works for Jakarta Transactions: a transaction of a `RESOURCE_LOCAL` persistence unit goes unnoticed.
 To know who the caller is in a service, inject `jakarta.security.enterprise.SecurityContext` from Jakarta Security instead: its `getCallerPrincipal().getName()` is the `SecurityUser#getCallerUniqueId()`, so you can find the user by it if necessary.
 When nobody is logged in, the principal is `null`, but on WildFly it is one with the name `anonymous`, so check for that before you parse the name as a number.
 
@@ -439,12 +439,13 @@ Each reason has its own message, which `@SecurePassword(tooShortMessage)`, `@Sec
 
 A `null` password is valid, so add `@NotNull` when it is required.
 `@SecurePassword` refuses an empty password as too short, so `@NotNull` is enough next to it.
-In Faces, an empty input by default gives an empty string, which `@NotNull` accepts, so it is strongly recommended to set the context parameter `jakarta.faces.INTERPRET_EMPTY_STRING_SUBMITTED_VALUES_AS_NULL` to `true` in `web.xml`.
 
 ```java
 @NotNull @SecurePassword
 private String newPassword;
 ```
+
+In Faces, an empty input by default gives an empty string, which `@NotNull` accepts, so it is strongly recommended to set the context parameter `jakarta.faces.INTERPRET_EMPTY_STRING_SUBMITTED_VALUES_AS_NULL` to `true` in `web.xml`.
 
 NIST also asks to compare the password with a blocklist of breached passwords and dictionary words.
 OmniSecurity does not provide such a blocklist.
@@ -505,7 +506,7 @@ Override `isEmailInUse` of your `SecurityUserStore` implementation by a query wh
 A [login by a provider](#login-by-a-provider) with that email is refused, and signs nobody up.
 A user who asks to [change the email](#email-change) to that one gets no link, but sees the same message as always.
 Without that override, the sign-up or the email change fails on the unique constraint of the email, because `findByEmail` hides that user.
-The example JPA implementation below assumes a boolean `blocked` column on your user table for simplicity, but any other approach is fine too, such as an enum status column.
+The example Jakarta Persistence implementation below assumes a boolean `blocked` column on your user table for simplicity, but any other approach is fine too, such as an enum status column.
 
 ```java
 @Override
@@ -561,9 +562,9 @@ Whoever comes back in time then stays logged in, without an absolute maximum, an
 [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal1reauth) advises a new login after at most 30 days when one factor is enough, so leave it off, and configure at most 30 days, when you want to follow that.
 When your application [needs two factors for everyone](#require-mfa), NIST advises [at most 24 hours](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal2reauth): set `rememberMeMaxAge = "P1D"` then.
 
-Let your token entity implement [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java); its javadoc shows the recommended table and JPA entity.
-Provide a custom implementation of [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) as a CDI bean; its javadoc shows the recommended JPA based implementation.
-When using JPA, refer to the user by `getReference` and not by `merge`, which would write its stale state back.
+Let your token entity implement [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java); its javadoc shows the recommended table and Jakarta Persistence entity.
+Provide a custom implementation of [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) as a CDI bean; its javadoc shows the recommended Jakarta Persistence based implementation.
+When using Jakarta Persistence, refer to the user by `getReference` and not by `merge`, which would write its stale state back.
 
 To make every remember me of a user stop working, e.g. when the user asks to forget all devices, call `forgetRememberMe(user)` of `SecurityAuthenticator`, or `forgetRememberMe()` of the `#{security}` managed bean for the logged-in user.
 A session which is logged in already stays logged in, see also [Logged-in sessions](#logged-in-sessions).
@@ -644,7 +645,7 @@ public class ApplicationConfig {
 
 Sending links needs two CDI beans in your application:
 
-- a [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) implementation, which stores the hash of each token; its javadoc shows the recommended JPA based implementation
+- a [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) implementation, which stores the hash of each token; its javadoc shows the recommended Jakarta Persistence based implementation
 - a [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the links; its javadoc shows an example, and tells which methods you need only for magic links and [email changes](#email-change)
 
 When `baseURL` is set, your application does not start without a `SecurityTokenStore`.
@@ -1699,7 +1700,7 @@ To log in users whom your application verifies by itself, e.g. by a passkey, see
 #### Store the external logins
 
 Provide a custom implementation of [`SecurityExternalLoginStore`](src/main/java/org/omnifaces/security/SecurityExternalLoginStore.java) as a CDI bean, which links a login by a provider to a user.
-Its javadoc shows the recommended table, JPA entity and JPA based implementation.
+Its javadoc shows the recommended table, and a Jakarta Persistence entity and implementation.
 A user is found by the ID at the provider, never by the email, because an email can change or be given to another person.
 
 When nobody is linked to the login yet, this happens:

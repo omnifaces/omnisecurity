@@ -61,7 +61,7 @@ public class User implements SecurityUser {
     private Set<String> callerGroups = new HashSet<>();
 
     public User() {
-        // Required by JPA.
+        // Required by Jakarta Persistence.
     }
 
     public User(String email) {

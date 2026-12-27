@@ -22,7 +22,7 @@ import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
 
 /**
- * Runs an action within a JTA transaction, or right after its commit.
+ * Runs an action within a Jakarta transaction, or right after its commit.
  */
 @ApplicationScoped
 public class TransactionalService {

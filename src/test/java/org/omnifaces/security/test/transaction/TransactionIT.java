@@ -23,8 +23,8 @@ import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 /**
- * In the project stage Development, a call which logs in, sends a link or changes a user fails within a JTA transaction of the application. It works without
- * one, and after its commit.
+ * In the project stage Development, a call which logs in, sends a link or changes a user fails within a Jakarta transaction of the application. It works
+ * without one, and after its commit.
  */
 public class TransactionIT extends OmniSecurityIT {
 

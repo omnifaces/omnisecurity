@@ -61,7 +61,7 @@ import org.omnifaces.security.internal.UserStores;
  * {@link SecurityFacade}.
  * <p>
  * Do not call it within a transaction of the application: the stores must commit by themselves. A method which signs up, logs in, sends a link or changes a
- * user, except {@link #forgetRememberMe(SecurityUser)}, throws {@link IllegalStateException} within a JTA transaction when the Faces project stage is
+ * user, except {@link #forgetRememberMe(SecurityUser)}, throws {@link IllegalStateException} within a Jakarta transaction when the Faces project stage is
  * {@code Development}, by its context parameter in {@code web.xml}, and logs a warning in any other stage.
  */
 @ApplicationScoped

@@ -48,7 +48,7 @@ public class ExternalLogin {
     private String subject;
 
     public ExternalLogin() {
-        // Required by JPA.
+        // Required by Jakarta Persistence.
     }
 
     public ExternalLogin(User user, String provider, String subject) {

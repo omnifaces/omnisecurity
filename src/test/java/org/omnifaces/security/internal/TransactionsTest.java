@@ -38,7 +38,8 @@ import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * A call within a JTA transaction fails in the project stage Development, else it logs a warning. A call after its commit or rollback, or without JTA, is fine.
+ * A call within a Jakarta transaction fails in the project stage Development, else it logs a warning. A call after its commit or rollback, or without Jakarta
+ * Transactions, is fine.
  */
 class TransactionsTest {
 
@@ -90,7 +91,7 @@ class TransactionsTest {
         projectStage = "Development";
         status = running;
         var exception = assertThrows(IllegalStateException.class, Transactions::refuse);
-        assertTrue(exception.getMessage().contains("within a JTA transaction"), exception.getMessage());
+        assertTrue(exception.getMessage().contains("within a Jakarta transaction"), exception.getMessage());
     }
 
     @ParameterizedTest
@@ -101,7 +102,7 @@ class TransactionsTest {
         status = Status.STATUS_ACTIVE;
         var warnings = RecordedLog.of(Transactions.class, Transactions::refuse);
         assertEquals(1, warnings.size());
-        assertTrue(warnings.get(0).contains("within a JTA transaction"), warnings::toString);
+        assertTrue(warnings.get(0).contains("within a Jakarta transaction"), warnings::toString);
     }
 
     @ParameterizedTest
@@ -140,7 +141,7 @@ class TransactionsTest {
     }
 
     /**
-     * Hides the classes of JTA, and those of OmniSecurity, which the class loader below it then loads itself.
+     * Hides the classes of Jakarta Transactions, and those of OmniSecurity, which the class loader below it then loads itself.
      */
     private static final class WithoutJta extends ClassLoader {
 
