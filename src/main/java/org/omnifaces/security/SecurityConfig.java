@@ -142,7 +142,8 @@ public @interface SecurityConfig {
      * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default is
      * {@code 600000}, as per OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login. It must be at
      * least 1,024, as Jakarta Security requires of {@code Pbkdf2PasswordHash}; this is checked when the application starts, also when the application has its
-     * own {@link SecurityPasswordHasher}. Fewer than the default logs a warning when the application starts: use fewer only in tests.
+     * own {@link SecurityPasswordHasher}. Fewer than the default logs a warning when the application starts, and is discouraged: it makes passwords quicker to
+     * guess for whoever steals the hashes.
      *
      * @return The iterations of the PBKDF2 hashes.
      */
@@ -162,7 +163,8 @@ public @interface SecurityConfig {
      * user are then logged out as well. A change of the caller unique ID logs out every session of the user, its own included, see
      * {@link SecurityUser#getCallerUniqueId()}.
      * <p>
-     * When {@code false}, a session keeps the groups of its login until it is logged out or expires, and checks none of these.
+     * When {@code false}, a session keeps the groups of its login until it is logged out or expires, and checks none of these. That is discouraged: a thief who
+     * is logged in then stays so after a password change, a password reset or a block of the user.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
@@ -204,9 +206,9 @@ public @interface SecurityConfig {
      * {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, every code, every sending of a link, every
      * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, every use of a link, and every callback of a provider for a login which waits
      * for it, together, by the IP address of the client, {@code HttpServletRequest#getRemoteAddr()}: an IPv6 address by its {@code /56} network prefix, which
-     * one client usually has as a whole, and an IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4 address. It caps the
-     * work which one client causes: hashing or checking a password costs a lot of CPU on purpose, see {@link #passwordHashIterations()}. Users behind one
-     * router share one IP address, so keep it generous.
+     * one client usually has as a whole, and an IPv4-mapped IPv6 address, or one in the NAT64 prefix {@code 64:ff9b::/96}, by its IPv4 address. {@code 0} is
+     * discouraged, unless something in front of the application limits the same. It caps the work which one client causes: hashing or checking a password costs
+     * a lot of CPU on purpose, see {@link #passwordHashIterations()}. Users behind one router share one IP address, so keep it generous.
      * <p>
      * OmniSecurity never reads the {@code X-Forwarded-For} header itself as this is tamperable. Behind a reverse proxy, let the server take the IP address of
      * the client from that header, and let the proxy overwrite the header rather than append to it. A call outside a request has no IP address, and only counts
@@ -222,11 +224,11 @@ public @interface SecurityConfig {
      * Returns the most password logins per email within a time window, also by {@link SecurityAuthenticator#changePassword(String, String)},
      * {@link SecurityAuthenticator#sendEmailChange(String, String)}, {@link SecurityAuthenticator#enableMfa(String, String)} and
      * {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, in the format of {@link #clientRateLimit()}, or {@code 0} for no limit. The default
-     * is {@code 10/PT1M}, 10 per minute. It stops an attacker who tries many passwords for one account from many IP addresses. It counts by the given email,
-     * and also by the email of the user it finds, so that every spelling which the {@link SecurityUserStore} finds for one user counts together; the latter
-     * refuses as a wrong password does, so that it tells nothing about whether an email is registered. Unknown emails count as well; only a well-formed email
-     * gets a counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox count together, e.g.
-     * {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the email with its tag, unless your
+     * is {@code 10/PT1M}, 10 per minute. It stops an attacker who tries many passwords for one account from many IP addresses, so {@code 0} is discouraged. It
+     * counts by the given email, and also by the email of the user it finds, so that every spelling which the {@link SecurityUserStore} finds for one user
+     * counts together; the latter refuses as a wrong password does, so that it tells nothing about whether an email is registered. Unknown emails count as
+     * well; only a well-formed email gets a counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox count
+     * together, e.g. {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the email with its tag, unless your
      * {@link SecurityUserStore#findByEmail(String)} drops it. It refuses only the password login: a login by remember me, by magic link, by a provider or by a
      * check of the application goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the {@link #tooManyAttemptsMessage()};
      * {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password.
@@ -320,9 +322,10 @@ public @interface SecurityConfig {
      * browser, and over {@code http} on another host than {@code localhost}, where a browser sends no {@code Sec-Fetch-Site}.</li>
      * <li>It has neither header: it comes from another client than a browser.</li>
      * </ul>
-     * An explicit {@code true} needs a non-empty {@link #baseURL()}: when it is empty, the deployment fails, also when this has {@code #{...}}. When another
-     * site has to post to the application via the browser, e.g. the payment page of a provider, add its origin to the {@link #additionalAllowedOrigins()}. It
-     * does not protect a {@code GET}, so never let one change anything. Some servers forward a refused {@code POST} as a {@code POST} to the error page of the
+     * An explicit {@code false} is discouraged: another site can then post to a servlet or a REST endpoint in the name of a logged-in user. An explicit
+     * {@code true} needs a non-empty {@link #baseURL()}: when it is empty, the deployment fails, also when this has {@code #{...}}. When another site has to
+     * post to the application via the browser, e.g. the payment page of a provider, add its origin to the {@link #additionalAllowedOrigins()}. It does not
+     * protect a {@code GET}, so never let one change anything. Some servers forward a refused {@code POST} as a {@code POST} to the error page of the
      * application for status 403; the response is then empty, without that page.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
@@ -371,12 +374,13 @@ public @interface SecurityConfig {
     /**
      * Returns the most links sent per email within a time window, of all kinds together: email verification, password reset, email change and magic link, in
      * the format of {@link #clientRateLimit()}, or {@code 0} for no limit. The default is {@code 3/PT15M}, 3 per 15 minutes. Each link costs a mail and
-     * replaces the earlier link of its kind, so it stops whoever floods the mailbox of a user. It counts apart from {@link #loginRateLimit()}, so that the
-     * sending of links cannot block the password login of the user, nor the other way round. It counts by the given email, and in the background also by the
-     * email of the user it finds, where it sends nothing more once over the limit, without telling. Unknown emails count as well; only a well-formed email gets
-     * a counter. A {@code +tag} does not count, as with {@link #loginRateLimit()}. An email change counts by the new email, and its notice by the current one
-     * with a counter of its own. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the {@code send...} methods of
-     * {@link SecurityAuthenticator} and {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} return {@code false}.
+     * replaces the earlier link of its kind, so it stops whoever floods the mailbox of a user, and {@code 0} is discouraged. It counts apart from
+     * {@link #loginRateLimit()}, so that the sending of links cannot block the password login of the user, nor the other way round. It counts by the given
+     * email, and in the background also by the email of the user it finds, where it sends nothing more once over the limit, without telling. Unknown emails
+     * count as well; only a well-formed email gets a counter. A {@code +tag} does not count, as with {@link #loginRateLimit()}. An email change counts by the
+     * new email, and its notice by the current one with a counter of its own. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the
+     * {@code send...} methods of {@link SecurityAuthenticator} and {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} return
+     * {@code false}.
      * <p>
      * A {@code #{...}} value is evaluated on every use, on the thread which calls the {@code send...} method or
      * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}; any other only once when the application starts.
@@ -394,7 +398,8 @@ public @interface SecurityConfig {
      * cannot log in, as long as that person does not verify the email. With {@link #refreshLoginOnUserChange()}, a logged-in session of a user whose email is
      * no longer verified is logged out on its next request.
      * <p>
-     * When {@code false}, the application decides what a user whose email is not verified may do; only turning MFA on always needs a verified email, see
+     * When {@code false}, the application decides what a user whose email is not verified may do. That is discouraged: anybody can then sign up with the email
+     * of another person, and use the account in the name of that person. Only turning MFA on always needs a verified email, see
      * {@link SecurityAuthenticator#enableMfa(String, String)}.
      * <p>
      * A {@code #{...}} value is evaluated on every use, on the thread which logs in, and on the thread which calls
@@ -667,7 +672,8 @@ public @interface SecurityConfig {
 
     /**
      * Returns how long the old email can undo an email change, as {@link Duration#parse(CharSequence)} takes it, or {@code 0} for no undo. The default is
-     * {@code P7D}, seven days. It must be at least one day, and at most 30 days.
+     * {@code P7D}, seven days. It must be at least one day, and at most 30 days. {@code 0} is discouraged: a user whose email was changed by a thief can then
+     * not take the account back without help of the application.
      * <p>
      * The user cannot change the email again during this time, except back to the old one. Somebody who took over an account could else change the email twice,
      * and take the account back by the undo of the second change. Nobody else gets the old email during this time by
@@ -798,8 +804,8 @@ public @interface SecurityConfig {
      * caller who is logged in stays logged in, unless the same link is used up at the same time. The page also renders, with the link used up, when
      * {@link SecurityAuthenticator#isMfaSetupRefused()} or {@link SecurityAuthenticator#isEmailNotVerified()}.
      * <p>
-     * When {@code false}, the default, the page logs in by a button. Two risks of {@code true} are absent then: a mail scanner which follows the link uses up
-     * the token before the user does, and one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker
+     * When {@code false}, the default, the page logs in by a button. {@code true} is discouraged, for two reasons: a mail scanner which follows the link uses
+     * up the token before the user does, and one click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker
      * (login CSRF). Do not give the session cookie {@code SameSite=Strict} when {@code true}: after a click on another site, such as webmail, the browser
      * leaves the cookie out of the redirect, so the user looks logged out while the link is used up.
      * <p>
@@ -917,8 +923,8 @@ public @interface SecurityConfig {
      * {@link SecurityAuthenticator#replaceRecoveryCodes(String)}. A refused attempt is not checked.
      * <p>
      * Each guess of a code of 6 digits has a chance of 3 in a million, as three codes are valid at a time. By default, someone who knows the password can try
-     * 480 a day: a chance of about 0.14 percent a day. The limit slows guessing down; it does not turn MFA off after a number of failures. Whoever knows the
-     * password can use it up, and so keep the user out: a password reset ends that.
+     * 480 a day: a chance of about 0.14 percent a day. {@code 0} is discouraged: a script can then guess a code. The limit slows guessing down; it does not
+     * turn MFA off after a number of failures. Whoever knows the password can use it up, and so keep the user out: a password reset ends that.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *

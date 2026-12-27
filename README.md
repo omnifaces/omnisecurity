@@ -164,7 +164,7 @@ A request for a protected page then goes to the `@SecurityConfig(loginPage)`.
 ### Login
 
 A login needs a verified email by default, see also [Email verification](#email-verification).
-To quickly start/test without verified email, set `@SecurityConfig(emailVerificationRequired = "false")`.
+To quickly start/test without verified email, set `@SecurityConfig(emailVerificationRequired = "false")`; for production, this is [discouraged](#email-verification).
 When your application verifies the email by itself before it stores the user, or never mails a link, then let `isEmailVerified()` of your `SecurityUser` implementation return a hardcoded `true`.
 
 <details open>
@@ -312,6 +312,7 @@ When nobody is logged in, the principal is `null`, but on WildFly it is one with
 OmniSecurity provides a default password hasher out of the box, using `jakarta.security.enterprise.identitystore.Pbkdf2PasswordHash` of Jakarta Security.
 The built-in PBKDF2 hashes have by default 600,000 iterations, as the [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) advises.
 You can configure it by `@SecurityConfig(passwordHashIterations)`.
+Fewer than the default is discouraged: it makes passwords quicker to guess for whoever steals the hashes.
 A login replaces a stored hash which has fewer iterations.
 You can provide a custom implementation of [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) as a CDI bean in case you wish to hash and verify passwords by another algorithm than the built-in PBKDF2.
 Its javadoc shows an Argon2 based example.
@@ -331,7 +332,7 @@ A password change logs out every other login of the user: each other session on 
 That includes the remember me of the current device, because its cookie may be copied: the user ticks it again at the next login.
 It also deletes any pending magic links, password reset links and email change links of the user, and verification links when the email is verified already.
 The current session stays logged in, with a new session ID.
-With `@SecurityConfig(refreshLoginOnUserChange = "false")`, the other sessions stay logged in until they expire, but this is not recommended.
+With `@SecurityConfig(refreshLoginOnUserChange = "false")`, the other sessions stay logged in until they expire, which is [discouraged](#logged-in-sessions).
 It counts as a password login for the [rate limits](#rate-limits).
 
 <details open>
@@ -482,6 +483,7 @@ Another user can then get that email, and a session of the earlier user could go
 Only when your application never lets a user change the email, and never gives the email of a deleted user to a new one, you can delegate `getCallerUniqueId` to `getEmail`, and `findByCallerUniqueId` to `findByEmail`.
 
 With `@SecurityConfig(refreshLoginOnUserChange = "false")`, a session keeps the groups of its login until it is logged out or expires, and none of the above is checked.
+That is discouraged: a thief who is logged in then stays so after a password change, a password reset or a block of the user.
 
 Finding the user costs one lookup per request of a logged-in session; the primary key has an index already, any other column needs one.
 When you cache the lookup, use a cache which every node of a cluster sees changed, else a session on another node sees a change only once its cache entry expires, and a login there fails after a password change until then.
@@ -494,7 +496,7 @@ Do **not** call `changeSessionId` yourself: OmniSecurity already does.
 OmniSecurity has no flag for a blocked user: your `SecurityUserStore` and `SecurityExternalLoginStore` implementations must ensure that their `find...(...)` methods do not return one.
 That goes for `findByEmail` and `findByCallerUniqueId`, and for a [login by a provider](#login-by-a-provider) also for `findByExternalLogin`.
 When your application blocks a user, first commit the block, then call `revokeLogins(user)` of `SecurityAuthenticator`: it deletes every remember me of the user, and every link which was mailed already, except the one which [undoes an email change](#undo-an-email-change).
-The user can then no longer log in, and each session is logged out on its next request, unless you set `@SecurityConfig(refreshLoginOnUserChange = "false")`.
+The user can then no longer log in, and each session is logged out on its next request, unless you set `@SecurityConfig(refreshLoginOnUserChange = "false")`, which is [discouraged](#logged-in-sessions).
 
 Do not block a user by letting `isEmailVerified()` return `false`: a password reset verifies the email again.
 
@@ -909,6 +911,7 @@ That holds for every login: by password, magic link, provider, your own check an
 So nobody can use an account with the email of another person.
 
 You can turn it off with `@SecurityConfig(emailVerificationRequired = "false")`.
+That is discouraged: anybody can then sign up with the email of another person, and use the account in the name of that person.
 Your application then decides what such a user may do, by `isEmailVerified()` of the `SecurityUser`.
 Only [turning MFA on](#turn-mfa-on-and-off) still needs `true` from `isEmailVerified()`.
 
@@ -1225,6 +1228,7 @@ In that time:
 - A password change, a password reset and `revokeLogins(user)` do not end the link, because a thief can do these too.
 
 Set `emailChangeUndoGracePeriod = "0"` and no `emailChangeUndoPage` for no undo and no limit.
+That is discouraged: a user whose email was changed by a thief can then not take the account back without your help.
 A change of an email which was never verified has no undo and no limit either, because that email may be of somebody else.
 
 MFA stays as it is, so that whoever controls the old mailbox does not get past it.
@@ -1618,7 +1622,7 @@ public class MagicLinkResource {
 #### Automatic login by the magic link
 
 With `@SecurityConfig(magicLinkAutoLogin = "true")`, opening the link logs in by itself, and redirects as the login does.
-That has two risks, which the button avoids:
+That is discouraged, for two reasons, which the button avoids:
 
 - A mail scanner which opens the link uses it up before the user does.
 - One click on a link which an attacker sends, to the account of the attacker, logs the victim in as the attacker (login CSRF).
@@ -2405,7 +2409,7 @@ Until the user has set up MFA, whoever knows the password can set up an authenti
 For a user whom your application verifies by itself, e.g. by a passkey, prevent that by returning `false` from `isMfaSetupAllowedAtLogin()`, see also [Required MFA and your own check](#required-mfa-and-your-own-check).
 
 When MFA becomes required for a user who has none, its remember me stops working.
-Its sessions end on their next request as well, unless `@SecurityConfig(refreshLoginOnUserChange)` is `false`.
+Its sessions end on their next request as well, unless `@SecurityConfig(refreshLoginOnUserChange)` is `false`, which is [discouraged](#logged-in-sessions).
 A user who must have MFA is also logged out by turning it off, e.g. to move to another phone, and sets it up again at the next login.
 A session which was started by [your own check](#login-by-your-own-check) stays logged in either way.
 
@@ -2535,6 +2539,7 @@ Configure the limits by these settings of `@SecurityConfig`:
 A limit is a number of attempts, a slash, and a duration of at least one second and at most one day, e.g. `20/PT1M` for 20 per minute.
 The number of attempts is at most 1000; for more, set `0` and limit in front of your application.
 `0` turns a limit off.
+That is discouraged, unless something in front of your application limits the same: a script can then try passwords and codes, or flood a mailbox, without end.
 The limit per email stops an attacker who tries many passwords for one account from many IP addresses.
 The limit per client caps the work which one client causes, since hashing or checking a password costs a lot of CPU on purpose.
 Users behind one router share one IP address, so keep that one generous.
@@ -2594,6 +2599,8 @@ Each `POST`, `PUT`, `PATCH`, `DELETE` and the like from another site then gets s
 Without [`baseURL`](#links-by-mail), nothing is refused, and OmniSecurity will log a warning when your application starts.
 With `refuseCrossSiteRequests = "true"` but no `baseURL`, your application fails to start.
 To allow such requests with `baseURL` as well, set `refuseCrossSiteRequests = "false"`.
+That is discouraged: another site can then post to a servlet or a REST endpoint in the name of a logged-in user.
+When only some sites have to post, allow those by `additionalAllowedOrigins`, as below.
 With `baseURL`, your application also needs a `SecurityTokenStore`, unless it only has it for its external login providers, see also [Links by mail](#links-by-mail).
 The origin of `baseURL` is always allowed.
 A subdomain is another origin, so when you have a frontend on another host, allow it on top of `baseURL`.
