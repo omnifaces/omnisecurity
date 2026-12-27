@@ -42,8 +42,8 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
   - [Links by mail](#links-by-mail)
   - [Sign-up](#sign-up)
   - [Email verification](#email-verification)
-    - [Change the email](#change-the-email)
   - [Password reset](#password-reset)
+  - [Email change](#email-change)
   - [Magic link](#magic-link)
   - [Login by a provider](#login-by-a-provider)
   - [MFA](#mfa)
@@ -503,7 +503,7 @@ Do not block a user by letting `isEmailVerified()` return `false`: a password re
 Override `isEmailInUse` of your `SecurityUserStore` implementation by a query which finds blocked users too.
 [Sign-up](#sign-up) then stores nothing for the email of a blocked user, mails nothing, and shows the same message as always.
 A [login by a provider](#login-by-a-provider) with that email is refused, and signs nobody up.
-A user who asks to [change the email](#change-the-email) to that one gets no link, but sees the same message as always.
+A user who asks to [change the email](#email-change) to that one gets no link, but sees the same message as always.
 Without that override, the sign-up or the email change fails on the unique constraint of the email, because `findByEmail` hides that user.
 The example JPA implementation below assumes a boolean `blocked` column on your user table for simplicity, but any other approach is fine too, such as an enum status column.
 
@@ -645,7 +645,7 @@ public class ApplicationConfig {
 Sending links needs two CDI beans in your application:
 
 - a [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) implementation, which stores the hash of each token; its javadoc shows the recommended JPA based implementation
-- a [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the links; its javadoc shows an example, and tells which methods you need only for magic links and [email changes](#change-the-email)
+- a [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the links; its javadoc shows an example, and tells which methods you need only for magic links and [email changes](#email-change)
 
 When `baseURL` is set, your application does not start without a `SecurityTokenStore`.
 There is one exception: a [login by a provider](#login-by-a-provider) needs `baseURL` too, but no links.
@@ -660,7 +660,7 @@ The background work runs in a transaction of its own, which does not see a user 
 So call `signUp` and the `send...(email)` methods *outside* the transaction which stores the user, else no mail is sent.
 Each call mails the user and replaces the earlier link of that kind, and counts for the [rate limits](#rate-limits).
 
-A link opens its page, by default the `@SecurityConfig(loginPage)`, except the links of an [email change](#change-the-email), whose pages have no default, with the token as request parameter `token`.
+A link opens its page, by default the `@SecurityConfig(loginPage)`, except the links of an [email change](#email-change), whose pages have no default, with the token as request parameter `token`.
 When the page has a request parameter `token` of its own, configure another name by `@SecurityConfig(tokenParameter)`, e.g. `code`, and read `param.code` on the page.
 The page gets `Referrer-Policy: strict-origin` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
 It also forbids any page, also of your application itself, to show it in a frame, so that its button cannot be clicked through a disguise.
@@ -1078,202 +1078,6 @@ public class EmailVerificationResource {
 
 </details>
 
-#### Change the email
-
-A logged-in user can change the email by `sendEmailChange(currentPassword, newEmail)` of `SecurityAuthenticator`.
-OmniSecurity mails a link to the new email and a notice to the current email, see also [Links by mail](#links-by-mail).
-The email changes only once the user opens that link and confirms it, so it is verified from the start.
-Until then, the user logs in by the current email.
-The link works for one hour by default: configure it by `@SecurityConfig(emailChangeMaxAge)`, from one minute to one day.
-
-The old email then gets a link which [undoes the change](#undo-an-email-change), for 7 days by default.
-During that time, the user cannot change the email again.
-
-Configure the page of the link by `@SecurityConfig(emailChangePage)`; it has no default, and `sendEmailChange` throws an exception without it.
-The user must be logged in there, so protect it by a security constraint: on another device, the user then logs in first, and returns to the link by itself.
-
-```java
-@SecurityConfig(…, 
-    baseURL = "https://example.com",
-    emailChangePage = "/user/email.xhtml")
-public class ApplicationConfig {
-}
-```
-
-It also needs these methods, whose javadoc shows an example:
-
-- `updateEmail` of your [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) implementation, which stores the new email as verified
-- `persist` with an email of your [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) implementation, and `getEmail` of your [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) entity, which keep the new email in the optional `email` column of the token table, so that it is not in the link and your access log
-- `sendEmailChange` of your [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the link to the new email
-- `sendEmailChangeNotice` of your `SecurityMailer` implementation, which mails a notice to the current email, so that the user knows of a change by somebody else, and can stop it by a password reset, as long as the link is not used yet
-- `sendEmailChangeUndo` of your `SecurityMailer` implementation, which mails the link which undoes the change to the old email
-- `sendEmailChangeUndoNotice` of your `SecurityMailer` implementation, which mails a notice to the email which an undo took away
-
-Asking for the current password makes sure that a stolen session is not enough.
-A user without a password cannot change the email this way: let such a user set a password by a [password reset](#password-reset) first.
-When another user has the new email already, only the notice goes out, and the user sees the same message, so it does not tell that the email is registered.
-
-A user who has [MFA](#mfa) on also needs a code: use `sendEmailChange(currentPassword, newEmail, code)`, with a code of the authenticator app or a recovery code.
-It ignores the code of a user without MFA, so one form can serve all users.
-
-Only the user who asked for the link can use it, and must be logged in.
-So when the user made a typo, whoever receives the mail cannot take over the account.
-The user stays logged in, and keeps the password, MFA, remember me and linked providers.
-A password change, a password reset and `revokeLogins(user)` make the link stop working.
-
-When your application lets `getCallerUniqueId` return the email, it cannot use this, because the caller unique ID of a user may never change.
-
-<details open>
-<summary><b>Faces</b></summary>
-
-A form on the account page sends the link:
-
-```xml
-<h:form>
-    <h:inputSecret value="#{yourAccountBacking.currentPassword}" required="true" />
-    <h:inputText value="#{yourAccountBacking.newEmail}" required="true" />
-    <h:commandButton value="Change email" action="#{security.sendEmailChange(yourAccountBacking.currentPassword, yourAccountBacking.newEmail)}">
-        <f:ajax execute="@form" render=":messages" />
-    </h:commandButton>
-</h:form>
-<h:messages id="messages" />
-```
-
-With MFA, add a field for the code, `rendered="#{security.mfaEnabled}"`, and pass it as third argument.
-Hide the form by `rendered="#{security.emailChangeAllowed}"` as long as the user cannot change the email again.
-
-Put `@Email` of Jakarta Validation on `newEmail`: `sendEmailChange` throws an exception for a malformed email.
-
-The page of the link shows the new email and has a button.
-The button also updates the `<h:panelGroup>` around the form, so that the page tells when the link was used up in the meantime.
-
-```xml
-<c:set var="newEmail" value="#{security.getEmailChange(param.token)}" scope="request" />
-<h:panelGroup id="link" layout="block">
-    <c:if test="#{not empty param.token and empty newEmail}">
-        <p>This link is used or expired, or it is for another user.</p>
-    </c:if>
-    <c:if test="#{not empty newEmail}">
-        <h:form>
-            <p>Change your email to #{newEmail}?</p>
-            <input type="hidden" name="token" value="#{param.token}" />
-            <h:commandButton value="Change" action="#{security.changeEmail(param.token)}">
-                <f:ajax execute="@form" render=":link :messages" />
-            </h:commandButton>
-        </h:form>
-    </c:if>
-</h:panelGroup>
-<h:messages id="messages" />
-```
-
-After the change, the user goes to the `@SecurityConfig(landingPage)`.
-Configure the messages by `@SecurityConfig(emailChangeSentMessage)`, `emailChangedMessage`, `emailChangeFailedMessage` and `emailChangeTooSoonMessage`.
-
-</details>
-
-<details>
-<summary><b>Servlet and REST</b></summary>
-
-Use the same methods of `SecurityAuthenticator`.
-Call `changeEmail` only on a POST request, because a mail scanner may open the link before the user does.
-
-```java
-authenticator.sendEmailChange(currentPassword, newEmail); // Returns false when the password is wrong, a code is needed, the last change is too recent, or a rate limit refuses it.
-authenticator.sendEmailChange(currentPassword, newEmail, code); // The same, for a user who has MFA on.
-authenticator.isEmailChangeAllowed(); // Returns false when the last change is too recent.
-authenticator.getEmailChange(token); // Returns the new email, or empty when the link does not work for this user.
-authenticator.changeEmail(token); // Returns whether the email is changed.
-```
-
-</details>
-
-#### Undo an email change
-
-Somebody who took over a session and knows the password can change the email at once, and then a password reset by the old email no longer helps.
-So right before OmniSecurity stores the new email, it mails an undo link to the old email, by which the user takes the account back.
-When your `SecurityMailer` throws while sending that undo link, the user keeps the old email, and can use the link in the mail to the new email again.
-
-Configure the page of that link by `@SecurityConfig(emailChangeUndoPage)`.
-It is required when `emailChangePage` is set, unless `emailChangeUndoGracePeriod` is `0`, and has no default: without it, your application does not start.
-
-```java
-@SecurityConfig(…, 
-    baseURL = "https://example.com",
-    emailChangeUndoPage = "/recover-my-email.xhtml")
-public class ApplicationConfig {
-}
-```
-
-It must be public, because the user cannot log in at that moment.
-On that page:
-
-- Show the old email by `getEmailChangeUndo(token)`, which does not use the link up.
-- Let a form set a new password by `undoEmailChange(token, newPassword)`, and check its strength, e.g. by [`@SecurePassword`](#password-strength).
-
-An undo restores the old email, and further does [what a password reset does](#what-a-password-reset-does).
-It does not log in.
-A notice goes to the email which the user had until then.
-
-The link works for the `@SecurityConfig(emailChangeUndoGracePeriod)`, by default `P7D`, from one day to 30 days.
-In that time:
-
-- The user cannot change the email again, so there is never more than one such link.
-  Changing back to the old email is always allowed, and ends the link.
-  To disallow another change for a longer time, implement your own check: store the time of the change in `updateEmail` of your `SecurityUserStore` implementation, and check it before you call `sendEmailChange`.
-- Nobody else gets the old email by `signUp`, by a [login by a provider](#login-by-a-provider) or by an email change.
-  That includes the email with another `+tag`, but no other ways to write it, such as with other dots.
-  When several users share one mailbox by such tags, the other tags are free again once the first change is over; each user keeps the own old email.
-  When your application signs up users by itself, it can still give the old email to another user, and the undo then fails.
-- Whoever can read the old mailbox can take the account back, so do not choose it longer than needed.
-- A password change, a password reset and `revokeLogins(user)` do not end the link, because a thief can do these too.
-
-Set `emailChangeUndoGracePeriod = "0"` and no `emailChangeUndoPage` for no undo and no limit.
-That is discouraged: a user whose email was changed by a thief can then not take the account back without your help.
-A change of an email which was never verified has no undo and no limit either, because that email may be of somebody else.
-
-MFA stays as it is, so that whoever controls the old mailbox does not get past it.
-When a thief turned MFA on, the user cannot log in after the undo without a code of the thief.
-Tell the user in the mail and on the page whom to contact then, and let an administrator turn MFA off by `deleteTotpSecret` of your `SecurityUserStore` implementation.
-
-<details open>
-<summary><b>Faces</b></summary>
-
-```xml
-<c:set var="oldEmail" value="#{security.getEmailChangeUndo(param.token)}" scope="request" />
-<h:panelGroup id="link" layout="block">
-    <c:if test="#{not empty param.token and empty oldEmail}">
-        <p>This link is used or expired.</p>
-    </c:if>
-    <c:if test="#{not empty oldEmail}">
-        <h:form>
-            <p>Change your email back to #{oldEmail}, and set a new password.</p>
-            <input type="hidden" name="token" value="#{param.token}" />
-            <h:inputSecret value="#{yourUndoBacking.newPassword}" required="true" />
-            <h:commandButton value="Undo" action="#{security.undoEmailChange(param.token, yourUndoBacking.newPassword)}">
-                <f:ajax execute="@form" render=":link :messages" />
-            </h:commandButton>
-        </h:form>
-    </c:if>
-</h:panelGroup>
-<h:messages id="messages" />
-```
-
-After the undo, the user goes to the `@SecurityConfig(loginPage)`, with the `@SecurityConfig(emailChangeUndoneMessage)`.
-
-</details>
-
-<details>
-<summary><b>Servlet and REST</b></summary>
-
-Use the same methods of `SecurityAuthenticator`, and call `undoEmailChange` only on a POST request.
-
-```java
-authenticator.getEmailChangeUndo(token); // Returns the old email, or empty when the link does not work.
-authenticator.undoEmailChange(token, newPassword); // Returns whether the change is undone.
-```
-
-</details>
-
 #### Automatic login by the verification link
 
 With `@SecurityConfig(emailVerificationAutoLogin = "true")`, verifying the email also logs in, without asking for the password.
@@ -1460,6 +1264,206 @@ With `@SecurityConfig(passwordResetAutoLogin = "true")`, it does.
 That is discouraged: the login skips the login form, with any second factor which your application added there itself, so whoever can read the mail could take over the account.
 
 The [MFA](#mfa) of OmniSecurity is not affected: a user who has it turned on still needs to enter the code, see also [Ask for the MFA code](#ask-for-the-mfa-code).
+
+### Email change
+
+A logged-in user can change the email by `sendEmailChange(currentPassword, newEmail)` of `SecurityAuthenticator`.
+OmniSecurity mails a link to the new email and a notice to the current email, see also [Links by mail](#links-by-mail).
+The email changes only once the user opens that link and confirms it, so it is verified from the start.
+Until then, the user logs in by the current email.
+The link works for one hour by default: configure it by `@SecurityConfig(emailChangeMaxAge)`, from one minute to one day.
+
+The old email then gets a link which [undoes the change](#undo-an-email-change), for 7 days by default.
+During that time, the user cannot change the email again.
+
+Configure the page of the link by `@SecurityConfig(emailChangePage)`; it has no default, and `sendEmailChange` throws an exception without it.
+The user must be logged in there, so protect it by a security constraint: on another device, the user then logs in first, and returns to the link by itself.
+
+```java
+@SecurityConfig(…, 
+    baseURL = "https://example.com",
+    emailChangePage = "/user/email.xhtml")
+public class ApplicationConfig {
+}
+```
+
+It also needs these methods, whose javadoc shows an example:
+
+- `updateEmail` of your [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) implementation, which stores the new email as verified
+- `persist` with an email of your [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) implementation, and `getEmail` of your [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) entity, which keep the new email in the optional `email` column of the token table, so that it is not in the link and your access log
+- `sendEmailChange` of your [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the link to the new email
+- `sendEmailChangeNotice` of your `SecurityMailer` implementation, which mails a notice to the current email, so that the user knows of a change by somebody else, and can stop it by a password reset, as long as the link is not used yet
+- `sendEmailChangeUndo` of your `SecurityMailer` implementation, which mails the link which undoes the change to the old email
+- `sendEmailChangeUndoNotice` of your `SecurityMailer` implementation, which mails a notice to the email which an undo took away
+
+Asking for the current password makes sure that a stolen session is not enough.
+A user without a password cannot change the email this way: let such a user set a password by a [password reset](#password-reset) first.
+When another user has the new email already, only the notice goes out, and the user sees the same message, so it does not tell that the email is registered.
+
+A user who has [MFA](#mfa) on also needs a code: use `sendEmailChange(currentPassword, newEmail, code)`, with a code of the authenticator app or a recovery code.
+So a thief who has the session and the password still cannot change the email.
+This method ignores the code of a user without MFA, so you can use the same `sendEmailChange` method for all users.
+
+Only the user who asked for the link can use it, and must be logged in.
+So when the user made a typo, whoever receives the mail cannot take over the account.
+The user stays logged in, and keeps the password, MFA, remember me and linked providers.
+A password change, a password reset and `revokeLogins(user)` make the link stop working.
+
+When your application lets `getCallerUniqueId` return the email, it cannot use this, because the caller unique ID of a user may never change.
+So first let `getCallerUniqueId` return an ID which never changes, such as the primary key, as its [javadoc](src/main/java/org/omnifaces/security/SecurityUser.java) recommends.
+
+<details open>
+<summary><b>Faces</b></summary>
+
+A form on the account page sends the link:
+
+```xml
+<h:form>
+    <p>Your current email is #{security.user.email}.</p>
+    <h:inputSecret value="#{yourAccountBacking.currentPassword}" required="true" />
+    <h:inputText value="#{yourAccountBacking.newEmail}" required="true" />
+    <h:commandButton value="Change email" action="#{security.sendEmailChange(yourAccountBacking.currentPassword, yourAccountBacking.newEmail)}">
+        <f:ajax execute="@form" render=":messages" />
+    </h:commandButton>
+</h:form>
+<h:messages id="messages" />
+```
+
+With MFA, add a field for the code, `rendered="#{security.mfaEnabled}"`, and pass it as third argument.
+Hide the form by `rendered="#{security.emailChangeAllowed}"` as long as the user cannot change the email again.
+
+Put `@Email` of Jakarta Validation on `newEmail`: `sendEmailChange` throws an exception for a malformed email.
+
+The page of the link shows the new email and has a button.
+The button also updates the `<h:panelGroup>` around the form, so that the page tells when the link was used up in the meantime.
+
+```xml
+<c:set var="newEmail" value="#{security.getEmailChange(param.token)}" scope="request" />
+<h:panelGroup id="link" layout="block">
+    <c:if test="#{not empty param.token and empty newEmail}">
+        <p>This link is used or expired, or it is for another user.</p>
+    </c:if>
+    <c:if test="#{not empty newEmail}">
+        <h:form>
+            <p>Change your email to #{newEmail}?</p>
+            <input type="hidden" name="token" value="#{param.token}" />
+            <h:commandButton value="Change" action="#{security.changeEmail(param.token)}">
+                <f:ajax execute="@form" render=":link :messages" />
+            </h:commandButton>
+        </h:form>
+    </c:if>
+</h:panelGroup>
+<h:messages id="messages" />
+```
+
+After the change, the user goes to the `@SecurityConfig(landingPage)`.
+Configure the messages by `@SecurityConfig(emailChangeSentMessage)`, `emailChangedMessage`, `emailChangeFailedMessage` and `emailChangeTooSoonMessage`.
+
+</details>
+
+<details>
+<summary><b>Servlet and REST</b></summary>
+
+Use the same methods of `SecurityAuthenticator`.
+Call `changeEmail` only on a POST request, because a mail scanner may open the link before the user does.
+
+```java
+authenticator.sendEmailChange(currentPassword, newEmail); // Returns false when the password is wrong, a code is needed, the last change is too recent, or a rate limit refuses it.
+authenticator.sendEmailChange(currentPassword, newEmail, code); // The same, for a user who has MFA on.
+authenticator.isEmailChangeAllowed(); // Returns false when the last change is too recent.
+authenticator.getEmailChange(token); // Returns the new email, or empty when the link does not work for this user.
+authenticator.changeEmail(token); // Returns whether the email is changed.
+```
+
+</details>
+
+#### Undo an email change
+
+Somebody who took over a session and knows the password can change the email at once, and then a password reset by the old email no longer helps.
+So right before OmniSecurity stores the new email, it mails an undo link to the old email, by which the user takes the account back.
+When your `SecurityMailer` throws while sending that undo link, the user keeps the old email, and can use the link in the mail to the new email again.
+
+Configure the page of that link by `@SecurityConfig(emailChangeUndoPage)`.
+It is required when `emailChangePage` is set, unless `emailChangeUndoGracePeriod` is `0`, and has no default: without it, your application does not start.
+
+```java
+@SecurityConfig(…, 
+    baseURL = "https://example.com",
+    emailChangeUndoPage = "/recover-my-email.xhtml")
+public class ApplicationConfig {
+}
+```
+
+It must be public, because the user cannot log in at that moment.
+On that page:
+
+- Show the old email by `getEmailChangeUndo(token)`, which does not use the link up.
+- Let a form set a new password by `undoEmailChange(token, newPassword)`, and check its strength, e.g. by [`@SecurePassword`](#password-strength).
+
+An undo restores the old email, and further does [what a password reset does](#what-a-password-reset-does).
+It does not log in.
+The user can change the email again at once, which starts a new period.
+A notice goes to the email which the user had until then.
+
+The link works for the `@SecurityConfig(emailChangeUndoGracePeriod)`, by default `P7D`, from one day to 30 days.
+In that time:
+
+- The user cannot change the email again, so there is never more than one such link.
+  Changing back to the old email is always allowed, and ends the link.
+  To disallow another change for a longer time, implement your own check: store the time of the change in `updateEmail` of your `SecurityUserStore` implementation, and check it before you call `sendEmailChange`.
+- Nobody else gets the old email by `signUp`, by a [login by a provider](#login-by-a-provider) or by an email change.
+  That includes the email with another `+tag`, but no other ways to write it, such as with other dots.
+  When several users share one mailbox by such tags, the other tags are free again once the first change is over; each user keeps the own old email.
+  When your application signs up users by itself, it can still give the old email to another user, and the undo then fails.
+- Whoever can read the old mailbox can take the account back, so do not choose it longer than needed.
+- A password change, a password reset and `revokeLogins(user)` do not end the link, because a thief can do these too.
+
+Set `emailChangeUndoGracePeriod = "0"` and no `emailChangeUndoPage` for no undo and no limit.
+That is discouraged: a user whose email was changed by a thief can then not take the account back without your help.
+A change of an email which was never verified has no undo and no limit either, because that email may be of somebody else.
+
+MFA stays as it is, so that whoever controls the old mailbox does not get past it.
+When a thief turned MFA on, the user cannot log in after the undo without a code of the thief.
+Tell the user in the mail and on the page whom to contact then, and let an administrator turn MFA off by `deleteTotpSecret` of your `SecurityUserStore` implementation.
+
+<details open>
+<summary><b>Faces</b></summary>
+
+```xml
+<c:set var="oldEmail" value="#{security.getEmailChangeUndo(param.token)}" scope="request" />
+<h:panelGroup id="link" layout="block">
+    <c:if test="#{not empty param.token and empty oldEmail}">
+        <p>This link is used or expired.</p>
+    </c:if>
+    <c:if test="#{not empty oldEmail}">
+        <h:form>
+            <p>Change your email back to #{oldEmail}, and set a new password.</p>
+            <input type="hidden" name="token" value="#{param.token}" />
+            <h:inputSecret value="#{yourUndoBacking.newPassword}" required="true" />
+            <h:commandButton value="Undo" action="#{security.undoEmailChange(param.token, yourUndoBacking.newPassword)}">
+                <f:ajax execute="@form" render=":link :messages" />
+            </h:commandButton>
+        </h:form>
+    </c:if>
+</h:panelGroup>
+<h:messages id="messages" />
+```
+
+After the undo, the user goes to the `@SecurityConfig(loginPage)`, with the `@SecurityConfig(emailChangeUndoneMessage)`.
+
+</details>
+
+<details>
+<summary><b>Servlet and REST</b></summary>
+
+Use the same methods of `SecurityAuthenticator`, and call `undoEmailChange` only on a POST request.
+
+```java
+authenticator.getEmailChangeUndo(token); // Returns the old email, or empty when the link does not work.
+authenticator.undoEmailChange(token, newPassword); // Returns whether the change is undone.
+```
+
+</details>
 
 ### Magic link
 
@@ -1986,7 +1990,7 @@ Never give the old name to another provider while links with that name are still
 
 A user can protect its login by a second step: a 6-digit code of an authenticator app, such as [Google Authenticator](https://support.google.com/accounts/answer/1066447), by TOTP, time-based one-time password ([RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)).
 A login by password, link or provider then asks for a code; a login by [your own check](#login-by-your-own-check) does not.
-A [change of the email](#change-the-email) asks for a code too.
+A [change of the email](#email-change) asks for a code too.
 Ten recovery codes stand in for the app when the phone is lost, each once.
 
 There is no single setting which enables MFA.
@@ -2209,7 +2213,7 @@ When a user lost both the phone and the recovery codes, let an administrator che
 
 A change of the email does not turn MFA off, and neither does its [undo](#undo-an-email-change).
 So never store a new email which is not verified yet: the user could else give the account the email of another person, who is then locked out.
-Let the user [change the email](#change-the-email) by `sendEmailChange`, which stores it only once it is verified.
+Let the user [change the email](#email-change) by `sendEmailChange`, which stores it only once it is verified.
 
 #### Ask for the MFA code
 
