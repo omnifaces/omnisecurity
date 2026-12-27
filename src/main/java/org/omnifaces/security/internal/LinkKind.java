@@ -83,7 +83,7 @@ public enum LinkKind {
                     return false;
                 }
 
-                use.userStore().updatePasswordHash(user, passwordHash);
+                use.updatePassword(user, passwordHash);
                 return true;
             }, () -> use.forgetLogins(user));
         }
@@ -158,7 +158,7 @@ public enum LinkKind {
             var oldEmail = token.getEmail();
             var passwordHash = use.passwordHash().get();
             PasswordChanger.changeAndForget(() -> {
-                use.userStore().updatePasswordHash(user, passwordHash);
+                use.updatePassword(user, passwordHash);
                 return true;
             }, () -> use.forgetLogins(user));
 
@@ -184,16 +184,25 @@ public enum LinkKind {
      * @param userStore The user store of the application.
      * @param tokenStore The token store of the application.
      * @param passwordHash The hash of the new password, for {@link LinkKind#PASSWORD_RESET} and {@link LinkKind#EMAIL_CHANGE_UNDO}.
+     * @param unblockPassword What unblocks the password of a user, see {@link LoginFailures#reset}.
      * @param unlinkProviders What unlinks every login by a provider from a user.
      * @param undo How an email change can be undone, for {@link LinkKind#EMAIL_CHANGE}.
      */
     record Use(
         SecurityUserStore<SecurityUser> userStore, SecurityTokenStore<SecurityUser> tokenStore, Supplier<String> passwordHash,
-        Consumer<SecurityUser> unlinkProviders, Supplier<Optional<EmailChanges.Undo>> undo
+        Consumer<SecurityUser> unblockPassword, Consumer<SecurityUser> unlinkProviders, Supplier<Optional<EmailChanges.Undo>> undo
     ) {
 
         EmailChanges emailChanges() {
             return new EmailChanges(userStore, tokenStore);
+        }
+
+        /**
+         * Stores the given hash of the new password of the given user, and unblocks the password.
+         */
+        void updatePassword(SecurityUser user, String passwordHash) {
+            userStore.updatePasswordHash(user, passwordHash);
+            unblockPassword.accept(user);
         }
 
         /**

@@ -74,6 +74,7 @@ class TokenLinksTest {
     private boolean updatesEmail = true;
     private boolean failingDeleteStale;
     private boolean failingPersist;
+    private boolean failingUnblock;
     private int destroyedMailers;
 
     @Test
@@ -209,6 +210,19 @@ class TokenLinksTest {
     }
 
     @Test
+    void newPasswordIsUnblockedElseLinkStaysUsable() {
+        for (var kind : List.of(LinkKind.PASSWORD_RESET, LinkKind.EMAIL_CHANGE_UNDO)) {
+            calls.clear();
+            failingUnblock = false;
+            TokenLinks.verify(use(store(true), userStore()), kind, TOKEN);
+            assertEquals(calls.indexOf("updatePasswordHash " + HASH) + 1, calls.indexOf("unblockPassword"), calls::toString);
+            failingUnblock = true;
+            assertThrows(IllegalStateException.class, () -> TokenLinks.verify(use(store(true), userStore()), kind, TOKEN));
+            assertTrue(calls.get(calls.size() - 1).startsWith("persist " + Tokens.hash(TOKEN) + " " + kind.tokenType()), calls::toString);
+        }
+    }
+
+    @Test
     void failingRestoreIsSuppressedByFailureOfUse() {
         failingDeleteStale = true;
         failingPersist = true;
@@ -233,7 +247,7 @@ class TokenLinksTest {
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
                 "deleteStale " + SecurityTokenType.PASSWORD_RESET,
                 "deleteStale " + SecurityTokenType.EMAIL_CHANGE,
-                "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION, "markEmailVerified", "updatePasswordHash " + HASH, "unlinkProviders",
+                "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION, "markEmailVerified", "updatePasswordHash " + HASH, "unblockPassword", "unlinkProviders",
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
                 "deleteStale " + SecurityTokenType.PASSWORD_RESET,
@@ -541,6 +555,12 @@ class TokenLinksTest {
         return new LinkKind.Use(userStore, tokenStore, () -> {
             calls.add("hash");
             return HASH;
+        }, unblocked -> {
+            calls.add("unblockPassword");
+
+            if (failingUnblock) {
+                throw new IllegalStateException("unblockPassword");
+            }
         }, unlinked -> calls.add("unlinkProviders"), Optional::empty);
     }
 

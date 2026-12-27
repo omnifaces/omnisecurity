@@ -73,6 +73,8 @@ class CredentialChangeTest {
     private static final String EMAIL = "Alice@example.com";
     private static final String CALLER_UNIQUE_ID = "1";
     private static final String OLD = "old";
+    private static final int MAX_LOGIN_FAILURES = 3;
+    private static final String WRONG_CODE = "wrong";
     private static final String NEW = "new";
     private static final String TOKEN = "token";
     private static final String OWN_TOKEN = "own";
@@ -157,7 +159,22 @@ class CredentialChangeTest {
     private static class ConfigWithSlidingRememberMe {
     }
 
-    private record User(String email, String passwordHash, boolean emailVerified, String totpSecret) implements SecurityUser {
+    @SecurityConfig(
+        maxLoginFailures = MAX_LOGIN_FAILURES, mfaRateLimit = "0", totpSecretKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", totpIssuer = "test"
+    )
+    private static class ConfigWithMaxLoginFailures {
+    }
+
+    private record User(String email, String passwordHash, boolean emailVerified, String totpSecret, int loginFailures) implements SecurityUser {
+
+        User(String email, String passwordHash, boolean emailVerified, String totpSecret) {
+            this(email, passwordHash, emailVerified, totpSecret, 0);
+        }
+
+        @Override
+        public int getLoginFailures() {
+            return loginFailures;
+        }
 
         @Override
         public String getCallerUniqueId() {
@@ -202,7 +219,7 @@ class CredentialChangeTest {
         };
 
         void reset(String passwordHash) {
-            user = new User(user.email(), passwordHash, user.emailVerified(), user.totpSecret());
+            user = new User(user.email(), passwordHash, user.emailVerified(), user.totpSecret(), user.loginFailures());
         }
 
         @Override
@@ -238,7 +255,7 @@ class CredentialChangeTest {
                 return false;
             }
 
-            user = new User(user.email(), user.passwordHash(), true, user.totpSecret());
+            user = new User(user.email(), user.passwordHash(), true, user.totpSecret(), user.loginFailures());
             return true;
         }
 
@@ -258,8 +275,22 @@ class CredentialChangeTest {
             setTotpSecret(null);
         }
 
+        @Override
+        public void addLoginFailure(SecurityUser changed) {
+            setLoginFailures(user.loginFailures() + 1);
+        }
+
+        @Override
+        public void resetLoginFailures(SecurityUser changed) {
+            setLoginFailures(0);
+        }
+
+        private void setLoginFailures(int loginFailures) {
+            user = new User(user.email(), user.passwordHash(), user.emailVerified(), user.totpSecret(), loginFailures);
+        }
+
         private void setTotpSecret(String totpSecret) {
-            user = new User(user.email(), user.passwordHash(), user.emailVerified(), totpSecret);
+            user = new User(user.email(), user.passwordHash(), user.emailVerified(), totpSecret, user.loginFailures());
             afterChange.run();
         }
 
@@ -467,8 +498,8 @@ class CredentialChangeTest {
         var verified = login(OLD);
         users.reset(CURRENT + NEW);
         assertTrue(verified.isPresent());
-        assertTrue(mfa().holdBack(request, verified, false).isEmpty());
-        assertTrue(mfa().holdBack(request, login(NEW), false).isPresent());
+        assertTrue(mfa().holdBack(request, verified, true, false).isEmpty());
+        assertTrue(mfa().holdBack(request, login(NEW), true, false).isPresent());
     }
 
     @Test
@@ -763,7 +794,7 @@ class CredentialChangeTest {
         var verified = login(OLD);
         assertTrue(verified.isPresent());
         users.hidden = true;
-        assertTrue(mfa().holdBack(request, verified, false).isEmpty());
+        assertTrue(mfa().holdBack(request, verified, true, false).isEmpty());
     }
 
     @Test
@@ -949,11 +980,85 @@ class CredentialChangeTest {
         assertExpiresAfter(MAX_AGE, generate());
     }
 
+    @Test
+    void rightPasswordIsRefusedWhenItGetsBlockedDuringVerification() {
+        reconfigure(ConfigWithMaxLoginFailures.class);
+        duringVerification = () -> users.setLoginFailures(MAX_LOGIN_FAILURES);
+        assertTrue(login(OLD).isEmpty());
+        assertEquals(MAX_LOGIN_FAILURES, users.user.loginFailures());
+        users.setLoginFailures(0);
+        logInSession();
+        duringVerification = () -> users.setLoginFailures(MAX_LOGIN_FAILURES);
+        assertFalse(changer().change(request, users.user, OLD, NEW));
+        assertEquals(MAX_LOGIN_FAILURES, users.user.loginFailures());
+        assertEquals(CURRENT + OLD, users.user.passwordHash());
+    }
+
+    @Test
+    void loginByPasswordWhichWaitsForCodeEndsWhenPasswordGetsBlocked() {
+        reconfigure(ConfigWithMaxLoginFailures.class);
+        logInSession();
+        var recoveryCodes = enableMfa(OLD);
+        assertTrue(mfa().holdBack(request, login(OLD), true, false).isEmpty());
+        failCodes(MAX_LOGIN_FAILURES);
+        assertTrue(mfa().verifyPending(request, recoveryCodes.get(0)).isEmpty());
+        assertFalse(mfa().isPending(request));
+    }
+
+    @Test
+    void otherLoginWhichWaitsForCodeGoesOnWhenPasswordIsBlocked() {
+        reconfigure(ConfigWithMaxLoginFailures.class);
+        logInSession();
+        var recoveryCodes = enableMfa(OLD);
+        assertTrue(mfa().holdBack(request, Optional.of(users.user), false, false).isEmpty());
+        failCodes(MAX_LOGIN_FAILURES);
+        assertTrue(mfa().verifyPending(request, recoveryCodes.get(0)).isPresent());
+        assertEquals(MAX_LOGIN_FAILURES, users.user.loginFailures());
+    }
+
+    @Test
+    void failuresOfUserWithoutPasswordDoNotCount() {
+        reconfigure(ConfigWithMaxLoginFailures.class);
+        users.reset(null);
+
+        for (var failure = 0; failure <= MAX_LOGIN_FAILURES; failure++) {
+            assertTrue(login(OLD).isEmpty());
+        }
+
+        assertEquals(0, users.user.loginFailures());
+    }
+
+    @Test
+    void sessionCannotChangeMfaWhenPasswordIsBlocked() {
+        reconfigure(ConfigWithMaxLoginFailures.class);
+        logInSession();
+        var recoveryCodes = enableMfa(OLD);
+
+        for (var failure = 0; failure < MAX_LOGIN_FAILURES; failure++) {
+            assertFalse(mfa().disable(request, users.user, WRONG_CODE));
+        }
+
+        assertFalse(mfa().disable(request, users.user, recoveryCodes.get(0)));
+        assertEquals(List.of(), mfa().replaceRecoveryCodes(request, users.user, recoveryCodes.get(0)));
+        assertNotNull(users.user.totpSecret());
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     private void configure(Class<?> config) {
         settings = SecuritySettings.register(context, config.getAnnotation(SecurityConfig.class));
         settings.resolve();
+    }
+
+    private void reconfigure(Class<?> config) {
+        settings.unregister();
+        configure(config);
+    }
+
+    private void failCodes(int count) {
+        for (var failure = 0; failure < count; failure++) {
+            assertTrue(mfa().verifyPending(request, WRONG_CODE).isEmpty());
+        }
     }
 
     private Optional<SecurityUser> login(String password) {
@@ -1067,7 +1172,7 @@ class CredentialChangeTest {
     }
 
     private boolean resetByLink(Supplier<String> passwordHash) {
-        return LinkKind.PASSWORD_RESET.onVerify(new LinkKind.Use(users, tokens, passwordHash, user -> {
+        return LinkKind.PASSWORD_RESET.onVerify(new LinkKind.Use(users, tokens, passwordHash, users::resetLoginFailures, user -> {
         }, Optional::empty), new StoredToken(users.user, SecurityTokenType.PASSWORD_RESET, Instant.MAX));
     }
 

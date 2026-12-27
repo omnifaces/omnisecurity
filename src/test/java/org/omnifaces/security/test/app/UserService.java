@@ -132,6 +132,21 @@ public class UserService implements SecurityUserStore<User> {
         entityManager.createQuery("UPDATE Credentials c SET c.totpSecret = NULL WHERE c.userId = :id").setParameter("id", user.getId()).executeUpdate();
     }
 
+    @Override
+    public void addLoginFailure(User user) {
+        isUpdated(
+            user, entityManager.createQuery("UPDATE Credentials c SET c.loginFailures = c.loginFailures + 1 WHERE c.userId = :id")
+                .setParameter("id", user.getId())
+        );
+    }
+
+    @Override
+    public void resetLoginFailures(User user) {
+        isUpdated(
+            user, entityManager.createQuery("UPDATE Credentials c SET c.loginFailures = 0 WHERE c.userId = :id").setParameter("id", user.getId())
+        );
+    }
+
     public void markEmailUnverified(String email) {
         findByEmail(email).orElseThrow().setEmailVerified(false);
     }

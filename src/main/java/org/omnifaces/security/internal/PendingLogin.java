@@ -25,12 +25,13 @@ import org.omnifaces.security.SecurityUser;
  * A login whose first step, by password, link or provider, succeeded, and which waits in the session for its second step. Nobody is logged in by it.
  *
  * @param callerUniqueId The caller unique ID of the user.
+ * @param byPassword Whether the first step was the password, so that the login ends when {@link LoginFailures} blocks it.
  * @param rememberMe Whether the login lasts beyond the session.
  * @param setup Whether the second step is to set up MFA, rather than to enter a code.
  * @param stamp The stamp of the user after the first step, see {@link SessionLoginInterceptor#stampOf(SecurityUser)}.
  * @param expires When the login no longer waits.
  */
-record PendingLogin(String callerUniqueId, boolean rememberMe, boolean setup, String stamp, Instant expires) implements Serializable {
+record PendingLogin(String callerUniqueId, boolean byPassword, boolean rememberMe, boolean setup, String stamp, Instant expires) implements Serializable {
 
     private static final String KEY = PendingLogin.class.getName();
     private static final String STARTED_KEY = KEY + ".STARTED";
@@ -40,9 +41,9 @@ record PendingLogin(String callerUniqueId, boolean rememberMe, boolean setup, St
      * Keeps a login of the given user in the session of the given request, with a new session ID, and marks the request, see
      * {@link #isStarted(HttpServletRequest)}.
      */
-    static void start(HttpServletRequest request, SecurityUser user, boolean rememberMe, Duration maxAge) {
+    static void start(HttpServletRequest request, SecurityUser user, boolean byPassword, boolean rememberMe, Duration maxAge) {
         var pending = new PendingLogin(
-            user.getCallerUniqueId(), rememberMe, needsSetup(user), SessionLoginInterceptor.stampOf(user), Instant.now().plus(maxAge)
+            user.getCallerUniqueId(), byPassword, rememberMe, needsSetup(user), SessionLoginInterceptor.stampOf(user), Instant.now().plus(maxAge)
         );
         Sessions.createWithNewId(request, KEY, pending);
         request.setAttribute(STARTED_KEY, Boolean.TRUE);

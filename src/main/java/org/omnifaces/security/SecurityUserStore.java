@@ -129,6 +129,23 @@ import java.util.Optional;
  *         entityManager.createQuery("UPDATE Credentials c SET c.totpSecret = NULL WHERE c.userId = :id").setParameter("id", user.getId()).executeUpdate();
  *     }
  *
+ *     // Only for maxLoginFailures.
+ *
+ *     &#64;Override
+ *     public void addLoginFailure(User user) {
+ *         isUpdated(
+ *             user, entityManager.createQuery("UPDATE Credentials c SET c.loginFailures = c.loginFailures + 1 WHERE c.userId = :id")
+ *                 .setParameter("id", user.getId())
+ *         );
+ *     }
+ *
+ *     &#64;Override
+ *     public void resetLoginFailures(User user) {
+ *         isUpdated(
+ *             user, entityManager.createQuery("UPDATE Credentials c SET c.loginFailures = 0 WHERE c.userId = :id").setParameter("id", user.getId())
+ *         );
+ *     }
+ *
  * }
  * </pre>
  *
@@ -319,6 +336,30 @@ public interface SecurityUserStore<U extends SecurityUser> {
      */
     default void deleteTotpSecret(U user) {
         throw new UnsupportedOperationException("Please implement SecurityUserStore#deleteTotpSecret so that we can delete TOTP secret for MFA.");
+    }
+
+    /**
+     * Adds one to the {@link SecurityUser#getLoginFailures()} of the given user. OmniSecurity calls it after a wrong password or MFA code, only when
+     * {@link SecurityConfig#maxLoginFailures()} is on. Let the database add it in one statement, as the example in {@link SecurityUserStore} does, else wrong
+     * passwords which are tried at the same time count as one. The default throws {@link UnsupportedOperationException}.
+     * <p>
+     * See the tables recommended in {@link SecurityUser}.
+     *
+     * @param user The user.
+     */
+    default void addLoginFailure(U user) {
+        throw new UnsupportedOperationException("Please implement SecurityUserStore#addLoginFailure so that we can limit login failures.");
+    }
+
+    /**
+     * Sets the {@link SecurityUser#getLoginFailures()} of the given user back to zero. OmniSecurity calls it after a right password or MFA code, a password
+     * reset and the undo of an email change, only when {@link SecurityConfig#maxLoginFailures()} is on. Your application can call it to let an administrator
+     * unblock the password of a user. The default throws {@link UnsupportedOperationException}.
+     *
+     * @param user The user.
+     */
+    default void resetLoginFailures(U user) {
+        throw new UnsupportedOperationException("Please implement SecurityUserStore#resetLoginFailures so that we can limit login failures.");
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

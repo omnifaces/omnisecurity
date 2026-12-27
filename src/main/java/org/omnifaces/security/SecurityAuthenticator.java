@@ -175,9 +175,10 @@ public class SecurityAuthenticator {
      * @param password The password as the user typed it, not hashed: it is verified against {@link SecurityUser#getPasswordHash()}.
      * @param rememberMe Whether the login lasts beyond the session, for {@link SecurityConfig#rememberMeMaxAge()}.
      * @return {@link AuthenticationStatus#SUCCESS} when logged in; {@link AuthenticationStatus#SEND_FAILURE} when the credentials are invalid or no mechanism
-     * logged the caller in, without telling whether the email or the password was wrong, when a rate limit refuses it, and when the login waits for its second
-     * step; {@link AuthenticationStatus#SEND_CONTINUE} when a mechanism of the application wrote the response already, also on a server whose
-     * {@code SecurityContext} reports that as a failure, which the caller must then leave alone. Never {@link AuthenticationStatus#NOT_DONE}.
+     * logged the caller in, without telling whether the email or the password was wrong, when a rate limit refuses it or the password is blocked, see
+     * {@link SecurityConfig#maxLoginFailures()}, and when the login waits for its second step; {@link AuthenticationStatus#SEND_CONTINUE} when a mechanism of
+     * the application wrote the response already, also on a server whose {@code SecurityContext} reports that as a failure, which the caller must then leave
+     * alone. Never {@link AuthenticationStatus#NOT_DONE}.
      * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}, or when the current thread handles no
      * request.
      */
@@ -305,8 +306,9 @@ public class SecurityAuthenticator {
      *
      * @param currentPassword The current password as the user typed it, not hashed.
      * @param newPassword The new password as the user typed it, not hashed.
-     * @return Whether the password is changed; {@code false} when a rate limit refuses it, the current password does not match, another request changed the
-     * password at the same time, or the session was logged out or got a new ID since the request started.
+     * @return Whether the password is changed; {@code false} when a rate limit refuses it, the password is blocked, see
+     * {@link SecurityConfig#maxLoginFailures()}, the current password does not match, another request changed the password at the same time, or the session was
+     * logged out or got a new ID since the request started.
      * @throws IllegalArgumentException When the new password is {@code null}, empty, or longer than 1,024 {@code char}s.
      * @throws IllegalStateException When no user is logged in, or when the current thread handles no request.
      */
@@ -534,8 +536,9 @@ public class SecurityAuthenticator {
      *
      * @param currentPassword The current password as the user typed it, not hashed.
      * @param newEmail The new email, in any case and with any surrounding whitespace.
-     * @return {@code false} when a rate limit refuses it, see {@link #isRateLimited()}, the current password does not match, the user has none or has MFA on,
-     * or the last email change is too recent; else {@code true}, also when the new email is in use or mailing fails.
+     * @return {@code false} when a rate limit refuses it, see {@link #isRateLimited()}, the current password does not match or is blocked, see
+     * {@link SecurityConfig#maxLoginFailures()}, the user has none or has MFA on, or the last email change is too recent; else {@code true}, also when the new
+     * email is in use or mailing fails.
      * @throws IllegalArgumentException When the new email is {@code null} or not well-formed.
      * @throws IllegalStateException When no user is logged in, when {@link SecurityConfig#emailChangePage()} or {@link SecurityConfig#emailChangeUndoPage()} is
      * not set, or as {@link #sendMagicLink(String)} throws it.
@@ -866,7 +869,8 @@ public class SecurityAuthenticator {
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
      * @param currentPassword The current password as the user typed it, not hashed, so that a stolen session cannot link a login of the thief.
-     * @return The URI where the user logs in at the provider; empty when the password is wrong, the user has none, or a rate limit refuses it.
+     * @return The URI where the user logs in at the provider; empty when the password is wrong or blocked, see {@link SecurityConfig#maxLoginFailures()}, the
+     * user has none, or a rate limit refuses it.
      * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
      * @throws IllegalStateException When no user is logged in, when an attribute of the provider is invalid, or when the current thread handles no request.
      */
@@ -1016,7 +1020,8 @@ public class SecurityAuthenticator {
     /**
      * Finishes the login which waits for a code in the current session, see {@link #isMfaPending()}, as {@link #login(String, String, boolean)} does, with
      * remember me when that login asked for it. Each code works once. When the code is not valid, the login keeps waiting. When the password or the MFA of the
-     * user changed since, it is forgotten. It counts for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#mfaRateLimit()}.
+     * user changed since, it is forgotten, and so is a login by password when the password gets blocked, see {@link SecurityConfig#maxLoginFailures()}. It
+     * counts for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#mfaRateLimit()}.
      *
      * @param code The code of the authenticator app, or a recovery code, as the user typed it: in any case, and with any spaces and dashes.
      * @return The status, as {@link #login(String, String, boolean)} returns it; {@link AuthenticationStatus#SEND_FAILURE} when no login waits for a code, the
@@ -1107,8 +1112,8 @@ public class SecurityAuthenticator {
      * @param currentPassword The current password as the user typed it, not hashed, so that a stolen session cannot lock out the user. It is ignored when the
      * login waits for the setup.
      * @param code The code of the authenticator app, as the user typed it.
-     * @return The recovery codes; empty when nobody can set up MFA in the current request, the password is wrong, the user has none, the code is not valid, a
-     * rate limit refuses it, or the password changed at the same time.
+     * @return The recovery codes; empty when nobody can set up MFA in the current request, the password is wrong or blocked, see
+     * {@link SecurityConfig#maxLoginFailures()}, the user has none, the code is not valid, a rate limit refuses it, or the password changed at the same time.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, when {@link SecurityConfig#totpSecretKey()} is missing or invalid,
      * when {@link SecurityUser#getTotpSecret()} does not return the stored secret, or when the current thread handles no request.
      * @throws UnsupportedOperationException When the {@link SecurityUserStore} does not support MFA.
@@ -1156,8 +1161,8 @@ public class SecurityAuthenticator {
      * to another phone: turn MFA off, and on again. It counts for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#mfaRateLimit()}.
      *
      * @param code The code of the authenticator app, or a recovery code, as the user typed it.
-     * @return Whether MFA is turned off; {@code false} when it was not on, the code is not valid, a rate limit refuses it, or the session was logged out or got
-     * a new ID since the request started.
+     * @return Whether MFA is turned off; {@code false} when it was not on, the code is not valid, a rate limit refuses it, the password is blocked, see
+     * {@link SecurityConfig#maxLoginFailures()}, or the session was logged out or got a new ID since the request started.
      * @throws IllegalStateException When no user is logged in, when a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is
      * missing, invalid or another one than the secret was stored with, or when the current thread handles no request.
      */
@@ -1172,8 +1177,8 @@ public class SecurityAuthenticator {
      * {@link #getTotpSetup()}, which tells what happens when it is committed already.
      *
      * @param code The code of the authenticator app, or a recovery code, as the user typed it.
-     * @return The new recovery codes; empty when MFA is not on, the code is not valid, a rate limit refuses it, or the session was logged out or got a new ID
-     * since the request started.
+     * @return The new recovery codes; empty when MFA is not on, the code is not valid, a rate limit refuses it, the password is blocked, see
+     * {@link SecurityConfig#maxLoginFailures()}, or the session was logged out or got a new ID since the request started.
      * @throws IllegalStateException When no user is logged in, when the application has no {@link SecurityTokenStore}, when a code of an authenticator app is
      * given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another one than the secret was stored with, or when the current thread handles
      * no request.

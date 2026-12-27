@@ -39,7 +39,7 @@ class PendingLoginTest {
 
     @Test
     void waitsUntilForgotten() {
-        PendingLogin.start(request(), user(), true, Duration.ofMinutes(1));
+        PendingLogin.start(request(), user(), true, true, Duration.ofMinutes(1));
         assertEquals(Optional.of(ALICE), PendingLogin.find(request()).map(PendingLogin::callerUniqueId));
         PendingLogin.forget(request());
         assertEquals(Optional.empty(), PendingLogin.find(request()));
@@ -47,13 +47,13 @@ class PendingLoginTest {
 
     @Test
     void expires() {
-        PendingLogin.start(request(), user(), true, Duration.ZERO);
+        PendingLogin.start(request(), user(), true, true, Duration.ZERO);
         assertEquals(Optional.empty(), PendingLogin.find(request()));
     }
 
     @Test
     void doesNotWaitWhileUserIsLoggedIn() {
-        PendingLogin.start(request(), user(), true, Duration.ofMinutes(1));
+        PendingLogin.start(request(), user(), true, true, Duration.ofMinutes(1));
         remoteUser = ALICE;
         assertEquals(Optional.empty(), PendingLogin.find(request()));
     }
@@ -62,7 +62,7 @@ class PendingLoginTest {
     void doesNotWaitForRequestWhichStartedBeforeIt() {
         var held = request();
         Sessions.rememberEpoch(held);
-        PendingLogin.start(request(), user(), true, Duration.ofMinutes(1));
+        PendingLogin.start(request(), user(), true, true, Duration.ofMinutes(1));
         assertTrue(PendingLogin.find(request()).isPresent());
         assertEquals(Optional.empty(), PendingLogin.find(held));
     }

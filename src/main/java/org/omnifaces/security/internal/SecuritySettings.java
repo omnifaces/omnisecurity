@@ -77,6 +77,8 @@ public final class SecuritySettings {
         + " duration in days, hours, minutes and seconds of at least %d and at most %d seconds, such as %s; for more attempts, set it to 0 and limit in front"
         + " of the application: %s";
     private static final int MIN_RATE_LIMIT_MAX_COUNTERS = 1_000;
+    private static final int MAX_MAX_LOGIN_FAILURES = 1_000;
+    private static final String INVALID_MAX_LOGIN_FAILURES = "@SecurityConfig(maxLoginFailures) must be at least 0, which is off, and at most %d: %d";
     private static final int MIN_PASSWORD_HASH_ITERATIONS = 1_024;
     private static final String FEW_PASSWORD_HASH_ITERATIONS = "@SecurityConfig(passwordHashIterations) is %d: a leaked password hash is easier to crack than"
         + " with the default of %d. Use fewer only in tests.";
@@ -383,6 +385,7 @@ public final class SecuritySettings {
         }
 
         getRateLimitMaxCounters();
+        getMaxLoginFailures();
 
         if (!resolved.sessionMaxAge().hasEL()) {
             getSessionMaxAge();
@@ -629,6 +632,22 @@ public final class SecuritySettings {
      */
     Optional<RateLimit> getLoginRateLimit() {
         return parseRateLimit("loginRateLimit", DEFAULTS.loginRateLimit(), expressions().loginRateLimit().evaluate());
+    }
+
+    /**
+     * Returns the {@link SecurityConfig#maxLoginFailures()}.
+     *
+     * @return The {@link SecurityConfig#maxLoginFailures()}, or {@code 0} when it is off.
+     * @throws IllegalStateException When it is negative or more than 1,000.
+     */
+    int getMaxLoginFailures() {
+        var maxLoginFailures = config.maxLoginFailures();
+
+        if (maxLoginFailures < 0 || maxLoginFailures > MAX_MAX_LOGIN_FAILURES) {
+            throw new IllegalStateException(String.format(INVALID_MAX_LOGIN_FAILURES, MAX_MAX_LOGIN_FAILURES, maxLoginFailures));
+        }
+
+        return maxLoginFailures;
     }
 
     /**

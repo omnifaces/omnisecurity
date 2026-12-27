@@ -202,6 +202,13 @@ class OptionalMethodsTest {
         assertFalse(new PasswordHasher().needsRehash("hash"));
     }
 
+    @Test
+    void countingLoginFailuresNeedsAnImplementation() {
+        assertUnsupported("SecurityUser#getLoginFailures", user::getLoginFailures);
+        assertUnsupported("SecurityUserStore#addLoginFailure", () -> new UserStore().addLoginFailure(user));
+        assertUnsupported("SecurityUserStore#resetLoginFailures", () -> new UserStore().resetLoginFailures(user));
+    }
+
     private static void assertUnsupported(String method, Executable call) {
         var exception = assertThrows(UnsupportedOperationException.class, call);
         assertTrue(exception.getMessage().contains(method), exception.getMessage());

@@ -241,20 +241,43 @@ public @interface SecurityConfig {
      * {@link SecurityAuthenticator#sendEmailChange(String, String)}, {@link SecurityAuthenticator#enableMfa(String, String)} and
      * {@link SecurityAuthenticator#createProviderLinkURI(String, String)}, in the format of {@link #clientRateLimit()}, or {@code 0} for no limit. The default
      * is {@code 10/PT1M}, 10 per minute. It stops an attacker who tries many passwords for one account from many IP addresses, so {@code 0} is discouraged. It
-     * does not disable the password after 100 failures in a row, as NIST SP 800-63B-4 asks. It counts by the given email, and also by the email of the user it
-     * finds, so that every spelling which the {@link SecurityUserStore} finds for one user counts together; the latter refuses as a wrong password does, so
-     * that it tells nothing about whether an email is registered. Unknown emails count as well; only a well-formed email gets a counter. A {@code +tag} in the
-     * local part of an email does not count, so that the aliases of a mailbox count together, e.g. {@code john+shop@example.com} as {@code john@example.com};
-     * the user is still found by the email with its tag, unless your {@link SecurityUserStore#findByEmail(String)} drops it. It refuses only the password
-     * login: a login by remember me, by magic link, by a provider or by a check of the application goes on, so whoever exhausts it cannot lock the user out.
-     * The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; {@link SecurityAuthenticator#login(String, String, boolean)} returns
-     * {@code SEND_FAILURE}, as for a wrong password.
+     * does not disable the password after 100 failures in a row, as NIST SP 800-63B-4 asks: see {@link #maxLoginFailures()} for that. It counts by the given
+     * email, and also by the email of the user it finds, so that every spelling which the {@link SecurityUserStore} finds for one user counts together; the
+     * latter refuses as a wrong password does, so that it tells nothing about whether an email is registered. Unknown emails count as well; only a well-formed
+     * email gets a counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox count together, e.g.
+     * {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the email with its tag, unless your
+     * {@link SecurityUserStore#findByEmail(String)} drops it. It refuses only the password login: a login by remember me, by magic link, by a provider or by a
+     * check of the application goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the {@link #tooManyAttemptsMessage()};
+     * {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
      * @return The most password logins per email within a time window.
      */
     String loginRateLimit() default "10/PT1M";
+
+    /**
+     * Returns after how many failures in a row the password of a user is blocked, or {@code 0} for never. The default is {@code 0}. NIST SP 800-63B-4 asks for
+     * at most {@code 100}. It must be at most 1,000. A wrong password counts, and so does a wrong MFA code of the user, also of a logged-in one. A code which
+     * confirms the setup of MFA does not count. The right password of a user without MFA sets the count back to zero, at login and wherever the current
+     * password is asked, and so does a right MFA code of a user who has MFA.
+     * <p>
+     * <strong>Only a password reset unblocks the password; waiting does not.</strong> So offer one by {@link SecurityAuthenticator#sendPasswordReset(String)}.
+     * The undo of an email change, which sets a new password too, also unblocks it, and an administrator can do so when your application calls
+     * {@link SecurityUserStore#resetLoginFailures(SecurityUser)}. A blocked password is refused as a wrong one, also when it is right, so that it does not tell
+     * whether the email is registered. A login by magic link, by a provider, by remember me or by a check of the application goes on, its MFA code included,
+     * and so does a session, but it cannot turn MFA off or replace the recovery codes.
+     * <p>
+     * Whoever knows the email of a user can block the password by wrong ones, as fast as {@link #loginRateLimit()} lets through: that is why it is off by
+     * default. In contrast to that limit, the count is kept by the {@link SecurityUserStore}, so it survives a restart, and all nodes share it. It needs
+     * {@link SecurityUser#getLoginFailures()}, {@link SecurityUserStore#addLoginFailure(SecurityUser)} and
+     * {@link SecurityUserStore#resetLoginFailures(SecurityUser)}: the application does not start without them, unless a producer creates the store or its user
+     * type is an interface or abstract, then the first call of a missing one throws. A wrong password of a registered email then costs a write to the
+     * {@link SecurityUserStore} and that of an unknown email does not, so who measures many logins may learn whether an email is registered.
+     *
+     * @return After how many failures in a row the password of a user is blocked.
+     */
+    int maxLoginFailures() default 0;
 
     /**
      * Returns the most counters which OmniSecurity keeps in the memory of each node for the rate limits, when the application has no
@@ -941,7 +964,8 @@ public @interface SecurityConfig {
      * <p>
      * Each guess of a code of 6 digits has a chance of 3 in a million, as three codes are valid at a time. By default, someone who knows the password can try
      * 480 a day: a chance of about 0.14 percent a day. {@code 0} is discouraged: a script can then guess a code. The limit slows guessing down; it does not
-     * turn MFA off after a number of failures. Whoever knows the password can use it up, and so keep the user out: a password reset ends that.
+     * stop it after a number of failures: see {@link #maxLoginFailures()} for that. Whoever knows the password can use it up, and so keep the user out: a
+     * password reset ends that.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *

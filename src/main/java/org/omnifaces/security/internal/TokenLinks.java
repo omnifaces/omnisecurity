@@ -443,7 +443,11 @@ public class TokenLinks {
         var verified = tokenStores.find()
             .flatMap(
                 tokenStore -> verify(
-                    new LinkKind.Use(userStores.get(), tokenStore, () -> passwordHashing.hash(password), externalLogins::unlinkAll, this::undo), kind, token
+                    new LinkKind.Use(
+                        userStores.get(), tokenStore, () -> passwordHashing.hash(password),
+                        user -> LoginFailures.reset(userStores.get(), SecuritySettings.current(), user),
+                        externalLogins::unlinkAll, this::undo
+                    ), kind, token
                 )
             );
         return kind == LinkKind.PASSWORD_RESET ? verified.map(user -> userStores.get().findByCallerUniqueId(user.getCallerUniqueId()).orElse(user)) : verified;

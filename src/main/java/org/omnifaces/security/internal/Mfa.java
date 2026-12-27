@@ -94,10 +94,11 @@ public class Mfa {
      *
      * @param request The request which logs in.
      * @param user The user whom the first step verified, if any.
+     * @param byPassword Whether the first step was the password.
      * @param rememberMe Whether the login lasts beyond the session.
      * @return The user to log in now, if any.
      */
-    Optional<SecurityUser> holdBack(HttpServletRequest request, Optional<SecurityUser> user, boolean rememberMe) {
+    Optional<SecurityUser> holdBack(HttpServletRequest request, Optional<SecurityUser> user, boolean byPassword, boolean rememberMe) {
         if (user.isEmpty()) {
             return user;
         }
@@ -127,7 +128,7 @@ public class Mfa {
         }
 
         if (PendingLogin.isNeeded(current)) {
-            PendingLogin.start(request, current, rememberMe, SecuritySettings.of(request.getServletContext()).getMfaMaxAge());
+            PendingLogin.start(request, current, byPassword, rememberMe, settingsOf(request).getMfaMaxAge());
             return Optional.empty();
         }
 
@@ -185,14 +186,14 @@ public class Mfa {
     }
 
     /**
-     * Returns the user of the given pending login. When the user is gone, changed the password or the secret, or may no longer log in, it forgets the pending
-     * login, and returns empty.
+     * Returns the user of the given pending login. When the user is gone, changed the password or the secret, may no longer log in, or logs in by a password
+     * which {@link LoginFailures} blocks meanwhile, it forgets the pending login, and returns empty.
      */
     private Optional<SecurityUser> findUser(HttpServletRequest request, PendingLogin pending) {
         var user = userStores.get().findByCallerUniqueId(pending.callerUniqueId())
             .filter(
                 found -> pending.stamp().equals(SessionLoginInterceptor.stampOf(found)) && !UnverifiedLogin.refuses(request, found)
-                    && !PendingLogin.refuses(found)
+                    && !PendingLogin.refuses(found) && !(pending.byPassword() && LoginFailures.isBlocked(settingsOf(request), found))
             );
 
         if (user.isEmpty()) {
@@ -225,15 +226,19 @@ public class Mfa {
     }
 
     /**
-     * Returns whether the given code of the given user, who has MFA, is valid, and uses it up.
+     * Returns whether the given code of the given user, who has MFA, is valid, and uses it up. It counts for {@link LoginFailures}.
      */
     private boolean verify(HttpServletRequest request, SecurityUser user, String code) {
         if (code == null || !rateLimits.allowsMfa(request, user.getCallerUniqueId())) {
             return false;
         }
 
-        var normalized = MfaCodes.normalize(code);
+        var right = useUp(request, user, MfaCodes.normalize(code));
+        LoginFailures.count(userStores.get(), settingsOf(request), user, right);
+        return right;
+    }
 
+    private boolean useUp(HttpServletRequest request, SecurityUser user, String normalized) {
         if (MfaCodes.isTotp(normalized)) {
             var secret = TotpSecrets.decrypt(secretKey(request), user.getTotpSecret());
             return Totp.verify(secret, normalized, Instant.now(), timeStep -> userStores.get().updateTotpTimeStep(user, timeStep)).isPresent();
@@ -448,8 +453,8 @@ public class Mfa {
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
      * @param code The code, as the user typed it.
-     * @return Whether MFA is turned off; {@code false} when it was not on, a rate limit refuses it, the code is not valid, or the session was logged out or got
-     * a new ID since the request started.
+     * @return Whether MFA is turned off; {@code false} when it was not on, a rate limit refuses it, {@link LoginFailures} blocks the password, the code is not
+     * valid, or the session was logged out or got a new ID since the request started.
      * @throws IllegalStateException When a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another
      * one than the secret was stored with.
      */
@@ -469,8 +474,8 @@ public class Mfa {
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
      * @param code The code, as the user typed it.
-     * @return The new recovery codes; empty when MFA is not on, a rate limit refuses it, the code is not valid, or the session was logged out or got a new ID
-     * since the request started.
+     * @return The new recovery codes; empty when MFA is not on, a rate limit refuses it, {@link LoginFailures} blocks the password, the code is not valid, or
+     * the session was logged out or got a new ID since the request started.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}, or when a code of an authenticator app is given while
      * {@link SecurityConfig#totpSecretKey()} is missing, invalid or another one than the secret was stored with.
      */
@@ -502,11 +507,13 @@ public class Mfa {
 
     /**
      * Returns whether the given code is valid for the given logged-in user, and its session was not logged out and got no new ID since the request started,
-     * e.g. by a password reset: a thief can hold back the body of a request until after that.
+     * e.g. by a password reset: a thief can hold back the body of a request until after that. It is refused while {@link LoginFailures} blocks the password: a
+     * stolen session could else try codes without end.
      */
     private boolean verifyLoggedIn(HttpServletRequest request, SecurityUser user, String code) {
-        return user.getTotpSecret() != null && SessionLoginInterceptor.isCurrent(userStores.get(), request, user) && rateLimits.allowsClient(request)
-            && verify(request, user, code);
+        return user.getTotpSecret() != null && SessionLoginInterceptor.isCurrent(userStores.get(), request, user)
+            && !LoginFailures.isBlocked(settingsOf(request), user)
+            && rateLimits.allowsClient(request) && verify(request, user, code);
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
@@ -532,7 +539,11 @@ public class Mfa {
     }
 
     private static SecretKey secretKey(HttpServletRequest request) {
-        return SecuritySettings.of(request.getServletContext()).getTotpSecretKey();
+        return settingsOf(request).getTotpSecretKey();
+    }
+
+    private static SecuritySettings settingsOf(HttpServletRequest request) {
+        return SecuritySettings.of(request.getServletContext());
     }
 
     /**

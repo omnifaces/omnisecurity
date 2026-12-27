@@ -1258,6 +1258,7 @@ public class PasswordResetResource {
 The link proves that the user controls the email, so a reset takes the account back from anybody else:
 
 - It stores the hash of the new password by `updatePasswordHash` of your `SecurityUserStore` implementation, and marks the email verified.
+- It unblocks the password, when you [block it after too many failures](#block-the-password-after-too-many-failures).
 - It forgets every [remember me](#remember-me) of the user, and deletes all its links, except the one which [undoes an email change](#undo-an-email-change).
 - It unlinks every [login by a provider](#login-by-a-provider), because whoever linked it need not be the one who controls the email.
   The user can link it again.
@@ -2247,7 +2248,7 @@ The `getUser()` of `SecurityAuthenticator` tells whether the user is logged in.
 
 The codes have a limit of their own, `@SecurityConfig(mfaRateLimit)`, see also [Rate limits](#rate-limits).
 This limit slows down guessing.
-It does not turn MFA off after 100 failures in a row, as [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#throttle) asks.
+To stop it after a number of failures in a row, [block the password](#block-the-password-after-too-many-failures); that does not stop the codes of a login by magic link or by a provider.
 Whoever knows the password can keep the user out by using up the limit; a password reset ends that.
 
 <details open>
@@ -2561,7 +2562,7 @@ The number of attempts is at most 1000; for more, set `0` and limit in front of 
 That is discouraged, unless something in front of your application limits the same: a script can otherwise try passwords and codes, or flood a mailbox, without end.
 
 The limit per email stops an attacker who tries many passwords for one account from many IP addresses.
-It does not disable the password after 100 failures in a row, as [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#throttle) asks.
+It does not stop an attacker who goes on for weeks: [block the password](#block-the-password-after-too-many-failures) for that.
 The limit per client caps the work which one client causes, since hashing or checking a password costs a lot of CPU on purpose.
 Users behind one router share one IP address, so keep that one generous.
 
@@ -2603,6 +2604,41 @@ When they are all in use and none has expired, an attempt which needs a new coun
 Whoever has many IP addresses can so lock out new clients until the counters expire, at most the longest window.
 To count in a store which every node shares, provide a CDI bean of [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java).
 An email or caller unique ID in its keys is hashed by unsalted SHA-256: pseudonymized, not anonymous, so treat the keys as personal data.
+
+#### Block the password after too many failures
+
+A rate limit starts again after its window, so it slows guessing down but never stops it.
+[NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#throttle) asks to disable a password after at most 100 failures in a row.
+In OmniSecurity, it is off by default, but you can optionally configure that as follows:
+
+```java
+@SecurityConfig(…, maxLoginFailures = 100)
+public class ApplicationConfig {
+}
+```
+
+Wrong passwords and wrong MFA codes of a user count together.
+A code which confirms the setup of MFA does not count.
+The right password of a user without MFA sets the count back to zero, and so does a right MFA code of a user who has MFA.
+
+**Only a password reset unblocks the password; waiting does not.**
+So offer a [password reset](#password-reset), and tell the user about it where the login fails, e.g. "Is your password right? Then reset it."
+An [undo of an email change](#undo-an-email-change) sets a new password too, so it also unblocks it.
+To let an administrator unblock it, call `resetLoginFailures(user)` of your `SecurityUserStore` implementation.
+
+A blocked password is refused as a wrong one, also when it is right, so that it does not tell whether the email is registered.
+A login by magic link, by a provider, by remember me or by your own check goes on, its MFA code included: that one has only the rate limit.
+A login by password which waits for its MFA code ends when the password gets blocked.
+A session which is logged in already goes on, but it cannot turn MFA off or replace the recovery codes until the password reset.
+
+Before you turn it on, consider this:
+
+- Whoever knows the email of a user can block the password by wrong ones, with the default `loginRateLimit` within 10 minutes.
+- It needs a column `login_failures`, `getLoginFailures()` of your `SecurityUser` implementation, and `addLoginFailure` and `resetLoginFailures` of your `SecurityUserStore` implementation, as their javadocs show.
+  When one is missing, the application does not start, and the exception names it.
+  When a producer method creates your `SecurityUserStore`, or its user type is an interface or abstract, the first call of the missing method throws it.
+- A wrong password for a registered email costs a write to the database, and one for an unknown email does not.
+  Who measures the response time of many logins may so learn whether an email is registered.
 
 ### Cross-site requests
 

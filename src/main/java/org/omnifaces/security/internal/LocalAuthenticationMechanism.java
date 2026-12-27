@@ -95,19 +95,20 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
         var credential = context.getAuthParameters().getCredential();
 
         if (credential instanceof UsernamePasswordCredential credentials) {
-            return loginOrHoldBack(context, passwordVerifier.verify(request, credentials.getCaller(), credentials.getPasswordAsString()));
+            return loginOrHoldBack(context, passwordVerifier.verify(request, credentials.getCaller(), credentials.getPasswordAsString()), true);
         }
 
         if (credential instanceof LinkCredential link) {
             return loginOrHoldBack(
                 context,
                 tokenLinks.verify(link.kind(), link.token(), link.password())
-                    .filter(user -> !UnverifiedLogin.refuses(request, link.kind(), user))
+                    .filter(user -> !UnverifiedLogin.refuses(request, link.kind(), user)),
+                false
             );
         }
 
         if (credential instanceof ProviderCredential login) {
-            return loginOrHoldBack(context, Optional.of(login.user()).filter(user -> !UnverifiedLogin.refuses(request, user)));
+            return loginOrHoldBack(context, Optional.of(login.user()).filter(user -> !UnverifiedLogin.refuses(request, user)), false);
         }
 
         if (credential instanceof PendingLoginCredential login) {
@@ -140,8 +141,8 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
     /**
      * Logs in the given user whom the first step of a login verified, unless it needs a second step, see {@link Mfa#holdBack}.
      */
-    private AuthenticationStatus loginOrHoldBack(HttpMessageContext context, Optional<SecurityUser> user) {
-        return notifyContainerAboutLogin(context, mfa.holdBack(context.getRequest(), user, context.getAuthParameters().isRememberMe()));
+    private AuthenticationStatus loginOrHoldBack(HttpMessageContext context, Optional<SecurityUser> user, boolean byPassword) {
+        return notifyContainerAboutLogin(context, mfa.holdBack(context.getRequest(), user, byPassword, context.getAuthParameters().isRememberMe()));
     }
 
     /**

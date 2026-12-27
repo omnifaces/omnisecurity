@@ -79,6 +79,12 @@ import java.util.Set;
  * <td>not null, default 0</td>
  * <td>{@link SecurityUserStore#updateTotpTimeStep(SecurityUser, long)}; only for MFA</td>
  * </tr>
+ * <tr>
+ * <td>{@code login_failures}</td>
+ * <td>{@code INTEGER}</td>
+ * <td>not null, default 0</td>
+ * <td>{@link #getLoginFailures()}; only for {@link SecurityConfig#maxLoginFailures()}</td>
+ * </tr>
  * </table>
  * <p>
  * Why a separate table: when the application saves the user, e.g. with a new name, while the user changes the password, the save does not write the old
@@ -135,6 +141,11 @@ import java.util.Set;
  *         return credentials.getTotpSecret();
  *     }
  *
+ *     &#64;Override
+ *     public int getLoginFailures() { // Only for maxLoginFailures.
+ *         return credentials.getLoginFailures();
+ *     }
+ *
  *     // Other getters and setters.
  * }
  *
@@ -160,6 +171,11 @@ import java.util.Set;
  *
  *     &#64;Column(name = "totp_time_step", nullable = false)
  *     private long totpTimeStep;
+ *
+ *     // Only for maxLoginFailures.
+ *
+ *     &#64;Column(name = "login_failures", nullable = false)
+ *     private int loginFailures;
  *
  *     protected Credentials() {
  *         // Required by Jakarta Persistence.
@@ -241,6 +257,16 @@ public interface SecurityUser {
      */
     default String getTotpSecret() {
         return null;
+    }
+
+    /**
+     * Returns how many wrong passwords and MFA codes were given for this user in a row, as counted by {@link SecurityUserStore#addLoginFailure(SecurityUser)}.
+     * OmniSecurity calls it only when {@link SecurityConfig#maxLoginFailures()} is on. The default throws {@link UnsupportedOperationException}.
+     *
+     * @return How many wrong passwords and MFA codes were given for this user in a row.
+     */
+    default int getLoginFailures() {
+        throw new UnsupportedOperationException("Please implement SecurityUser#getLoginFailures so that we can limit login failures.");
     }
 
     /**

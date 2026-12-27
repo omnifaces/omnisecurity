@@ -45,11 +45,14 @@ class PasswordVerifier {
      * Returns the user with the given email when the given password matches, and the email is verified or need not be, see
      * {@link SecuritySettings#isEmailVerificationRequired()}. Whether the email is known does not show in the response time, see
      * {@link PasswordHashing#verify(String, String)}. An outdated hash of a matching password is replaced; when that fails, the login still succeeds. Hashing
-     * takes a while, so it then finds the user again, and when its password changed meanwhile, the given one must match the new one too. When only the email is
-     * not verified, it marks the given request, see {@link UnverifiedLogin}. It checks no password when the limit per client or the one per given email refuses
-     * the login, see {@link RateLimits#allowsClient(HttpServletRequest)} and {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}. When the
-     * limit per email of the found user refuses it, see {@link RateLimits#allowsLoginOfUser(Optional, String)}, it goes on as for an unknown email, so that
-     * neither the response nor its time tells whether the email is registered.
+     * takes a while, so it then finds the user again, and when its password changed meanwhile, the given one must match the new one too, and it is refused when
+     * {@link LoginFailures} blocks it by then. When only the email is not verified, it marks the given request, see {@link UnverifiedLogin}. It checks no
+     * password when the limit per client or the one per given email refuses the login, see {@link RateLimits#allowsClient(HttpServletRequest)} and
+     * {@link RateLimits#allowsLogin(HttpServletRequest, Optional, String)}. When the limit per email of the found user refuses it, see
+     * {@link RateLimits#allowsLoginOfUser(Optional, String)}, it goes on as for an unknown email, so that neither the response nor its time tells whether the
+     * email is registered. The same goes for a password which {@link LoginFailures} blocks. A right password of a user with MFA does not set the count back,
+     * else whoever knows the password could try codes without end. A counted failure costs a write to the {@link SecurityUserStore}, which an unknown email
+     * does not.
      *
      * @param request The request which logs in.
      * @param email The email, in any case and with any surrounding whitespace.
@@ -57,6 +60,7 @@ class PasswordVerifier {
      * @return The user, if the rate limits let the login through, the email is known, the password matches, and the email is verified or need not be.
      */
     Optional<SecurityUser> verify(HttpServletRequest request, String email, String password) {
+        var settings = SecuritySettings.of(request.getServletContext());
         var limit = rateLimits.loginRateLimit(request);
 
         if (!rateLimits.allowsClient(request) || !rateLimits.allowsLogin(request, limit, email)) {
@@ -64,24 +68,31 @@ class PasswordVerifier {
         }
 
         var found = userStores.findByEmail(email);
-        var user = rateLimits.allowsLoginOfUser(limit, found.map(SecurityUser::getEmail).orElse(email)) ? found.orElse(null) : null;
+        var allowed = rateLimits.allowsLoginOfUser(limit, found.map(SecurityUser::getEmail).orElse(email));
+        var user = allowed ? found.filter(stored -> !LoginFailures.isBlocked(settings, stored)).orElse(null) : null;
 
         var hash = user == null ? null : user.getPasswordHash();
 
         var verification = passwordHashing.verify(password, hash);
 
         if (verification == PasswordHashing.Verification.MISMATCH) {
+            if (user != null) {
+                LoginFailures.countPassword(userStores.get(), settings, user, false);
+            }
+
             return Optional.empty();
         }
 
         var verifiedHash = verification == PasswordHashing.Verification.MATCH_OUTDATED ? rehash(userStores.get(), user, password) : hash;
-        var current = userStores.findByEmail(email).filter(stored -> matches(stored, verifiedHash, password));
+        var current = userStores.findByEmail(email)
+            .filter(stored -> matches(stored, verifiedHash, password) && !LoginFailures.isBlocked(settings, stored));
 
         if (current.isPresent() && UnverifiedLogin.refuses(request, current.get())) {
             UnverifiedLogin.mark(request);
             return Optional.empty();
         }
 
+        current.ifPresent(stored -> LoginFailures.countPassword(userStores.get(), settings, stored, true));
         return current;
     }
 

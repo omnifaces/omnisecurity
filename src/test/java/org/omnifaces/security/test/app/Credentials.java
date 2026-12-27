@@ -44,6 +44,9 @@ public class Credentials {
     @Column(name = "totp_time_step", nullable = false)
     private long totpTimeStep;
 
+    @Column(name = "login_failures", nullable = false)
+    private int loginFailures;
+
     protected Credentials() {
         // Required by Jakarta Persistence.
     }
@@ -62,6 +65,10 @@ public class Credentials {
 
     String getTotpSecret() {
         return totpSecret;
+    }
+
+    int getLoginFailures() {
+        return loginFailures;
     }
 
 }

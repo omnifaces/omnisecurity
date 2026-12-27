@@ -115,6 +115,11 @@ public class User implements SecurityUser {
     }
 
     @Override
+    public int getLoginFailures() {
+        return credentials.getLoginFailures();
+    }
+
+    @Override
     public boolean isMfaRequired() {
         return callerGroups.contains(MFA_GROUP);
     }

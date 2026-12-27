@@ -48,11 +48,26 @@ public class PasswordChanger {
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
      * @param password The password.
-     * @return Whether the rate limits let the attempt through, and the given password is the current one.
+     * @return Whether the rate limits let the attempt through, the password is not blocked by {@link LoginFailures}, and the given one is the current one.
      */
     boolean isCurrent(HttpServletRequest request, SecurityUser user, String password) {
-        return rateLimits.allowsClient(request) && rateLimits.allowsLogin(request, rateLimits.loginRateLimit(request), user.getEmail())
-            && passwordHashing.verify(password, user.getPasswordHash()) != PasswordHashing.Verification.MISMATCH;
+        var settings = SecuritySettings.of(request.getServletContext());
+
+        if (
+            !rateLimits.allowsClient(request) || !rateLimits.allowsLogin(request, rateLimits.loginRateLimit(request), user.getEmail())
+                || LoginFailures.isBlocked(settings, user)
+        ) {
+            return false;
+        }
+
+        var current = passwordHashing.verify(password, user.getPasswordHash()) != PasswordHashing.Verification.MISMATCH;
+
+        if (current && LoginFailures.isBlockedNow(userStores.get(), settings, user)) {
+            return false;
+        }
+
+        LoginFailures.countPassword(userStores.get(), settings, user, current);
+        return current;
     }
 
     /**

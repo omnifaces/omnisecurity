@@ -239,6 +239,14 @@ class SecuritySettingsTest {
     private static final class ELRateLimit {
     }
 
+    @SecurityConfig(maxLoginFailures = -1)
+    private static final class NegativeMaxLoginFailures {
+    }
+
+    @SecurityConfig(maxLoginFailures = 1_001)
+    private static final class TooManyMaxLoginFailures {
+    }
+
     @SecurityConfig(rateLimitMaxCounters = 999)
     private static final class TooFewRateLimitMaxCounters {
     }
@@ -708,6 +716,16 @@ class SecuritySettingsTest {
         var settings = register(servletContext(), TooFewRateLimitMaxCounters.class.getAnnotation(SecurityConfig.class));
         var exception = assertThrows(IllegalStateException.class, () -> settings.resolve());
         assertTrue(exception.getMessage().contains("rateLimitMaxCounters"), exception.getMessage());
+    }
+
+    @Test
+    void invalidMaxLoginFailuresFailsAtStartup() {
+        for (var type : List.of(NegativeMaxLoginFailures.class, TooManyMaxLoginFailures.class)) {
+            var message = assertThrows(IllegalStateException.class, () -> resolve(type)).getMessage();
+            assertTrue(message.contains("maxLoginFailures"), message);
+        }
+
+        assertEquals(0, register(servletContext(), null).getMaxLoginFailures());
     }
 
     @Test
