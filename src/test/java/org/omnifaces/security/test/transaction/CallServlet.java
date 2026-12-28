@@ -22,6 +22,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.omnifaces.security.SecurityAuthenticator;
+import org.omnifaces.security.SecurityPasswords;
 import org.omnifaces.security.test.app.User;
 import org.omnifaces.security.test.app.UserService;
 
@@ -36,9 +37,14 @@ public class CallServlet extends HttpServlet {
     static final String REFUSED = "REFUSED";
     static final String DONE = "DONE";
     private static final String USER = "alice@example.com";
+    private static final String LOGGED_IN_USER = "bob@example.com";
+    private static final String PASSWORD = "secret";
 
     @Inject
     private SecurityAuthenticator authenticator;
+
+    @Inject
+    private SecurityPasswords passwords;
 
     @Inject
     private UserService userService;
@@ -89,6 +95,10 @@ public class CallServlet extends HttpServlet {
                 case "enableMfa" -> String.valueOf(authenticator.enableMfa("000000"));
                 case "disableMfa" -> String.valueOf(authenticator.disableMfa("000000"));
                 case "replaceRecoveryCodes" -> String.valueOf(authenticator.replaceRecoveryCodes("000000"));
+                case "loginUser" -> {
+                    userService.create(LOGGED_IN_USER, passwords.hash(PASSWORD));
+                    yield authenticator.login(LOGGED_IN_USER, PASSWORD).name();
+                }
                 case "getUser" -> String.valueOf(authenticator.getUser().isPresent());
                 default -> throw new IllegalArgumentException(method);
             };

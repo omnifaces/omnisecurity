@@ -61,6 +61,8 @@ public class TransactionIT extends OmniSecurityIT {
     @Test
     void readWithinTransactionWorks() {
         assertEquals("false", call("within", "getUser"));
+        assertEquals("SUCCESS", call("without", "loginUser"));
+        assertEquals("true", call("within", "getUser"));
     }
 
     @Test

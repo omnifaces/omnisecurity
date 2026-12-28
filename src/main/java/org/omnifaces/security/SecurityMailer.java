@@ -13,6 +13,7 @@
 package org.omnifaces.security;
 
 import java.net.URI;
+import java.util.Optional;
 
 /**
  * Mails a user. Must be a CDI bean, when the application lets OmniSecurity sign up users by
@@ -20,9 +21,9 @@ import java.net.URI;
  * verification links by {@link SecurityAuthenticator#sendEmailVerification(String)}, password reset links by
  * {@link SecurityAuthenticator#sendPasswordReset(String)}, or email change links by {@link SecurityAuthenticator#sendEmailChange(String, String)}. OmniSecurity
  * calls it in the background, on the default {@code ManagedExecutorService}, so the response time of the request does not tell whether an email is registered.
- * When it throws, OmniSecurity logs a warning, and the request does not notice. Only {@link #sendEmailChangeUndo(SecurityUser, String, URI)} is called on the
- * thread of the request, and stops the email change when it throws. The rest runs without request scope, so it must not need a {@code @RequestScoped} bean;
- * make it e.g. {@code @ApplicationScoped}.
+ * When it throws, OmniSecurity logs a warning, and the request does not notice. Only {@link #sendEmailChangeNotice(SecurityUser, String, Optional)} is called
+ * on the thread of the request, and stops the email change when it throws. The rest runs without request scope, so it must not need a {@code @RequestScoped}
+ * bean; make it e.g. {@code @ApplicationScoped}.
  * <p>
  * An example implementation:
  *
@@ -58,13 +59,9 @@ import java.net.URI;
  *     }
  *
  *     &#64;Override
- *     public void sendEmailChangeNotice(User user, String newEmail) {
- *         mailService.send(user.getEmail(), "Your email is about to change", "Was this not you? Reset your password.");
- *     }
- *
- *     &#64;Override
- *     public void sendEmailChangeUndo(User user, String oldEmail, URI link) {
- *         mailService.send(oldEmail, "Your email is changed", "Was this not you? Undo it: " + link + " If the login then asks for a code, contact us.");
+ *     public void sendEmailChangeNotice(User user, String oldEmail, Optional&lt;URI&gt; undoLink) {
+ *         var advice = undoLink.map(link -&gt; "Undo it: " + link + " If the login then asks for a code, contact us.").orElse("Contact us.");
+ *         mailService.send(oldEmail, "Your email is changed", "Was this not you? " + advice);
  *     }
  *
  *     &#64;Override
@@ -109,7 +106,7 @@ public interface SecurityMailer<U extends SecurityUser> {
     /**
      * Mails the given email change link to the given new email, and not to the {@link SecurityUser#getEmail()} of the given user. The default throws
      * {@link UnsupportedOperationException}: an application which uses {@link SecurityAuthenticator#sendEmailChange(String, String)} must override it and
-     * {@link #sendEmailChangeNotice(SecurityUser, String)}.
+     * {@link #sendEmailChangeNotice(SecurityUser, String, Optional)}.
      *
      * @param user The user, who still has the current email.
      * @param newEmail The new email, which the link is for.
@@ -120,32 +117,22 @@ public interface SecurityMailer<U extends SecurityUser> {
     }
 
     /**
-     * Mails a notice to the current {@link SecurityUser#getEmail()} of the given user, that a change of the email is asked, so that the user can stop a change
-     * by somebody else: a password reset ends the link. OmniSecurity calls it before {@link #sendEmailChange(SecurityUser, String, URI)}; when it throws, no
-     * link goes out. It also calls it when no link goes out, because another user has the new email, or the password or email of the user changed meanwhile, so
-     * let the text not promise that the change follows. The default throws {@link UnsupportedOperationException}.
-     *
-     * @param user The user, whose {@link SecurityUser#getEmail()} the notice is for.
-     * @param newEmail The new email.
-     */
-    default void sendEmailChangeNotice(U user, String newEmail) {
-        throw new UnsupportedOperationException("Please implement SecurityMailer#sendEmailChangeNotice so that we can send email change notice.");
-    }
-
-    /**
-     * Mails the given link, which undoes an email change, to the given old email. OmniSecurity calls it right before it stores the new email, on the thread
-     * which calls {@link SecurityAuthenticator#changeEmail(String)}, and not in the background: when it throws, the email does not change. So when the
-     * application queues its mails, a mail which is lost there leaves the user without undo. Let the text tell whom to contact when the login asks for a code
-     * after the undo: whoever changed the email may have turned MFA on. The default throws {@link UnsupportedOperationException}: an application which uses
-     * {@link SecurityAuthenticator#sendEmailChange(String, String)} must override it and {@link #sendEmailChangeUndoNotice(SecurityUser, String)}, unless
-     * {@link SecurityConfig#emailChangeUndoGracePeriod()} is {@code 0}.
+     * Mails a notice to the given old email that the email of the given user changes, with the given link which undoes the change, if any. OmniSecurity calls
+     * it right before it stores the new email, on the thread which calls {@link SecurityAuthenticator#changeEmail(String)}, and not in the background: when it
+     * throws, the email does not change. So when the application queues its mails, a mail which is lost there leaves the user without notice and undo. The
+     * change can still fail after the notice, e.g. when another user gets the new email at that moment. Let the text tell whom to contact when the login asks
+     * for a code after the undo: whoever changed the email may have turned MFA on. The default throws {@link UnsupportedOperationException}: an application
+     * which uses {@link SecurityAuthenticator#sendEmailChange(String, String)} must override it, and also
+     * {@link #sendEmailChangeUndoNotice(SecurityUser, String)}, unless {@link SecurityConfig#emailChangeUndoGracePeriod()} is {@code 0}.
      *
      * @param user The user.
-     * @param oldEmail The old email, which the link is for.
-     * @param link The absolute link, which sets a new password and restores the old email once, within {@link SecurityConfig#emailChangeUndoGracePeriod()}.
+     * @param oldEmail The old email, which the notice is for.
+     * @param undoLink The absolute link, which sets a new password and restores the old email once, within {@link SecurityConfig#emailChangeUndoGracePeriod()};
+     * or empty when the change cannot be undone: when that period is {@code 0}, when the old email was never verified, and when the user changes back to an
+     * earlier email.
      */
-    default void sendEmailChangeUndo(U user, String oldEmail, URI link) {
-        throw new UnsupportedOperationException("Please implement SecurityMailer#sendEmailChangeUndo so that we can send link which undoes email change.");
+    default void sendEmailChangeNotice(U user, String oldEmail, Optional<URI> undoLink) {
+        throw new UnsupportedOperationException("Please implement SecurityMailer#sendEmailChangeNotice so that we can send email change notice.");
     }
 
     /**

@@ -47,18 +47,21 @@ record EmailChanges(SecurityUserStore<SecurityUser> userStore, SecurityTokenStor
     private static final Logger logger = Logger.getLogger(EmailChanges.class.getName());
 
     /**
-     * How a change can be undone.
+     * How the old email is told about a change.
      *
-     * @param maxAge How long.
-     * @param mailer What mails the link to the old email.
+     * @param undoMaxAge How long the old email can undo the change, or empty for no undo and no limit.
+     * @param mailer What mails the notice to the old email.
      */
-    record Undo(Duration maxAge, Mailer mailer) {
+    record Notice(Optional<Duration> undoMaxAge, Mailer mailer) {
     }
 
     @FunctionalInterface
     interface Mailer {
 
-        void mail(SecurityUser user, String oldEmail, String token);
+        /**
+         * Mails the notice, with the token of the link which undoes the change, or {@code null} when it cannot be undone.
+         */
+        void mail(SecurityUser user, String oldEmail, String undoToken);
 
     }
 
@@ -93,33 +96,38 @@ record EmailChanges(SecurityUserStore<SecurityUser> userStore, SecurityTokenStor
     }
 
     /**
-     * Changes the email of the given user to the given normalized one. A change back to the old email is free, and ends the undo and the limit of the earlier
-     * change. Any other change of a verified email is mailed to that email with a link which undoes it, before the email changes: when that fails, the
-     * exception propagates, and the email stays. An email which was never verified gets no such link, because it may be of somebody else.
+     * Changes the email of the given user to the given normalized one. The current email gets a notice before the email changes: when that fails, the exception
+     * propagates, and the email stays. A change back to the old email is free, and ends the undo and the limit of the earlier change. The notice of any other
+     * change of a verified email has a link which undoes it. An email which was never verified gets no such link, because it may be of somebody else.
      *
      * @param user The user.
      * @param newEmail The new email.
-     * @param undo How the change can be undone, or empty for no undo and no limit.
+     * @param notice How the current email is told about it.
      * @return Whether the email is changed; {@code false} when it is in use, the user changed the email within the grace period, or has another one by now.
      */
-    boolean change(SecurityUser user, String newEmail, Optional<Undo> undo) {
+    boolean change(SecurityUser user, String newEmail, Notice notice) {
         if (isInUse(user, newEmail)) {
             return false;
         }
 
         if (isReservedFor(user, newEmail)) {
-            return changeBack(user, newEmail);
+            return changeBack(user, newEmail, notice);
         }
 
-        if (undo.isEmpty() || !user.isEmailVerified()) {
-            return userStore.updateEmail(user, newEmail);
+        if (notice.undoMaxAge().isEmpty() || !user.isEmailVerified()) {
+            return changeWithoutUndo(user, newEmail, notice);
         }
 
-        return !isLimited(user) && changeWithUndo(user, newEmail, undo.get());
+        return !isLimited(user) && changeWithUndo(user, newEmail, notice.undoMaxAge().get(), notice.mailer());
     }
 
-    private boolean changeBack(SecurityUser user, String oldEmail) {
-        if (!userStore.updateEmail(user, oldEmail)) {
+    private boolean changeWithoutUndo(SecurityUser user, String newEmail, Notice notice) {
+        notice.mailer().mail(user, user.getEmail(), null);
+        return userStore.updateEmail(user, newEmail);
+    }
+
+    private boolean changeBack(SecurityUser user, String oldEmail, Notice notice) {
+        if (!changeWithoutUndo(user, oldEmail, notice)) {
             return false;
         }
 
@@ -127,9 +135,9 @@ record EmailChanges(SecurityUserStore<SecurityUser> userStore, SecurityTokenStor
         return true;
     }
 
-    private boolean changeWithUndo(SecurityUser user, String newEmail, Undo undo) {
+    private boolean changeWithUndo(SecurityUser user, String newEmail, Duration maxAge, Mailer mailer) {
         var oldEmail = user.getEmail();
-        var expires = Instant.now().plus(undo.maxAge());
+        var expires = Instant.now().plus(maxAge);
         var token = Tokens.generateFor(newEmail);
         tokenStore.deleteStale(user, null);
 
@@ -141,7 +149,7 @@ record EmailChanges(SecurityUserStore<SecurityUser> userStore, SecurityTokenStor
             reserve(user, emailHash(oldEmail), expires);
             reserve(user, mailboxHash(oldEmail), expires);
             tokenStore.persist(user, Tokens.hash(token), SecurityTokenType.EMAIL_CHANGE_UNDO, expires, oldEmail);
-            undo.mailer().mail(user, oldEmail, token);
+            mailer.mail(user, oldEmail, token);
 
             if (userStore.updateEmail(user, newEmail)) {
                 return true;

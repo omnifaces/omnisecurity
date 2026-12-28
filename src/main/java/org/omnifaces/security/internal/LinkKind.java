@@ -128,7 +128,7 @@ public enum LinkKind {
 
         @Override
         boolean onVerify(Use use, SecurityToken<SecurityUser> token) {
-            return use.emailChanges().change(token.getUser(), token.getEmail(), use.undo().get());
+            return use.emailChanges().change(token.getUser(), token.getEmail(), use.notice().get());
         }
 
         @Override
@@ -172,7 +172,7 @@ public enum LinkKind {
 
         @Override
         void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link, String email) {
-            mailer.sendEmailChangeUndo(user, email, link);
+            mailer.sendEmailChangeNotice(user, email, Optional.ofNullable(link));
         }
 
     };
@@ -186,11 +186,11 @@ public enum LinkKind {
      * @param passwordHash The hash of the new password, for {@link LinkKind#PASSWORD_RESET} and {@link LinkKind#EMAIL_CHANGE_UNDO}.
      * @param unblockPassword What unblocks the password of a user, see {@link LoginFailures#reset}.
      * @param unlinkProviders What unlinks every login by a provider from a user.
-     * @param undo How an email change can be undone, for {@link LinkKind#EMAIL_CHANGE}.
+     * @param notice How the old email is told about an email change, for {@link LinkKind#EMAIL_CHANGE}.
      */
     record Use(
         SecurityUserStore<SecurityUser> userStore, SecurityTokenStore<SecurityUser> tokenStore, Supplier<String> passwordHash,
-        Consumer<SecurityUser> unblockPassword, Consumer<SecurityUser> unlinkProviders, Supplier<Optional<EmailChanges.Undo>> undo
+        Consumer<SecurityUser> unblockPassword, Consumer<SecurityUser> unlinkProviders, Supplier<EmailChanges.Notice> notice
     ) {
 
         EmailChanges emailChanges() {
@@ -300,8 +300,8 @@ public enum LinkKind {
     abstract boolean onVerify(Use use, SecurityToken<SecurityUser> token);
 
     /**
-     * Mails the given link of this kind to the given user by the given mailer. The email is the one which is stored with its token, when it
-     * {@link #hasEmail()}, else {@code null}.
+     * Mails the given link of this kind to the given user by the given mailer. Only that of {@link #EMAIL_CHANGE_UNDO} may be {@code null}: the old email then
+     * gets a notice without link. The email is the one which is stored with its token, when it {@link #hasEmail()}, else {@code null}.
      */
     abstract void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link, String email);
 

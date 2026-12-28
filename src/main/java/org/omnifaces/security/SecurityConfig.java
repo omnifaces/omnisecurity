@@ -418,9 +418,8 @@ public @interface SecurityConfig {
      * {@link #loginRateLimit()}, so that the sending of links cannot block the password login of the user, nor the other way round. It counts by the given
      * email, and in the background also by the email of the user it finds, where it sends nothing more once over the limit, without telling. Unknown emails
      * count as well; only a well-formed email gets a counter. A {@code +tag} does not count, as with {@link #loginRateLimit()}. An email change counts by the
-     * new email, and its notice by the current one with a counter of its own. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the
-     * {@code send...} methods of {@link SecurityAuthenticator} and {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} return
-     * {@code false}.
+     * new email, and by the current one with a counter of its own. The {@code security} bean shows the {@link #tooManyAttemptsMessage()}; the {@code send...}
+     * methods of {@link SecurityAuthenticator} and {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} return {@code false}.
      * <p>
      * A {@code #{...}} value is evaluated on every use, on the thread which calls the {@code send...} method or
      * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}; any other only once when the application starts.

@@ -159,15 +159,15 @@ public class RateLimits {
     }
 
     /**
-     * Counts the sending of an email change link to the given new email, and of its notice to the given current email, in the current request, and returns
-     * whether the given limit lets both through. The notice has a counter of its own, so that whoever asks for other links to the current email cannot stop its
-     * user from changing it.
+     * Counts the sending of an email change link to the given new email, asked by the user with the given current email, in the current request, and returns
+     * whether the given limit lets it through for both. The current email has a counter of its own for this, so that whoever asks for other links to it cannot
+     * stop its user from changing it.
      *
      * @param request The request of the logged-in user.
      * @param limit The {@link SecurityConfig#linkRateLimit()}.
      * @param email The current email.
      * @param newEmail The new email.
-     * @return Whether the given limit lets both through.
+     * @return Whether the given limit lets it through for both.
      * @throws AmbiguousResolutionException When the application has more than one {@link SecurityRateLimiter}.
      */
     boolean allowsEmailChange(HttpServletRequest request, Optional<SecuritySettings.RateLimit> limit, String email, String newEmail) {

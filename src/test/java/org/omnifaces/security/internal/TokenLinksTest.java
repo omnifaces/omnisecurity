@@ -561,7 +561,8 @@ class TokenLinksTest {
             if (failingUnblock) {
                 throw new IllegalStateException("unblockPassword");
             }
-        }, unlinked -> calls.add("unlinkProviders"), Optional::empty);
+        }, unlinked -> calls.add("unlinkProviders"), () -> new EmailChanges.Notice(Optional.empty(), (user, oldEmail, undoToken) -> {
+        }));
     }
 
     @SuppressWarnings("unchecked")

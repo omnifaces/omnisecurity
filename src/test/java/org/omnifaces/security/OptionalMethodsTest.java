@@ -180,8 +180,7 @@ class OptionalMethodsTest {
         var link = URI.create("https://example.com");
         assertUnsupported("SecurityMailer#sendMagicLink", () -> mailer.sendMagicLink(user, link));
         assertUnsupported("SecurityMailer#sendEmailChange ", () -> mailer.sendEmailChange(user, "new@example.com", link));
-        assertUnsupported("SecurityMailer#sendEmailChangeNotice", () -> mailer.sendEmailChangeNotice(user, "new@example.com"));
-        assertUnsupported("SecurityMailer#sendEmailChangeUndo ", () -> mailer.sendEmailChangeUndo(user, "old@example.com", link));
+        assertUnsupported("SecurityMailer#sendEmailChangeNotice", () -> mailer.sendEmailChangeNotice(user, "old@example.com", Optional.of(link)));
         assertUnsupported("SecurityMailer#sendEmailChangeUndoNotice", () -> mailer.sendEmailChangeUndoNotice(user, "new@example.com"));
         assertUnsupported("SecurityUserStore#updateEmail", () -> new UserStore().updateEmail(user, "new@example.com"));
         SecurityToken<User> token = new Token(user, Instant.EPOCH);

@@ -839,21 +839,25 @@ public final class SecuritySettings {
     }
 
     /**
-     * Checks that an application with an {@link SecurityConfig#emailChangePage()} has an {@link SecurityConfig#emailChangeUndoPage()} as well, unless the
+     * Checks that an application with an {@link SecurityConfig#emailChangePage()} has a valid {@link SecurityConfig#emailChangeUndoPage()} as well, unless the
      * {@link SecurityConfig#emailChangeUndoGracePeriod()} is {@code 0}: then it may not have one.
      *
-     * @throws IllegalStateException When it does not.
+     * @throws IllegalStateException When it does not, or when the grace period is invalid.
      */
     void requireEmailChangeUndo() {
+        var hasUndo = getEmailChangeUndoGracePeriod().isPresent();
         var hasUndoPage = hasLinkPage(LinkKind.EMAIL_CHANGE_UNDO);
 
-        if (getEmailChangeUndoGracePeriod().isEmpty()) {
-            if (hasUndoPage) {
-                throw new IllegalStateException(NO_EMAIL_CHANGE_UNDO);
-            }
+        if (!hasUndo && hasUndoPage) {
+            throw new IllegalStateException(NO_EMAIL_CHANGE_UNDO);
         }
-        else if (!hasUndoPage && hasLinkPage(LinkKind.EMAIL_CHANGE)) {
+
+        if (hasUndo && !hasUndoPage && hasLinkPage(LinkKind.EMAIL_CHANGE)) {
             throw new IllegalStateException(MISSING_EMAIL_CHANGE_UNDO);
+        }
+
+        if (hasUndoPage) {
+            getLinkPageURI(LinkKind.EMAIL_CHANGE_UNDO);
         }
     }
 

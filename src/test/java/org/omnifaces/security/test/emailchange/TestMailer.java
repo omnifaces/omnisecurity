@@ -14,6 +14,7 @@ package org.omnifaces.security.test.emailchange;
 
 import java.net.URI;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -24,7 +25,8 @@ import org.omnifaces.security.test.app.User;
 @ApplicationScoped
 public class TestMailer implements SecurityMailer<User> {
 
-    static final String NOTICE = "notice:";
+    private static final String NOTICE = "notice:";
+    static final String NO_UNDO = NOTICE + "noundo";
     static final String UNDONE = NOTICE + "undone";
 
     private final Map<String, URI> links = new ConcurrentHashMap<>();
@@ -50,16 +52,11 @@ public class TestMailer implements SecurityMailer<User> {
     }
 
     /**
-     * Mails the new email as a URI, after {@link #NOTICE}.
+     * Mails the link, or {@link #NO_UNDO} without one.
      */
     @Override
-    public void sendEmailChangeNotice(User user, String newEmail) {
-        links.put(user.getEmail(), URI.create(NOTICE + newEmail));
-    }
-
-    @Override
-    public void sendEmailChangeUndo(User user, String oldEmail, URI link) {
-        links.put(oldEmail, link);
+    public void sendEmailChangeNotice(User user, String oldEmail, Optional<URI> undoLink) {
+        links.put(oldEmail, undoLink.orElseGet(() -> URI.create(NO_UNDO)));
     }
 
     @Override

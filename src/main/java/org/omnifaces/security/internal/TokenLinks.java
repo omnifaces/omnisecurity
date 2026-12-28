@@ -286,10 +286,9 @@ public class TokenLinks {
     }
 
     /**
-     * Mails a link to the given new email, by which the given user changes its email to that one, and a notice to its current email, in the background as
-     * {@link #send(LinkKind, String)} does. The notice goes first, so that no link goes out without it. When another user has the new email, or the password or
-     * email of the user changed meanwhile, only the notice goes out, so the outcome does not tell that the email is registered. The token is stored before the
-     * mails go out, so that a password reset meanwhile deletes it.
+     * Mails a link to the given new email, by which the given user changes its email to that one, in the background as {@link #send(LinkKind, String)} does.
+     * When another user has the new email, or the password or email of the user changed meanwhile, no link goes out, and the outcome does not tell so. The
+     * token is stored before the mail goes out, so that a password reset meanwhile deletes it.
      *
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
@@ -307,11 +306,10 @@ public class TokenLinks {
             return false;
         }
 
-        mail(mailer -> {
-            var link = createChange(settings, tokenStore, user, newEmail);
-            mailer.get().sendEmailChangeNotice(user, newEmail);
-            link.ifPresent(created -> kind.mail(mailer.get(), created.user(), created.uri(), created.email()));
-        });
+        mail(
+            mailer -> createChange(settings, tokenStore, user, newEmail)
+                .ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri(), link.email()))
+        );
         return true;
     }
 
@@ -446,7 +444,7 @@ public class TokenLinks {
                     new LinkKind.Use(
                         userStores.get(), tokenStore, () -> passwordHashing.hash(password),
                         user -> LoginFailures.reset(userStores.get(), SecuritySettings.current(), user),
-                        externalLogins::unlinkAll, this::undo
+                        externalLogins::unlinkAll, this::notice
                     ), kind, token
                 )
             );
@@ -454,23 +452,23 @@ public class TokenLinks {
     }
 
     /**
-     * Returns how an email change can be undone, by the settings of the application of the current thread. The link is mailed on the current thread, so that a
-     * failure stops the change.
+     * Returns how the old email is told about an email change, by the settings of the application of the current thread. The notice is mailed on the current
+     * thread, so that a failure stops the change.
      */
-    private Optional<EmailChanges.Undo> undo() {
+    private EmailChanges.Notice notice() {
         var settings = SecuritySettings.current();
-        return settings.getEmailChangeUndoGracePeriod().map(maxAge -> {
-            var prefix = settings.getLinkPrefix(LinkKind.EMAIL_CHANGE_UNDO);
-            return new EmailChanges.Undo(maxAge, (user, oldEmail, token) -> {
-                var mailer = mailer();
+        var undoMaxAge = settings.getEmailChangeUndoGracePeriod();
+        var undoPrefix = undoMaxAge.map(maxAge -> settings.getLinkPrefix(LinkKind.EMAIL_CHANGE_UNDO));
+        return new EmailChanges.Notice(undoMaxAge, (user, oldEmail, undoToken) -> {
+            var undoLink = undoToken == null ? null : URI.create(undoPrefix.orElseThrow() + undoToken);
+            var mailer = mailer();
 
-                try {
-                    LinkKind.EMAIL_CHANGE_UNDO.mail(mailer.get(), user, URI.create(prefix + token), oldEmail);
-                }
-                finally {
-                    release(mailer);
-                }
-            });
+            try {
+                LinkKind.EMAIL_CHANGE_UNDO.mail(mailer.get(), user, undoLink, oldEmail);
+            }
+            finally {
+                release(mailer);
+            }
         });
     }
 

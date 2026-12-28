@@ -60,7 +60,7 @@ class EmailChangeTest {
     private static final String OTHER_EMAIL = "bob@example.com";
     private static final String HASH = "hash";
     private static final String NEW_HASH = "new hash";
-    private static final String NOTICE = "notice " + NEW_EMAIL;
+    private static final String NOTICE = "notice " + EMAIL;
     private static final String LINK = "link " + NEW_EMAIL;
     private static final String UNDO = "undo " + EMAIL;
     private static final String PASSWORD = "new password";
@@ -72,6 +72,22 @@ class EmailChangeTest {
 
     @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/user/email", emailChangeUndoGracePeriod = "0")
     private static final class NoGracePeriod {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/user/email")
+    private static final class NoUndoPage {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/user/email", emailChangeUndoPage = "/undo", emailChangeUndoGracePeriod = "0")
+    private static final class UndoPageWithoutGracePeriod {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/user/email", emailChangeUndoPage = "/undo", emailChangeUndoGracePeriod = "PT1H")
+    private static final class InvalidGracePeriod {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/user/email", emailChangeUndoPage = "undo")
+    private static final class InvalidUndoPage {
     }
 
     private record User(String getCallerUniqueId, String getEmail, String getPasswordHash, boolean isEmailVerified) implements SecurityUser {
@@ -94,6 +110,7 @@ class EmailChangeTest {
     private String token;
     private String undoToken;
     private boolean unlinked;
+    private boolean refusesUpdate;
     private Runnable queued = () -> {
     };
     private Runnable onNotice = () -> {
@@ -102,7 +119,7 @@ class EmailChangeTest {
     };
     private Runnable onPasswordUpdate = () -> {
     };
-    private Runnable onUndoMail = () -> {
+    private Runnable onLink = () -> {
     };
     private Runnable onDeleteExpired = () -> {
     };
@@ -188,6 +205,11 @@ class EmailChangeTest {
             case "isEmailInUse" -> args[0].equals(inUse) || args[0].equals(user.getEmail());
             case "updateEmail" -> {
                 onUpdate.run();
+
+                if (refusesUpdate) {
+                    yield false;
+                }
+
                 user = new User(ID, (String) args[1], user.getPasswordHash(), true);
                 yield true;
             }
@@ -200,19 +222,17 @@ class EmailChangeTest {
         });
         SecurityMailer<SecurityUser> mailer = stub(SecurityMailer.class, (method, args) -> {
             switch (method) {
-                case "sendEmailChangeNotice" -> {
-                    mails.add("notice " + args[1]);
-                    onNotice.run();
-                }
                 case "sendEmailChange" -> {
                     mails.add("link " + args[1]);
                     token = tokenOf(args[2]);
+                    onLink.run();
                 }
-                case "sendEmailChangeUndo" -> {
+                case "sendEmailChangeNotice" -> {
                     assertEquals(args[1], user.getEmail());
-                    mails.add("undo " + args[1]);
-                    undoToken = tokenOf(args[2]);
-                    onUndoMail.run();
+                    var undoLink = (Optional<?>) args[2];
+                    mails.add((undoLink.isPresent() ? "undo " : "notice ") + args[1]);
+                    undoToken = undoLink.map(EmailChangeTest::tokenOf).orElse(undoToken);
+                    onNotice.run();
                 }
                 case "sendEmailChangeUndoNotice" -> mails.add("undone " + args[1]);
                 default -> throw new UnsupportedOperationException(method);
@@ -285,22 +305,28 @@ class EmailChangeTest {
     }
 
     @Test
-    void noticeGoesOutBeforeLink() {
+    void oldEmailGetsOneNoticeWithUndoOnceLinkIsUsed() {
         assertTrue(send(NEW_EMAIL));
-        assertEquals(List.of(NOTICE, LINK), mails);
+        assertEquals(List.of(LINK), mails);
         assertTrue(use());
-        assertEquals(List.of(NOTICE, LINK, UNDO), mails);
+        assertEquals(List.of(LINK, UNDO), mails);
         assertEquals(NEW_EMAIL, user.getEmail());
     }
 
     @Test
-    void failingNoticeStopsLink() {
+    void failingNoticeWithoutUndoLeavesEmailAndLinkUsable() {
+        settings.unregister();
+        inject(NoGracePeriod.class);
+        send(NEW_EMAIL);
         onNotice = () -> {
-            throw new UnsupportedOperationException("SecurityMailer#sendEmailChangeNotice");
+            throw new UnsupportedOperationException();
         };
-        var warnings = RecordedLog.of(TokenLinks.class, () -> assertTrue(send(NEW_EMAIL)));
-        assertEquals(List.of(NOTICE), mails);
-        assertTrue(warnings.get(0).contains("SecurityMailer#sendEmailChangeNotice"), warnings::toString);
+        assertThrows(UnsupportedOperationException.class, this::use);
+        assertEquals(EMAIL, user.getEmail());
+        onNotice = () -> {
+        };
+        assertTrue(use());
+        assertEquals(NEW_EMAIL, user.getEmail());
     }
 
     @Test
@@ -308,7 +334,7 @@ class EmailChangeTest {
         send(NEW_EMAIL);
         mails.clear();
         assertTrue(send(OTHER_EMAIL));
-        assertEquals(List.of("notice " + OTHER_EMAIL), mails);
+        assertEquals(List.of(), mails);
         assertTrue(tokens.isEmpty());
     }
 
@@ -316,13 +342,13 @@ class EmailChangeTest {
     void resetBeforeLinkIsCreatedLeavesNoLink() {
         queued = this::reset;
         assertTrue(send(NEW_EMAIL));
-        assertEquals(List.of(NOTICE), mails);
+        assertEquals(List.of(), mails);
         assertTrue(tokens.isEmpty());
     }
 
     @Test
-    void resetDuringNoticeEndsLink() {
-        onNotice = this::reset;
+    void resetWhileLinkIsMailedEndsLink() {
+        onLink = this::reset;
         assertTrue(send(NEW_EMAIL));
         assertFalse(use());
         assertEquals(EMAIL, user.getEmail());
@@ -361,21 +387,21 @@ class EmailChangeTest {
         assertEquals(new User(ID, EMAIL, "hash of " + PASSWORD, true), user);
         assertTrue(unlinked);
         assertTrue(tokens.isEmpty(), tokens::toString);
-        assertEquals(List.of(NOTICE, LINK, UNDO, "undone " + NEW_EMAIL), mails);
+        assertEquals(List.of(LINK, UNDO, "undone " + NEW_EMAIL), mails);
         assertFalse(undo());
     }
 
     @Test
-    void failingUndoMailLeavesEmailAndLinkUsable() {
+    void failingNoticeWithUndoLeavesEmailAndLinkUsable() {
         send(NEW_EMAIL);
-        onUndoMail = () -> {
+        onNotice = () -> {
             throw new UnsupportedOperationException();
         };
         assertThrows(UnsupportedOperationException.class, this::use);
         assertEquals(EMAIL, user.getEmail());
         assertEquals(Set.of(SecurityTokenType.EMAIL_CHANGE), types());
         assertTrue(links.allowsChange(user));
-        onUndoMail = () -> {
+        onNotice = () -> {
         };
         assertTrue(use());
         assertTrue(undo());
@@ -395,7 +421,7 @@ class EmailChangeTest {
     @Test
     void expiredReservationOfAnotherUserDoesNotStopChange() {
         var other = otherUser();
-        changes().change(new User(other.getCallerUniqueId(), EMAIL, HASH, true), NEW_EMAIL, Optional.of(new EmailChanges.Undo(Duration.ofDays(-1), noMail())));
+        changes().change(new User(other.getCallerUniqueId(), EMAIL, HASH, true), NEW_EMAIL, noticeWithUndo(Duration.ofDays(-1)));
         user = new User(ID, EMAIL, HASH, true);
         change();
         assertEquals(NEW_EMAIL, user.getEmail());
@@ -408,23 +434,62 @@ class EmailChangeTest {
         assertFalse(links.allowsChange(user));
         assertFalse(links.allowsChange(REQUEST, user, OTHER_EMAIL));
         assertTrue(links.allowsChange(REQUEST, user, EMAIL));
-        assertFalse(changes().change(user, "third@example.com", Optional.of(new EmailChanges.Undo(Duration.ofDays(1), noMail()))));
+        assertFalse(changes().change(user, "third@example.com", noticeWithUndo(Duration.ofDays(1))));
         mails.clear();
         send(EMAIL);
         assertTrue(use());
         assertEquals(EMAIL, user.getEmail());
-        assertEquals(List.of("notice " + EMAIL, "link " + EMAIL), mails);
+        assertEquals(List.of("link " + EMAIL, "notice " + NEW_EMAIL), mails);
         assertTrue(tokens.isEmpty(), tokens::toString);
         assertFalse(undo());
     }
 
     @Test
+    void failingChangeBackKeepsUndoAndLimit() {
+        change();
+        send(EMAIL);
+        onNotice = () -> {
+            throw new IllegalStateException();
+        };
+        assertThrows(IllegalStateException.class, this::use);
+        assertUndoAndLimitAreKept();
+        onNotice = () -> {
+        };
+        refusesUpdate = true;
+        assertFalse(use());
+        assertUndoAndLimitAreKept();
+        refusesUpdate = false;
+        assertTrue(undo());
+        assertEquals(EMAIL, user.getEmail());
+    }
+
+    private void assertUndoAndLimitAreKept() {
+        assertEquals(NEW_EMAIL, user.getEmail());
+        assertFalse(links.allowsChange(user));
+        assertEquals(Optional.of(EMAIL), links.findOldEmail(undoToken));
+    }
+
+    @Test
+    void invalidUndoFailsBeforeLinkIsSent() {
+        Stream.of(InvalidGracePeriod.class, InvalidUndoPage.class, NoUndoPage.class, UndoPageWithoutGracePeriod.class).forEach(config -> {
+            settings.unregister();
+            inject(config);
+            assertThrows(IllegalStateException.class, () -> links.requireSendable(LinkKind.EMAIL_CHANGE), config::getSimpleName);
+        });
+        Stream.of(Config.class, NoGracePeriod.class).forEach(config -> {
+            settings.unregister();
+            inject(config);
+            links.requireSendable(LinkKind.EMAIL_CHANGE);
+        });
+    }
+
+    @Test
     void changeDuringAnotherOneLoses() {
         send(NEW_EMAIL);
-        onUndoMail = () -> {
-            onUndoMail = () -> {
+        onNotice = () -> {
+            onNotice = () -> {
             };
-            assertFalse(changes().change(user, "third@example.com", Optional.of(new EmailChanges.Undo(Duration.ofDays(1), noMail()))));
+            assertFalse(changes().change(user, "third@example.com", noticeWithUndo(Duration.ofDays(1))));
         };
         assertTrue(use());
         assertEquals(1, tokens.values().stream().filter(stored -> stored.type() == SecurityTokenType.EMAIL_CHANGE_UNDO).count());
@@ -437,7 +502,7 @@ class EmailChangeTest {
         onDeleteExpired = () -> {
             onDeleteExpired = () -> {
             };
-            assertTrue(changes().change(user, "third@example.com", Optional.of(new EmailChanges.Undo(Duration.ofDays(1), noMail()))));
+            assertTrue(changes().change(user, "third@example.com", noticeWithUndo(Duration.ofDays(1))));
         };
         assertFalse(use());
         assertEquals("third@example.com", user.getEmail());
@@ -473,16 +538,16 @@ class EmailChangeTest {
     void usersOfSameMailboxEachKeepTheirOldEmail() {
         var first = new User("2", "alice+one@example.com", HASH, true);
         var second = new User("3", "alice+two@example.com", HASH, true);
-        var undo = Optional.of(new EmailChanges.Undo(Duration.ofDays(1), noMail()));
-        assertTrue(changes().change(first, "first@example.com", undo));
-        assertTrue(changes().change(second, "second@example.com", undo));
+        var notice = noticeWithUndo(Duration.ofDays(1));
+        assertTrue(changes().change(first, "first@example.com", notice));
+        assertTrue(changes().change(second, "second@example.com", notice));
         assertTrue(changes().isInUse(first, second.getEmail()));
         assertFalse(changes().isInUse(second, second.getEmail()));
         assertTrue(changes().isReservedFor(second, second.getEmail()));
         changes().forgetChangedBack(first);
         assertTrue(userStores.isEmailInUse(second.getEmail()));
         assertTrue(changes().isInUse(first, second.getEmail()));
-        assertTrue(changes().change(second, second.getEmail(), undo));
+        assertTrue(changes().change(second, second.getEmail(), notice));
         assertTrue(tokens.isEmpty(), tokens::toString);
     }
 
@@ -490,9 +555,9 @@ class EmailChangeTest {
     void laterChangeOfSameMailboxLeavesReservationOfFirst() {
         var first = new User("2", "alice+one@example.com", HASH, true);
         var second = new User("3", "alice+two@example.com", HASH, true);
-        var undo = Optional.of(new EmailChanges.Undo(Duration.ofDays(1), noMail()));
-        assertTrue(changes().change(first, "first@example.com", undo));
-        assertTrue(changes().change(second, "second@example.com", undo));
+        var notice = noticeWithUndo(Duration.ofDays(1));
+        assertTrue(changes().change(first, "first@example.com", notice));
+        assertTrue(changes().change(second, "second@example.com", notice));
         changes().forgetChangedBack(second);
         assertTrue(userStores.isEmailInUse("alice+three@example.com"));
         assertTrue(changes().isReservedFor(first, first.getEmail()));
@@ -549,7 +614,7 @@ class EmailChangeTest {
     void unverifiedEmailGetsNoUndoAndNoLimit() {
         user = new User(ID, EMAIL, HASH, false);
         change();
-        assertEquals(List.of(NOTICE, LINK), mails);
+        assertEquals(List.of(LINK, NOTICE), mails);
         assertTrue(tokens.isEmpty(), tokens::toString);
         assertTrue(links.allowsChange(user));
     }
@@ -559,7 +624,7 @@ class EmailChangeTest {
         settings.unregister();
         inject(NoGracePeriod.class);
         change();
-        assertEquals(List.of(NOTICE, LINK), mails);
+        assertEquals(List.of(LINK, NOTICE), mails);
         assertTrue(tokens.isEmpty(), tokens::toString);
         assertTrue(links.allowsChange(user));
     }
@@ -617,9 +682,9 @@ class EmailChangeTest {
         return ((URI) link).getQuery().substring("token=".length());
     }
 
-    private static EmailChanges.Mailer noMail() {
-        return (user, oldEmail, token) -> {
-        };
+    private static EmailChanges.Notice noticeWithUndo(Duration maxAge) {
+        return new EmailChanges.Notice(Optional.of(maxAge), (user, oldEmail, undoToken) -> {
+        });
     }
 
     private static User otherUser() {

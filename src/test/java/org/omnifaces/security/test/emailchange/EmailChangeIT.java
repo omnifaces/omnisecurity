@@ -41,6 +41,8 @@ public class EmailChangeIT extends OmniSecurityIT {
 
     private static final String CHANGE_PAGE = TestConfig.EMAIL_CHANGE_PAGE.substring(1) + "?" + TOKEN_PARAMETER;
     private static final String REQUEST_PAGE = "user/request.xhtml";
+    private static final String ACCOUNT_PAGE = "user/account.xhtml";
+    private static final String CODE_FIELD = "id=\"form:code\"";
     private static final String WHOAMI = "user/whoami";
     private static final String TRUE = "true";
     private static final String FALSE = "false";
@@ -82,10 +84,10 @@ public class EmailChangeIT extends OmniSecurityIT {
     }
 
     @Test
-    void currentEmailGetsNoticeWithNewEmail() {
+    void currentEmailGetsNoMailUntilLinkIsUsed() {
         var email = createAndLogIn();
-        request(PASSWORD, "new-" + email);
-        assertEquals(TestMailer.NOTICE + "new-" + email, awaitMail(email));
+        requestToken(email);
+        assertEquals("", awaitNoMail(email));
     }
 
     @Test
@@ -114,13 +116,13 @@ public class EmailChangeIT extends OmniSecurityIT {
     }
 
     @Test
-    void emailInUseGivesSameAnswerAndMailsOnlyNotice() {
+    void emailInUseGivesSameAnswerAndMailsNothing() {
         var other = createAndLogIn();
         newBrowser();
         var email = createAndLogIn();
         assertEquals(TRUE, request(PASSWORD, other));
-        assertEquals(TestMailer.NOTICE + other, awaitMail(email));
         assertEquals("", awaitNoMail(other));
+        assertEquals("", awaitNoMail(email));
     }
 
     @Test
@@ -159,9 +161,7 @@ public class EmailChangeIT extends OmniSecurityIT {
         newBrowser();
         var email = createAndLogIn();
         var token = requestToken(email);
-        assertEquals(TestMailer.NOTICE + "new-" + email, awaitMail(email));
         request(PASSWORD, other);
-        assertEquals(TestMailer.NOTICE + other, awaitMail(email));
         assertEquals("", awaitNoMail(other));
         assertEquals(FALSE, change(token));
     }
@@ -178,7 +178,6 @@ public class EmailChangeIT extends OmniSecurityIT {
     void passwordResetEndsLink() {
         var email = createAndLogIn();
         var token = requestToken(email);
-        assertEquals(TestMailer.NOTICE + "new-" + email, awaitMail(email));
         post("sendreset", Map.of("email", email));
         assertEquals(TRUE, post("reset", Map.of("token", tokenOf(awaitMail(email)), "password", PASSWORD)).body());
         assertEquals(AuthenticationStatus.SUCCESS.name(), login(email));
@@ -272,6 +271,28 @@ public class EmailChangeIT extends OmniSecurityIT {
     }
 
     @Test
+    void accountPageAsksCodeOnlyWithMfaAndHidesFormAfterChange() {
+        var email = createAndLogIn();
+        assertFalse(get(ACCOUNT_PAGE).body().contains(CODE_FIELD));
+        var app = new AuthenticatorApp(post("setup", Map.of()).body());
+        assertEquals(TRUE, post("enable", Map.of("password", PASSWORD, "code", app.nextCode())).body());
+        assertTrue(get(ACCOUNT_PAGE).body().contains(CODE_FIELD));
+        var fields = Map.of("password", PASSWORD, "newEmail", "new-" + email, "code", app.nextCode());
+        var update = updateOf(submitAjax(ACCOUNT_PAGE, fields, "send", "messages"), "messages");
+        assertTrue(update.contains(SENT_MESSAGE), update);
+        assertEquals(TRUE, change(tokenOf(awaitMail("new-" + email))));
+        assertFalse(get(ACCOUNT_PAGE).body().contains("<form"));
+    }
+
+    @Test
+    void accountPageChangesEmailWithoutMfa() {
+        var email = createAndLogIn();
+        var update = updateOf(submitAjax(ACCOUNT_PAGE, Map.of("password", PASSWORD, "newEmail", "new-" + email), "send", "messages"), "messages");
+        assertTrue(update.contains(SENT_MESSAGE), update);
+        assertEquals(TRUE, change(tokenOf(awaitMail("new-" + email))));
+    }
+
+    @Test
     void tooManyRequestsAreRefused() {
         var email = createAndLogIn();
 
@@ -341,8 +362,8 @@ public class EmailChangeIT extends OmniSecurityIT {
         assertTrue(body.contains("allowed: false"), body);
         assertEquals("", awaitNoMail("newer-" + email));
         assertEquals(TRUE, request(PASSWORD, email));
-        assertEquals(TestMailer.NOTICE + email, awaitMail("new-" + email));
         assertEquals(TRUE, change(tokenOf(awaitMail(email))));
+        assertEquals(TestMailer.NO_UNDO, awaitMail("new-" + email));
         assertEquals(email + " " + email, get(WHOAMI).body());
         assertEquals(FALSE, undo(undoToken));
         assertEquals(TRUE, post("allowed", Map.of()).body());
@@ -357,8 +378,8 @@ public class EmailChangeIT extends OmniSecurityIT {
         newBrowser();
         var other = createAndLogIn();
         assertEquals(TRUE, request(PASSWORD, email));
-        assertEquals(TestMailer.NOTICE + email, awaitMail(other));
         assertEquals("", awaitNoMail(email));
+        assertEquals("", awaitNoMail(other));
         assertEquals(TRUE, undo(undoToken));
     }
 

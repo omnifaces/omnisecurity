@@ -1173,7 +1173,7 @@ class CredentialChangeTest {
 
     private boolean resetByLink(Supplier<String> passwordHash) {
         return LinkKind.PASSWORD_RESET.onVerify(new LinkKind.Use(users, tokens, passwordHash, users::resetLoginFailures, user -> {
-        }, Optional::empty), new StoredToken(users.user, SecurityTokenType.PASSWORD_RESET, Instant.MAX));
+        }, () -> null), new StoredToken(users.user, SecurityTokenType.PASSWORD_RESET, Instant.MAX));
     }
 
     /**

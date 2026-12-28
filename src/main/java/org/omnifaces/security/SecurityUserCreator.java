@@ -20,17 +20,17 @@ package org.omnifaces.security;
 public interface SecurityUserCreator {
 
     /**
-     * Stores a new user with the given email, not verified yet, and the given password hash. It must have committed when it returns: the link is made in
-     * another thread. When another request stored the same email meanwhile, let the unique constraint of the database throw.
+     * Stores a new user with the given normalized email, not verified yet, and the given password hash. It must have committed when it returns: the link is
+     * made in another thread. When another request stored the same email meanwhile, let the unique constraint of the database throw.
      * <p>
      * It is called only for an email which is not in use by {@link SecurityUserStore#isEmailInUse(String)}, so a failure by any other field, e.g. a name which
      * is too long, tells that the email is not registered. Validate those fields before the sign-up.
      *
-     * @param email The email, normalized by {@link SecurityUserStore#normalizeEmail(String)}. Store it as is. When
+     * @param normalizedEmail The email, normalized by {@link SecurityUserStore#normalizeEmail(String)}. Store it as is. When
      * {@link SecurityUserStore#findByEmail(String)} normalizes further, e.g. drops a {@code +tag}, store that form too, in a unique column of its own.
      * @param passwordHash The password hash. Store it as is.
      * @return Whether the user is stored; {@code false} when the application refuses the email, e.g. because of its domain. No mail is sent then.
      */
-    boolean create(String email, String passwordHash);
+    boolean create(String normalizedEmail, String passwordHash);
 
 }

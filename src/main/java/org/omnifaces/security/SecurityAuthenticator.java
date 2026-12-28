@@ -60,9 +60,10 @@ import org.omnifaces.security.internal.UserStores;
  * {@link #forgetRememberMe(SecurityUser)} and {@link #revokeLogins(SecurityUser)} need no request. Faces pages use the {@code security} bean instead, see
  * {@link SecurityFacade}.
  * <p>
- * Do not call it within a transaction of the application: the stores must commit by themselves. A method which signs up, logs in, sends a link or changes a
- * user, except {@link #forgetRememberMe(SecurityUser)}, throws {@link IllegalStateException} within a Jakarta transaction when the Faces project stage is
- * {@code Development}, by its context parameter in {@code web.xml}, and logs a warning in any other stage.
+ * Do not call a method which signs up, logs in, sends a link or changes a user within a transaction of the application: the stores must commit by themselves. A
+ * method which only reads, such as {@link #getUser()}, is fine there. Any of the former, except {@link #forgetRememberMe(SecurityUser)}, throws
+ * {@link IllegalStateException} within a Jakarta transaction when the Faces project stage is {@code Development}, by its context parameter in {@code web.xml},
+ * and logs a warning in any other stage.
  */
 @ApplicationScoped
 public class SecurityAuthenticator {
@@ -514,19 +515,19 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Mails a link to the given new email, by which the logged-in user changes its email to that one, and a notice to the current email, when the given current
-     * password matches. The email changes only once the link is used by {@link #changeEmail(String)}, so it is verified from the start, and until then the user
-     * logs in by the current one. It mails by the {@link SecurityMailer} of the application, which must implement
-     * {@link SecurityMailer#sendEmailChange(SecurityUser, String, URI)} and {@link SecurityMailer#sendEmailChangeNotice(SecurityUser, String)}, and stores the
-     * token by the {@link SecurityTokenStore} of the application, in the background as {@link #sendMagicLink(String)} does. The link is the configured
-     * {@link SecurityConfig#baseURL()}, {@link SecurityConfig#emailChangePage()} and the token as request parameter {@link SecurityConfig#tokenParameter()}. It
-     * works once, within {@link SecurityConfig#emailChangeMaxAge()}. The new email is stored with the token, not in the link, so
+     * Mails a link to the given new email, by which the logged-in user changes its email to that one, when the given current password matches. The email
+     * changes only once the link is used by {@link #changeEmail(String)}, so it is verified from the start, and until then the user logs in by the current one.
+     * It mails by the {@link SecurityMailer} of the application, which must implement {@link SecurityMailer#sendEmailChange(SecurityUser, String, URI)} and
+     * {@link SecurityMailer#sendEmailChangeNotice(SecurityUser, String, Optional)}, and stores the token by the {@link SecurityTokenStore} of the application,
+     * in the background as {@link #sendMagicLink(String)} does. The link is the configured {@link SecurityConfig#baseURL()},
+     * {@link SecurityConfig#emailChangePage()} and the token as request parameter {@link SecurityConfig#tokenParameter()}. It works once, within
+     * {@link SecurityConfig#emailChangeMaxAge()}. The new email is stored with the token, not in the link, so
      * {@link SecurityTokenStore#persist(SecurityUser, String, SecurityTokenType, Instant, String)} and {@link SecurityToken#getEmail()} must be implemented.
      * <p>
-     * When the new email is in use already, only the notice goes out, and it returns {@code true} as well, so show the same response. A user without a password
-     * gets {@code false}, because a stolen session would be enough to take over the account: let such a user set one by {@link #sendPasswordReset(String)}
-     * first. A user who has MFA on gets {@code false} as well: use {@link #sendEmailChange(String, String, String)}. So does a user whose last email change is
-     * within {@link SecurityConfig#emailChangeUndoGracePeriod()}, see {@link #isEmailChangeAllowed()}, unless the new email is the old one of that change.
+     * When the new email is in use already, no mail goes out, and it returns {@code true} as well, so show the same response. A user without a password gets
+     * {@code false}, because a stolen session would be enough to take over the account: let such a user set one by {@link #sendPasswordReset(String)} first. A
+     * user who has MFA on gets {@code false} as well: use {@link #sendEmailChange(String, String, String)}. So does a user whose last email change is within
+     * {@link SecurityConfig#emailChangeUndoGracePeriod()}, see {@link #isEmailChangeAllowed()}, unless the new email is the old one of that change.
      * <p>
      * The link no longer works after another call, after a password change or reset, and after {@link #revokeLogins(SecurityUser)}. An application whose
      * {@link SecurityUser#getCallerUniqueId()} returns the email cannot use this.
@@ -541,7 +542,7 @@ public class SecurityAuthenticator {
      * email is in use or mailing fails.
      * @throws IllegalArgumentException When the new email is {@code null} or not well-formed.
      * @throws IllegalStateException When no user is logged in, when {@link SecurityConfig#emailChangePage()} or {@link SecurityConfig#emailChangeUndoPage()} is
-     * not set, or as {@link #sendMagicLink(String)} throws it.
+     * not set while it must be, or as {@link #sendMagicLink(String)} throws it.
      */
     public boolean sendEmailChange(String currentPassword, String newEmail) {
         return sendEmailChange(currentPassword, newEmail, null);
@@ -605,9 +606,10 @@ public class SecurityAuthenticator {
      * the new email then cannot confirm it, and take over the account by a password reset. The user stays logged in, and keeps its password, MFA, remember me
      * and linked providers. Links which were mailed to the old email no longer work.
      * <p>
-     * Before the email changes, it mails a link to the old email by {@link SecurityMailer#sendEmailChangeUndo(SecurityUser, String, URI)}, which undoes the
-     * change by {@link #undoEmailChange(String, String)}, within {@link SecurityConfig#emailChangeUndoGracePeriod()}. When that fails, the exception
-     * propagates, and the email stays. A change back to the old email, or of an email which was not verified, mails no such link.
+     * Before the email changes, it mails a notice to the old email by {@link SecurityMailer#sendEmailChangeNotice(SecurityUser, String, Optional)}. When that
+     * fails, the exception propagates, and the email stays. The notice has a link which undoes the change by {@link #undoEmailChange(String, String)}, within
+     * {@link SecurityConfig#emailChangeUndoGracePeriod()}, unless that is {@code 0}. A change back to the old email, or of an email which was not verified, has
+     * no such link.
      * <p>
      * Do it only by a POST request, e.g. of a button on the page of the link: a mail scanner may open the link before the user does. It counts for
      * {@link SecurityConfig#clientRateLimit()}. When a store throws, the exception propagates, and the link stays usable. The store must commit the new email
