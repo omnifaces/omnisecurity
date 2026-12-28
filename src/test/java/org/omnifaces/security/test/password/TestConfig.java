@@ -14,10 +14,11 @@ package org.omnifaces.security.test.password;
 
 import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.test.OmniSecurityIT;
+import org.omnifaces.security.test.app.User;
 
 @SecurityConfig(
     clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginPage = TestConfig.LOGIN_PAGE, landingPage = "#{request.isUserInRole('"
-        + TestConfig.ADMIN_GROUP + "') ? '" + TestConfig.ADMIN_LANDING_PAGE + "' : '"
+        + User.ADMIN_GROUP + "') ? '" + TestConfig.ADMIN_LANDING_PAGE + "' : '"
         + TestConfig.LANDING_PAGE
         + "'}", logoutPage = TestConfig.LOGOUT_PAGE, loginFailedMessage = "#{i18n.loginFailed}", passwordHashIterations = TestConfig.ITERATIONS
 )
@@ -25,7 +26,6 @@ public class TestConfig {
 
     static final String LOGIN_PAGE = "/login.xhtml";
     static final String LANDING_PAGE = "/user/home";
-    static final String ADMIN_GROUP = "ADMIN";
     static final String ADMIN_LANDING_PAGE = "/admin/";
     static final String LOGOUT_PAGE = "/goodbye";
     static final int ITERATIONS = 650_000;

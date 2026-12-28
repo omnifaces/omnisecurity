@@ -264,16 +264,24 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Logs out as {@link #logout()} does, and redirects to the configured {@link SecurityConfig#logoutPage()}. A Faces ajax request gets a partial redirect.
-     * Within a Faces request, Faces redirects, so a Faces action can call it.
+     * Logs out as {@link #logout()} does, and redirects to the configured {@link SecurityConfig#logoutPage()}, evaluated before the logout. The user is logged
+     * out also when evaluating it fails. A Faces ajax request gets a partial redirect. Within a Faces request, Faces redirects, so a Faces action can call it.
      *
      * @throws IOException When the redirect fails.
      * @throws IllegalStateException When the current thread handles no request, or when the logout page does not start with one slash; the user is logged out
      * then.
      */
     public void logoutAndRedirect() throws IOException {
-        logout();
-        Logins.redirect(SecuritySettings.urlOf(CurrentExchange.request(), SecuritySettings::getLogoutPage));
+        String logoutURL;
+
+        try {
+            logoutURL = SecuritySettings.urlOf(CurrentExchange.request(), SecuritySettings::getLogoutPage);
+        }
+        finally {
+            logout();
+        }
+
+        Logins.redirect(logoutURL);
     }
 
     /**

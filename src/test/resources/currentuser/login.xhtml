@@ -1,0 +1,38 @@
+<!--
+
+    Copyright OmniFaces
+
+    Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+    the License. You may obtain a copy of the License at
+
+        https://www.apache.org/licenses/LICENSE-2.0
+
+    Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+    an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+    specific language governing permissions and limitations under the License.
+
+-->
+<!DOCTYPE html>
+<html xmlns:h="jakarta.faces.html">
+<h:head>
+    <title>Login</title>
+</h:head>
+<h:body>
+    <span id="user">#{security.user.email}</span>
+    <span id="state">#{currentUserForm.state}</span>
+    <span id="passwordHashChanged">#{currentUserForm.passwordHashChanged}</span>
+    <span id="loginFailures">#{security.user.loginFailures}</span>
+    <h:form id="form">
+        <h:inputText id="email" value="#{currentUserForm.email}" />
+        <h:inputSecret id="password" value="#{currentUserForm.password}" />
+        <h:commandButton id="login" value="Login" action="#{security.login(currentUserForm.email, currentUserForm.password)}" />
+        <h:commandButton id="loginVerifiedUser" value="Login verified user" action="#{currentUserForm.loginVerifiedUser}" />
+        <h:commandButton id="unverifyEmailAndLogin" value="Unverify email and login" action="#{currentUserForm.unverifyEmailAndLogin}" />
+        <h:commandButton id="logout" value="Logout" action="#{currentUserForm.logout}" />
+        <h:commandButton id="logoutAndRedirect" value="Logout and redirect" action="#{security.logout}" />
+        <h:commandButton id="changePassword" value="Change password" action="#{currentUserForm.changePassword}" />
+        <h:commandButton id="verifyEmail" value="Verify email" action="#{currentUserForm.verifyEmail}" />
+    </h:form>
+    <h:messages id="messages" />
+</h:body>
+</html>

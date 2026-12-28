@@ -107,6 +107,17 @@ public class ApplicationConfig {
 }
 ```
 
+Or let it depend on a property of your `SecurityUser`, such as `isAdmin()`.
+That needs no declared role, and it works without Faces too.
+
+```java
+@SecurityConfig(
+    loginPage = "/login.xhtml",
+    landingPage = "#{security.user.admin ? '/admin/' : '/user/'}")
+public class ApplicationConfig {
+}
+```
+
 Every string attribute takes these expressions:
 
 - `${config:some.key}`: MicroProfile Config, when the server provides it

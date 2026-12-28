@@ -25,7 +25,7 @@ Then run it:
 It will pass-through all arguments to underlying `mvn clean verify`.
 It runs on WildFly by default.
 Pick another server profile with `-P`: `wildfly`, `glassfish`, `payara`, `liberty` or `tomee`.
-GlassFish needs Java 21.
+GlassFish and Payara need Java 21.
 
 ```bash
 ./it.sh -P glassfish

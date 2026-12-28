@@ -22,7 +22,7 @@ import jakarta.enterprise.inject.spi.CDI;
 /**
  * An attribute of {@code SecurityConfig} whose {@code ${...}} expressions are resolved, and whose {@code #{...}} expressions are evaluated on every use.
  */
-final class Expression {
+public final class Expression {
 
     /**
      * A part of an expression: fixed text, or an EL expression with its <code>#{</code> and <code>}</code>.
@@ -33,7 +33,7 @@ final class Expression {
     /**
      * Whether the server provides Faces to this application. Only then may {@link FacesEvaluator} be loaded, and may {@link Redirects} use Faces types.
      */
-    static final boolean FACES_AVAILABLE = isFacesAvailable();
+    public static final boolean FACES_AVAILABLE = isFacesAvailable();
 
     private static final String FACES_CONTEXT = "jakarta.faces.context.FacesContext";
     private static final String EL_START = "#{";

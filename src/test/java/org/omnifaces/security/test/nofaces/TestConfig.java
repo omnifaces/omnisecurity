@@ -14,10 +14,13 @@ package org.omnifaces.security.test.nofaces;
 
 import org.omnifaces.security.SecurityConfig;
 
-@SecurityConfig(loginPage = "#{testPages.loginPage}", landingPage = TestConfig.LANDING_PAGE, logoutPage = TestConfig.LOGOUT_PAGE)
+@SecurityConfig(
+    loginPage = "#{testPages.loginPage}", landingPage = TestConfig.LANDING_PAGE + "#{security.user.email}", logoutPage = TestConfig.LOGOUT_PAGE
+        + "#{security.user.email}"
+)
 public class TestConfig {
 
-    static final String LANDING_PAGE = "/home";
-    static final String LOGOUT_PAGE = "/bye";
+    static final String LANDING_PAGE = "/home?email=";
+    static final String LOGOUT_PAGE = "/bye?email=";
 
 }

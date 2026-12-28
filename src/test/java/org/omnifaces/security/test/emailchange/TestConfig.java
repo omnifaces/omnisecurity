@@ -17,12 +17,13 @@ import org.omnifaces.security.test.OmniSecurityIT;
 
 @SecurityConfig(
     clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, totpSecretKey = OmniSecurityIT.TOTP_SECRET_KEY, baseURL = TestConfig.BASE_URL, emailChangePage = TestConfig.EMAIL_CHANGE_PAGE, emailChangeUndoPage = TestConfig.EMAIL_CHANGE_UNDO_PAGE, landingPage = TestConfig.LANDING_PAGE
+        + "#{security.user.email}"
 )
 public class TestConfig {
 
     static final String BASE_URL = "https://example.com/app";
     static final String EMAIL_CHANGE_PAGE = "/user/email.xhtml";
     static final String EMAIL_CHANGE_UNDO_PAGE = "/undo.xhtml";
-    static final String LANDING_PAGE = "/user/landing";
+    static final String LANDING_PAGE = "/user/landing?email=";
 
 }

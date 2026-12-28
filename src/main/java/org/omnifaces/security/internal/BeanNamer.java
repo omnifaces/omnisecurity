@@ -24,8 +24,7 @@ import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityFacade;
 
 /**
- * Gives the {@link SecurityFacade} bean the {@link SecurityConfig#beanName()} of the application, and removes it when the server provides no Faces to the
- * application.
+ * Gives the {@link SecurityFacade} bean the {@link SecurityConfig#beanName()} of the application.
  */
 public class BeanNamer implements Extension {
 
@@ -54,12 +53,6 @@ public class BeanNamer implements Extension {
         }
         else if (type.isAnnotationPresent(SecurityConfig.class)) {
             beanName = resolve(type.getAnnotation(SecurityConfig.class).beanName());
-        }
-    }
-
-    void vetoFacadeWithoutFaces(@Observes ProcessAnnotatedType<SecurityFacade> event) {
-        if (!Expression.FACES_AVAILABLE) {
-            event.veto();
         }
     }
 

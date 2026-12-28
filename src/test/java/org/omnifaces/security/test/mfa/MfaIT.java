@@ -705,6 +705,7 @@ public class MfaIT extends OmniSecurityIT {
         assertFalse(wrongPassword.contains(CODE_FAILED), wrongPassword);
         var enabled = submit(MFA_PAGE, Map.of("password", PASSWORD, "code", code), "enable").body();
         assertTrue(enabled.contains("MFA is on."), enabled);
+        assertTrue(enabled.contains("The user has a secret."), enabled);
         var recoveryCodes = findRecoveryCodes(enabled);
         assertEquals(RECOVERY_CODES, recoveryCodes.size(), enabled);
         var replaced = submit(MFA_PAGE, Map.of("code", recoveryCodes.get(0)), "replace").body();
@@ -713,6 +714,7 @@ public class MfaIT extends OmniSecurityIT {
         assertTrue(refused.contains(CODE_FAILED), refused);
         var disabled = submit(MFA_PAGE, Map.of("code", app.nextCode()), "disable").body();
         assertTrue(disabled.contains("MFA is off."), disabled);
+        assertTrue(disabled.contains("The user has no secret."), disabled);
         var limited = submit(MFA_PAGE, Map.of("password", PASSWORD, "code", WRONG_CODE), "enable").body();
         assertTrue(limited.contains(CODE_FAILED), limited);
         limited = submit(MFA_PAGE, Map.of("password", PASSWORD, "code", WRONG_CODE), "enable").body();
@@ -751,6 +753,7 @@ public class MfaIT extends OmniSecurityIT {
         assertTrue(updateOf(refused, "mfa").contains("MFA is off."), refused.body());
         var enabled = updateOf(submitAjax(MFA_PAGE, Map.of("password", PASSWORD, "code", app.nextCode()), "enableAjax", MFA_UPDATES), "mfa");
         assertTrue(enabled.contains("MFA is on."), enabled);
+        assertTrue(enabled.contains("The user has a secret."), enabled);
         var recoveryCodes = findRecoveryCodes(enabled);
         assertEquals(RECOVERY_CODES, recoveryCodes.size(), enabled);
         var replaced = updateOf(submitAjax(MFA_PAGE, Map.of("code", recoveryCodes.get(0)), "replaceAjax", MFA_UPDATES), "mfa");
@@ -760,6 +763,7 @@ public class MfaIT extends OmniSecurityIT {
         assertTrue(updateOf(replacedByUsedCode, "messages").contains(CODE_FAILED), replacedByUsedCode.body());
         var disabled = updateOf(submitAjax(MFA_PAGE, Map.of("code", newRecoveryCodes.get(0)), "disableAjax", MFA_UPDATES), "mfa");
         assertTrue(disabled.contains("MFA is off."), disabled);
+        assertTrue(disabled.contains("The user has no secret."), disabled);
         assertNotEquals(app.secret(), scan(disabled).secret());
     }
 

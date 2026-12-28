@@ -20,7 +20,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 
-import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.faces.application.FacesMessage;
 import jakarta.faces.context.FacesContext;
@@ -28,6 +27,8 @@ import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.servlet.ServletContext;
 
+import org.omnifaces.security.internal.CurrentExchange;
+import org.omnifaces.security.internal.Expression;
 import org.omnifaces.security.internal.Logins;
 import org.omnifaces.security.internal.Mfa;
 import org.omnifaces.security.internal.ProviderOutcome;
@@ -48,28 +49,25 @@ import org.omnifaces.security.internal.TokenLinks;
  * Hello, #{security.user.email}
  * </pre>
  *
- * It delegates to {@link SecurityAuthenticator}. Without Faces, this bean does not exist.
+ * It delegates to {@link SecurityAuthenticator}. This bean exists without Faces too, e.g. for {@code #{security.user}} in {@link SecurityConfig}. Outside a
+ * Faces request, every action which shows its outcome as a Faces message throws {@link IllegalStateException} before it does anything: call
+ * {@link SecurityAuthenticator} there.
  */
 @Named("security")
 @RequestScoped
 public class SecurityFacade {
 
     private static final String FORGET_NOT_LOGGED_IN = "Forgetting remember me needs a logged-in user.";
+    private static final String NO_FACES_REQUEST = "This action of the security bean shows a Faces message, so it needs a Faces request."
+        + " Call SecurityAuthenticator elsewhere.";
 
     @Inject
     private SecurityAuthenticator authenticator;
 
-    private SecurityUser user;
-    private boolean mfaEnabled;
-    private List<String> linkedProviders;
-    private final Map<String, Boolean> linkableProviders = new HashMap<>();
-    private Boolean mfaSetupAvailable;
-    private SecurityTotpSetup totpSetup;
+    private Caller caller;
     private List<String> recoveryCodes = List.of();
     private final LinkLookup<SecurityUser> emailVerificationUser = new LinkLookup<>();
     private final LinkLookup<SecurityUser> passwordResetUser = new LinkLookup<>();
-    private Boolean emailChangeAllowed;
-    private final LinkLookup<String> emailChange = new LinkLookup<>();
     private final LinkLookup<String> emailChangeUndo = new LinkLookup<>();
     private final LinkLookup<SecurityUser> magicLinkUser = new LinkLookup<>();
 
@@ -93,15 +91,50 @@ public class SecurityFacade {
     }
 
     /**
+     * What was looked up for the current caller, so that a page looks it up once per request.
+     */
+    private static final class Caller {
+
+        private final String uniqueId;
+        private final SecurityUser user;
+        private final Map<String, Boolean> linkableProviders = new HashMap<>();
+        private final LinkLookup<String> emailChange = new LinkLookup<>();
+        private List<String> linkedProviders;
+        private Boolean emailChangeAllowed;
+        private Boolean mfaSetupAvailable;
+        private SecurityTotpSetup totpSetup;
+
+        Caller(String uniqueId, SecurityUser user) {
+            this.uniqueId = uniqueId;
+            this.user = user;
+        }
+
+    }
+
+    /**
      * Creates the bean. CDI creates it: inject it rather than create it.
      */
     public SecurityFacade() {
     }
 
-    @PostConstruct
-    void init() {
-        user = authenticator.getUser().orElse(null);
-        mfaEnabled = user != null && user.getTotpSecret() != null;
+    /**
+     * Returns the current caller, looked up again when a login or logout changed it, or after {@link #forgetCaller()}.
+     */
+    private Caller caller() {
+        var uniqueId = CurrentExchange.request().getRemoteUser();
+
+        if (caller == null || !Objects.equals(uniqueId, caller.uniqueId)) {
+            caller = new Caller(uniqueId, authenticator.getUser().orElse(null));
+        }
+
+        return caller;
+    }
+
+    /**
+     * Forgets the current caller, so that what an action changes about its user, a login failure included, is looked up again.
+     */
+    private void forgetCaller() {
+        caller = null;
     }
 
     /**
@@ -120,7 +153,9 @@ public class SecurityFacade {
      * @throws IllegalStateException When remember me is asked, and the application has no {@link SecurityTokenStore}.
      */
     public void login(String email, String password, boolean rememberMe) throws IOException {
-        if (!authenticator.loginAndRedirect(email, password, rememberMe)) {
+        forgetCaller();
+
+        if (!authenticatorWithMessages().loginAndRedirect(email, password, rememberMe)) {
             addLoginFailedMessage();
         }
     }
@@ -137,12 +172,13 @@ public class SecurityFacade {
     }
 
     /**
-     * Returns the user who was logged in when this bean was first used in this request.
+     * Returns the logged-in user. It looks the user up once per request, and again after a login or logout changed the caller, or after an action of this bean,
+     * so {@link SecurityConfig#landingPage()} can depend on it.
      *
      * @return The logged-in user, or {@code null} when not logged in.
      */
     public SecurityUser getUser() {
-        return user;
+        return caller().user;
     }
 
     /**
@@ -165,7 +201,10 @@ public class SecurityFacade {
      * @throws IllegalStateException When no user is logged in.
      */
     public void changePassword(String currentPassword, String newPassword) {
-        if (authenticator.changePassword(currentPassword, newPassword)) {
+        var changed = authenticatorWithMessages().changePassword(currentPassword, newPassword);
+        forgetCaller();
+
+        if (changed) {
             addGlobalMessage(false, settings().getPasswordChangedMessage());
         }
         else {
@@ -191,7 +230,7 @@ public class SecurityFacade {
      * @param email The email, in any case and with any surrounding whitespace.
      */
     public void sendEmailVerification(String email) {
-        addSentMessage(authenticator.sendEmailVerification(email), settings().getEmailVerificationSentMessage());
+        addSentMessage(authenticatorWithMessages().sendEmailVerification(email), settings().getEmailVerificationSentMessage());
     }
 
     /**
@@ -219,7 +258,7 @@ public class SecurityFacade {
      * @throws IOException When the redirect fails.
      */
     public void verifyEmail(String token) throws IOException {
-        if (authenticator.verifyEmail(token)) {
+        if (authenticatorWithMessages().verifyEmail(token)) {
             redirectAfterLink(settings().getEmailVerifiedMessage());
         }
         else {
@@ -235,7 +274,7 @@ public class SecurityFacade {
      * @param email The email, in any case and with any surrounding whitespace.
      */
     public void sendPasswordReset(String email) {
-        addSentMessage(authenticator.sendPasswordReset(email), settings().getPasswordResetSentMessage());
+        addSentMessage(authenticatorWithMessages().sendPasswordReset(email), settings().getPasswordResetSentMessage());
     }
 
     /**
@@ -265,7 +304,7 @@ public class SecurityFacade {
      * @throws IllegalArgumentException When the password is {@code null} or empty.
      */
     public void resetPassword(String token, String newPassword) throws IOException {
-        if (authenticator.resetPassword(token, newPassword)) {
+        if (authenticatorWithMessages().resetPassword(token, newPassword)) {
             redirectAfterLink(settings().getPasswordResetMessage());
         }
         else {
@@ -301,7 +340,10 @@ public class SecurityFacade {
      * @throws IllegalStateException As {@link SecurityAuthenticator#sendEmailChange(String, String, String)} throws it.
      */
     public void sendEmailChange(String currentPassword, String newEmail, String code) {
-        if (authenticator.sendEmailChange(currentPassword, newEmail, code)) {
+        var sent = authenticatorWithMessages().sendEmailChange(currentPassword, newEmail, code);
+        forgetCaller();
+
+        if (sent) {
             addGlobalMessage(false, settings().getEmailChangeSentMessage());
         }
         else if (TokenLinks.isTooSoon()) {
@@ -322,11 +364,13 @@ public class SecurityFacade {
      * @return Whether the logged-in user can change the email now.
      */
     public boolean isEmailChangeAllowed() {
-        if (emailChangeAllowed == null) {
-            emailChangeAllowed = authenticator.isEmailChangeAllowed();
+        var current = caller();
+
+        if (current.emailChangeAllowed == null) {
+            current.emailChangeAllowed = authenticator.isEmailChangeAllowed();
         }
 
-        return emailChangeAllowed;
+        return current.emailChangeAllowed;
     }
 
     /**
@@ -338,7 +382,7 @@ public class SecurityFacade {
      * @return The new email, or {@code null} when the token is unknown, used or expired, or not of the logged-in user.
      */
     public String getEmailChange(String token) {
-        return emailChange.find(token, authenticator::getEmailChange);
+        return caller().emailChange.find(token, authenticator::getEmailChange);
     }
 
     /**
@@ -352,7 +396,7 @@ public class SecurityFacade {
      * @throws IOException When the redirect fails.
      */
     public void changeEmail(String token) throws IOException {
-        if (authenticator.changeEmail(token)) {
+        if (authenticatorWithMessages().changeEmail(token)) {
             redirectAfterLink(settings().getEmailChangedMessage());
         }
         else {
@@ -384,7 +428,7 @@ public class SecurityFacade {
      * @throws IllegalArgumentException When the password is {@code null} or empty.
      */
     public void undoEmailChange(String token, String newPassword) throws IOException {
-        if (authenticator.undoEmailChange(token, newPassword)) {
+        if (authenticatorWithMessages().undoEmailChange(token, newPassword)) {
             redirectAfterLink(settings().getEmailChangeUndoneMessage());
         }
         else {
@@ -400,7 +444,7 @@ public class SecurityFacade {
      * @param email The email, in any case and with any surrounding whitespace.
      */
     public void sendMagicLink(String email) {
-        addSentMessage(authenticator.sendMagicLink(email), settings().getMagicLinkSentMessage());
+        addSentMessage(authenticatorWithMessages().sendMagicLink(email), settings().getMagicLinkSentMessage());
     }
 
     /**
@@ -424,7 +468,9 @@ public class SecurityFacade {
      * @throws IOException When the redirect fails.
      */
     public void loginByMagicLink(String token) throws IOException {
-        if (!authenticator.loginByMagicLinkAndRedirect(token)) {
+        forgetCaller();
+
+        if (!authenticatorWithMessages().loginByMagicLinkAndRedirect(token)) {
             addLoginFailedMessage();
         }
     }
@@ -475,6 +521,7 @@ public class SecurityFacade {
      */
     public void confirmProviderLink() throws IOException {
         ProviderOutcome.save(authenticator.confirmProviderLink() ? SecurityProviderStatus.LINKED : SecurityProviderStatus.LINK_FAILED);
+        forgetCaller();
         redirectAfterLogin();
     }
 
@@ -495,11 +542,13 @@ public class SecurityFacade {
      * @throws IllegalStateException When no user is logged in, or the application has no {@link SecurityExternalLoginStore}.
      */
     public List<String> getLinkedProviders() {
-        if (linkedProviders == null) {
-            linkedProviders = authenticator.getLinkedProviders();
+        var current = caller();
+
+        if (current.linkedProviders == null) {
+            current.linkedProviders = authenticator.getLinkedProviders();
         }
 
-        return linkedProviders;
+        return current.linkedProviders;
     }
 
     /**
@@ -511,7 +560,7 @@ public class SecurityFacade {
      * @throws IllegalStateException When the application has no {@link SecurityExternalLoginStore}.
      */
     public boolean isProviderLinkable(String provider) {
-        return linkableProviders.computeIfAbsent(provider, authenticator::isProviderLinkable);
+        return caller().linkableProviders.computeIfAbsent(provider, authenticator::isProviderLinkable);
     }
 
     /**
@@ -527,7 +576,10 @@ public class SecurityFacade {
      * @throws IllegalStateException When no user is logged in, or when an attribute of the provider is invalid.
      */
     public void linkProvider(String provider, String currentPassword) throws IOException {
-        if (!authenticator.linkProvider(provider, currentPassword)) {
+        var redirected = authenticatorWithMessages().linkProvider(provider, currentPassword);
+        forgetCaller();
+
+        if (!redirected) {
             addFailureMessage(settings().getPasswordChangeFailedMessage());
         }
     }
@@ -540,8 +592,7 @@ public class SecurityFacade {
      */
     public void unlinkProvider(String provider) {
         authenticator.unlinkProvider(provider);
-        linkedProviders = null;
-        linkableProviders.clear();
+        forgetCaller();
     }
 
     /**
@@ -592,7 +643,8 @@ public class SecurityFacade {
      * @return Whether the logged-in user has MFA.
      */
     public boolean isMfaEnabled() {
-        return mfaEnabled;
+        var user = getUser();
+        return user != null && user.getTotpSecret() != null;
     }
 
     /**
@@ -602,11 +654,13 @@ public class SecurityFacade {
      * @return Whether the logged-in user can turn MFA on.
      */
     public boolean isMfaSetupAvailable() {
-        if (mfaSetupAvailable == null) {
-            mfaSetupAvailable = authenticator.isMfaSetupAvailable();
+        var current = caller();
+
+        if (current.mfaSetupAvailable == null) {
+            current.mfaSetupAvailable = authenticator.isMfaSetupAvailable();
         }
 
-        return mfaSetupAvailable;
+        return current.mfaSetupAvailable;
     }
 
     /**
@@ -620,7 +674,9 @@ public class SecurityFacade {
      * one than the secret was stored with.
      */
     public void loginByCode(String code) throws IOException {
-        if (!authenticator.loginByCodeAndRedirect(code)) {
+        forgetCaller();
+
+        if (!authenticatorWithMessages().loginByCodeAndRedirect(code)) {
             addMfaFailedMessage();
         }
     }
@@ -636,11 +692,13 @@ public class SecurityFacade {
      * response is committed already without that header in the Faces project stage {@code Development}; in any other stage, the latter logs a warning.
      */
     public SecurityTotpSetup getTotpSetup() {
-        if (totpSetup == null && !mfaEnabled) {
-            totpSetup = authenticator.getTotpSetup().orElse(null);
+        var current = caller();
+
+        if (current.totpSetup == null && !isMfaEnabled()) {
+            current.totpSetup = authenticator.getTotpSetup().orElse(null);
         }
 
-        return totpSetup;
+        return current.totpSetup;
     }
 
     /**
@@ -655,14 +713,14 @@ public class SecurityFacade {
      * or when {@link SecurityUser#getTotpSecret()} does not return the stored secret.
      */
     public void enableMfa(String currentPassword, String code) {
-        recoveryCodes = authenticator.enableMfa(currentPassword, code);
+        recoveryCodes = authenticatorWithMessages().enableMfa(currentPassword, code);
+        forgetCaller();
 
         if (!recoveryCodes.isEmpty()) {
-            mfaEnabled = true;
-            mfaSetupAvailable = null;
-            totpSetup = null;
+            return;
         }
-        else if (Mfa.isWrongPassword()) {
+
+        if (Mfa.isWrongPassword()) {
             addFailureMessage(settings().getPasswordChangeFailedMessage());
         }
         else {
@@ -710,11 +768,10 @@ public class SecurityFacade {
      * missing, invalid or another one than the secret was stored with.
      */
     public void disableMfa(String code) {
-        if (authenticator.disableMfa(code)) {
-            mfaEnabled = false;
-            mfaSetupAvailable = null;
-        }
-        else {
+        var disabled = authenticatorWithMessages().disableMfa(code);
+        forgetCaller();
+
+        if (!disabled) {
             addMfaFailedMessage();
         }
     }
@@ -728,16 +785,29 @@ public class SecurityFacade {
      * is given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another one than the secret was stored with.
      */
     public void replaceRecoveryCodes(String code) {
-        recoveryCodes = authenticator.replaceRecoveryCodes(code);
+        recoveryCodes = authenticatorWithMessages().replaceRecoveryCodes(code);
+        forgetCaller();
 
         if (recoveryCodes.isEmpty()) {
             addMfaFailedMessage();
         }
     }
 
-    // Helpers ---------------------------------------------------------------------------------------------------------
+    /**
+     * Returns the authenticator for an action which shows its outcome as a Faces message, so that the action does nothing when it cannot show it.
+     *
+     * @throws IllegalStateException When the current request is no Faces request.
+     */
+    private SecurityAuthenticator authenticatorWithMessages() {
+        if (!Expression.FACES_AVAILABLE || FacesContext.getCurrentInstance() == null) {
+            throw new IllegalStateException(NO_FACES_REQUEST);
+        }
 
-    private static void redirectAfterLink(String message) throws IOException {
+        return authenticator;
+    }
+
+    private void redirectAfterLink(String message) throws IOException {
+        forgetCaller();
         addGlobalMessage(false, message);
         var externalContext = FacesContext.getCurrentInstance().getExternalContext();
         externalContext.getSession(true); // MyFaces stores the flash in the session after the redirect is committed, and the link may have logged out.
@@ -746,6 +816,8 @@ public class SecurityFacade {
         flash.setRedirect(true);
         Logins.redirectAfterLink();
     }
+
+    // Helpers ---------------------------------------------------------------------------------------------------------
 
     private void addLoginFailedMessage() {
         if (isEmailNotVerified()) {

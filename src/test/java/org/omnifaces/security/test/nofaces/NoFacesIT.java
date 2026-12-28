@@ -13,6 +13,7 @@
 package org.omnifaces.security.test.nofaces;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.calleruniqueid.IdUserStore.EMAIL;
 import static org.omnifaces.security.test.calleruniqueid.IdUserStore.ID;
 import static org.omnifaces.security.test.calleruniqueid.IdUserStore.PASSWORD;
@@ -27,7 +28,7 @@ import org.omnifaces.security.test.OmniSecurityIT;
 import org.omnifaces.security.test.calleruniqueid.IdUserStore;
 
 /**
- * An application without Faces deploys, has no {@code security} bean, evaluates the EL of its login page by CDI, and redirects after login and logout by
+ * An application without Faces deploys, has the {@code security} bean, evaluates the EL of its login page by CDI, and redirects after login and logout by
  * {@code SecurityAuthenticator}. WildFly hides Faces from this application by {@code jboss-deployment-structure.xml}. Liberty enables Faces per server, so the
  * Liberty profile runs this test on a second server, without Faces.
  */
@@ -45,8 +46,8 @@ public class NoFacesIT extends OmniSecurityIT {
     }
 
     @Test
-    void applicationSeesNoFacesAndNoSecurityBean() {
-        assertEquals("faces=false security=false", get("environment").body());
+    void applicationSeesNoFacesAndHasSecurityBean() {
+        assertEquals("faces=false security=true", get("environment").body());
     }
 
     @Test
@@ -57,17 +58,26 @@ public class NoFacesIT extends OmniSecurityIT {
     }
 
     @Test
-    void loginAndRedirectRedirectsToLandingPage() {
-        assertEquals(TestConfig.LANDING_PAGE, redirectPath(post(LOGIN_AND_REDIRECT, Map.of("email", EMAIL, "password", PASSWORD))));
+    void loginAndRedirectRedirectsToLandingPageOfUser() {
+        assertEquals(TestConfig.LANDING_PAGE + EMAIL, redirectPath(post(LOGIN_AND_REDIRECT, Map.of("email", EMAIL, "password", PASSWORD))));
         assertEquals(ID, get(PAGE).body());
     }
 
     @Test
-    void logoutAndRedirectRedirectsToLogoutPage() {
+    void logoutAndRedirectRedirectsToLogoutPageOfUser() {
         post(LOGIN_AND_REDIRECT, Map.of("email", EMAIL, "password", PASSWORD));
         assertEquals(ID, get(PAGE).body());
-        assertEquals(TestConfig.LOGOUT_PAGE, redirectPath(post(LOGOUT_AND_REDIRECT, Map.of())));
+        assertEquals(TestConfig.LOGOUT_PAGE + EMAIL, redirectPath(post(LOGOUT_AND_REDIRECT, Map.of())));
         assertEquals(LOGIN_PAGE, redirectPath(get(PAGE)));
+    }
+
+    @Test
+    void actionWhichShowsMessageIsRefusedBeforeItDoesAnything() {
+        var credentials = Map.of("email", EMAIL, "password", PASSWORD);
+        post(LOGIN_AND_REDIRECT, credentials);
+        var refused = post("changepassword", Map.of("password", PASSWORD, "newPassword", "other")).body();
+        assertTrue(refused.contains("SecurityAuthenticator"), refused);
+        assertEquals(TestConfig.LANDING_PAGE + EMAIL, redirectPath(post(LOGIN_AND_REDIRECT, credentials)));
     }
 
     @Test

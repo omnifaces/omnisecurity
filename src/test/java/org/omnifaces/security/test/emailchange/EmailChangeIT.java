@@ -234,7 +234,7 @@ public class EmailChangeIT extends OmniSecurityIT {
         assertTrue(response.body().contains("Change your email to new-" + email + "?"), response.body());
         response = submit(page, Map.of(), "change");
         assertEquals(302, response.statusCode(), response.body());
-        assertEquals(TestConfig.LANDING_PAGE, redirectPath(response));
+        assertEquals(TestConfig.LANDING_PAGE + "new-" + email, redirectPath(response));
         assertEquals(email + " new-" + email, get(WHOAMI).body());
         var body = get(REQUEST_PAGE).body();
         assertTrue(body.contains(CHANGED_MESSAGE), body);

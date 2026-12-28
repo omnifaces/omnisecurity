@@ -19,6 +19,8 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.omnifaces.security.test.app.User;
+
 /**
  * Prints the caller unique ID, and whether the caller has the {@code ADMIN} role. It is not protected, so it shows also a caller who is not logged in.
  */
@@ -29,7 +31,7 @@ public class WhoAmIServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        response.getWriter().print(request.getRemoteUser() + " " + request.isUserInRole(AccountServlet.ADMIN));
+        response.getWriter().print(request.getRemoteUser() + " " + request.isUserInRole(User.ADMIN_GROUP));
     }
 
 }

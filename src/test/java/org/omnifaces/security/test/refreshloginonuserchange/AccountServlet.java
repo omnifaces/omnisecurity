@@ -23,6 +23,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.omnifaces.security.SecurityAuthenticator;
 import org.omnifaces.security.SecurityPasswords;
+import org.omnifaces.security.test.app.User;
 import org.omnifaces.security.test.app.UserService;
 
 /**
@@ -37,7 +38,6 @@ public class AccountServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
 
     static final String PASSWORD = "secret";
-    static final String ADMIN = "ADMIN";
     static final String REFUSED = "REFUSED";
 
     @Inject
@@ -61,8 +61,8 @@ public class AccountServlet extends HttpServlet {
             case "/create" -> userService.create(email, passwords.hash(PASSWORD));
             case "/login" ->
                 writer.print(authenticator.login(email, request.getParameter("password"), Boolean.parseBoolean(request.getParameter("rememberMe"))).name());
-            case "/addadmin" -> userService.addGroup(email, ADMIN);
-            case "/removeadmin" -> userService.removeGroup(email, ADMIN);
+            case "/addadmin" -> userService.addGroup(email, User.ADMIN_GROUP);
+            case "/removeadmin" -> userService.removeGroup(email, User.ADMIN_GROUP);
             case "/sethash" -> userService.updatePasswordHash(userService.findByEmail(email).orElseThrow(), passwords.hash(request.getParameter("password")));
             case "/unverify" -> userService.markEmailUnverified(email);
             case "/delete" -> userService.delete(email);

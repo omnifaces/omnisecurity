@@ -33,6 +33,9 @@ import org.omnifaces.security.SecurityUser;
 @Table(name = "users")
 public class User implements SecurityUser {
 
+    /** The group of the administrators. */
+    public static final String ADMIN_GROUP = "ADMIN";
+
     /** The group whose users must have MFA. */
     public static final String MFA_GROUP = "MFA";
 
@@ -132,6 +135,10 @@ public class User implements SecurityUser {
     @Override
     public Set<String> getCallerGroups() {
         return callerGroups;
+    }
+
+    public boolean isAdmin() {
+        return callerGroups.contains(ADMIN_GROUP);
     }
 
 }

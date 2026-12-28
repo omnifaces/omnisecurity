@@ -20,6 +20,7 @@ import jakarta.enterprise.event.Observes;
 import jakarta.security.enterprise.identitystore.Pbkdf2PasswordHash;
 
 import org.omnifaces.security.SecurityPasswords;
+import org.omnifaces.security.test.app.User;
 import org.omnifaces.security.test.app.UserService;
 
 /**
@@ -43,7 +44,7 @@ public class TestUsers {
     )
     {
         userService.create(ALICE, passwords.hash(PASSWORD));
-        userService.create(ADMIN, passwords.hash(PASSWORD), TestConfig.ADMIN_GROUP);
+        userService.create(ADMIN, passwords.hash(PASSWORD), User.ADMIN_GROUP);
         userService.create(NO_PASSWORD, null);
         userService.create(ACCENTED, passwords.hash(ACCENTED_PASSWORD));
         legacyPasswordHash.initialize(Map.of("Pbkdf2PasswordHash.Iterations", LEGACY_ITERATIONS));

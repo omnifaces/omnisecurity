@@ -92,6 +92,12 @@ public @interface SecurityConfig {
      * <p>
      * Declare the role, by {@code <security-role>} in {@code web.xml} or by {@code @DeclareRoles}.
      * <p>
+     * It can also depend on a property of your {@link SecurityUser}, such as {@code isAdmin()}, which needs no declared role:
+     *
+     * <pre>
+     * landingPage = "#{security.user.admin ? '/admin/' : '/user/'}"
+     * </pre>
+     * <p>
      * It must start with one slash.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
@@ -102,7 +108,8 @@ public @interface SecurityConfig {
 
     /**
      * Returns the path to redirect to after logout by the {@code security} bean or by {@link SecurityAuthenticator#logoutAndRedirect}, relative to the context
-     * root. The default is {@code /}.
+     * root. The default is {@code /}. It is evaluated before the logout, so a {@code #{...}} expression can depend on the caller who logs out, as in
+     * {@link #landingPage()}.
      * <p>
      * It must start with one slash.
      * <p>
