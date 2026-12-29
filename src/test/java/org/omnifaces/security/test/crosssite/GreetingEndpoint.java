@@ -10,10 +10,25 @@
  * an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
  * specific language governing permissions and limitations under the License.
  */
-package org.omnifaces.security.test.crosssitenobaseurl.config;
+package org.omnifaces.security.test.crosssite;
 
-import org.omnifaces.security.SecurityConfig;
+import java.io.IOException;
 
-@SecurityConfig(refuseCrossSiteRequests = "true")
-public class WithoutBaseURL {
+import jakarta.websocket.OnOpen;
+import jakarta.websocket.Session;
+import jakarta.websocket.server.ServerEndpoint;
+
+/**
+ * Greets each WebSocket which reaches it.
+ */
+@ServerEndpoint("/socket")
+public class GreetingEndpoint {
+
+    static final String GREETING = "open";
+
+    @OnOpen
+    public void open(Session session) throws IOException {
+        session.getBasicRemote().sendText(GREETING);
+    }
+
 }

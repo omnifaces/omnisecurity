@@ -68,6 +68,16 @@ public class PasswordResetIT extends OmniSecurityIT {
     }
 
     @Test
+    void userWithoutCredentialsCannotLogInUntilPasswordIsReset() {
+        var email = signUp(true);
+        post("deletecredentials", Map.of("email", email));
+        assertEquals(SEND_FAILURE, post("login", Map.of("email", email, "password", PASSWORD)).body());
+        var token = tokenOf(createLink(LinkKind.PASSWORD_RESET, email));
+        assertEquals("true", post("reset", Map.of("token", token, "password", NEW_PASSWORD)).body());
+        assertEquals(SUCCESS, post("login", Map.of("email", email, "password", NEW_PASSWORD)).body());
+    }
+
+    @Test
     void sendPasswordResetMailsLinkToResetPageAndShowsSameMessageForUnknownEmail() {
         var email = signUp(true);
         var body = submit(FORGOT_PAGE, Map.of("email", email.toUpperCase()), "send").body();

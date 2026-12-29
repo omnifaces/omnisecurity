@@ -25,16 +25,11 @@ import jakarta.faces.application.FacesMessage;
 import jakarta.faces.context.FacesContext;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
-import jakarta.servlet.ServletContext;
 
 import org.omnifaces.security.internal.CurrentExchange;
 import org.omnifaces.security.internal.Expression;
 import org.omnifaces.security.internal.Logins;
-import org.omnifaces.security.internal.Mfa;
 import org.omnifaces.security.internal.ProviderOutcome;
-import org.omnifaces.security.internal.RateLimits;
-import org.omnifaces.security.internal.SecuritySettings;
-import org.omnifaces.security.internal.TokenLinks;
 
 /**
  * The {@code security} bean, for Faces pages, e.g.:
@@ -155,9 +150,8 @@ public class SecurityFacade {
     public void login(String email, String password, boolean rememberMe) throws IOException {
         forgetCaller();
 
-        if (!authenticatorWithMessages().loginAndRedirect(email, password, rememberMe)) {
-            addLoginFailedMessage();
-        }
+        authenticatorWithMessages().loginAndRedirect(email, password, rememberMe);
+        showMessage();
     }
 
     /**
@@ -192,8 +186,8 @@ public class SecurityFacade {
 
     /**
      * Changes the password of the logged-in user, see {@link SecurityAuthenticator#changePassword(String, String)}, and adds the configured
-     * {@link SecurityConfig#passwordChangedMessage()} as a global info message, or the {@link SecurityConfig#passwordChangeFailedMessage()} as a global error
-     * message when the current password does not match, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     * {@link SecurityConfig#passwordChangedMessage()} as a global info message, or the {@link SecurityConfig#wrongPasswordMessage()} as a global error message
+     * when the current password does not match, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
      *
      * @param currentPassword The current password as the user typed it.
      * @param newPassword The new password as the user typed it; let the form require it and check its strength, e.g. by {@link SecurePassword}.
@@ -201,25 +195,21 @@ public class SecurityFacade {
      * @throws IllegalStateException When no user is logged in.
      */
     public void changePassword(String currentPassword, String newPassword) {
-        var changed = authenticatorWithMessages().changePassword(currentPassword, newPassword);
+        authenticatorWithMessages().changePassword(currentPassword, newPassword);
         forgetCaller();
-
-        if (changed) {
-            addGlobalMessage(false, settings().getPasswordChangedMessage());
-        }
-        else {
-            addFailureMessage(settings().getPasswordChangeFailedMessage());
-        }
+        showMessage();
     }
 
     /**
      * Forgets every login with remember me of the logged-in user, on all devices, the current one included, see
-     * {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}. Each session which is logged in already stays logged in. It adds no message.
+     * {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}. Each session which is logged in already stays logged in. It adds the configured
+     * {@link SecurityConfig#rememberMeForgottenMessage()} as a global info message.
      *
      * @throws IllegalStateException When no user is logged in, or when the application has no {@link SecurityTokenStore}.
      */
     public void forgetRememberMe() {
-        authenticator.forgetRememberMe(authenticator.getUser().orElseThrow(() -> new IllegalStateException(FORGET_NOT_LOGGED_IN)));
+        authenticatorWithMessages().forgetRememberMe(authenticator.getUser().orElseThrow(() -> new IllegalStateException(FORGET_NOT_LOGGED_IN)));
+        showMessage();
     }
 
     /**
@@ -230,7 +220,8 @@ public class SecurityFacade {
      * @param email The email, in any case and with any surrounding whitespace.
      */
     public void sendEmailVerification(String email) {
-        addSentMessage(authenticatorWithMessages().sendEmailVerification(email), settings().getEmailVerificationSentMessage());
+        authenticatorWithMessages().sendEmailVerification(email);
+        showMessage();
     }
 
     /**
@@ -259,10 +250,10 @@ public class SecurityFacade {
      */
     public void verifyEmail(String token) throws IOException {
         if (authenticatorWithMessages().verifyEmail(token)) {
-            redirectAfterLink(settings().getEmailVerifiedMessage());
+            redirectAfterLink();
         }
         else {
-            addTooManyAttemptsMessageIfMarked();
+            showMessage();
         }
     }
 
@@ -274,7 +265,8 @@ public class SecurityFacade {
      * @param email The email, in any case and with any surrounding whitespace.
      */
     public void sendPasswordReset(String email) {
-        addSentMessage(authenticatorWithMessages().sendPasswordReset(email), settings().getPasswordResetSentMessage());
+        authenticatorWithMessages().sendPasswordReset(email);
+        showMessage();
     }
 
     /**
@@ -305,17 +297,17 @@ public class SecurityFacade {
      */
     public void resetPassword(String token, String newPassword) throws IOException {
         if (authenticatorWithMessages().resetPassword(token, newPassword)) {
-            redirectAfterLink(settings().getPasswordResetMessage());
+            redirectAfterLink();
         }
         else {
-            addTooManyAttemptsMessageIfMarked();
+            showMessage();
         }
     }
 
     /**
      * Mails a link which changes the email of the logged-in user to the given new one, see {@link SecurityAuthenticator#sendEmailChange(String, String)}, and
      * adds the configured {@link SecurityConfig#emailChangeSentMessage()} as a global info message, whether another user has the new email or not, or the
-     * {@link SecurityConfig#passwordChangeFailedMessage()} as a global error message when the current password does not match or the user has none, or the
+     * {@link SecurityConfig#wrongPasswordMessage()} as a global error message when the current password does not match or the user has none, or the
      * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it. It adds the {@link SecurityConfig#emailChangeTooSoonMessage()} when the
      * last email change of the user is too recent, and the {@link SecurityConfig#mfaFailedMessage()} when the user has MFA on: use
      * {@link #sendEmailChange(String, String, String)} for such a user. Let a user without a password set one by {@link #sendPasswordReset(String)} first.
@@ -340,21 +332,9 @@ public class SecurityFacade {
      * @throws IllegalStateException As {@link SecurityAuthenticator#sendEmailChange(String, String, String)} throws it.
      */
     public void sendEmailChange(String currentPassword, String newEmail, String code) {
-        var sent = authenticatorWithMessages().sendEmailChange(currentPassword, newEmail, code);
+        authenticatorWithMessages().sendEmailChange(currentPassword, newEmail, code);
         forgetCaller();
-
-        if (sent) {
-            addGlobalMessage(false, settings().getEmailChangeSentMessage());
-        }
-        else if (TokenLinks.isTooSoon()) {
-            addGlobalMessage(true, settings().getEmailChangeTooSoonMessage());
-        }
-        else if (Mfa.isWrongCode()) {
-            addMfaFailedMessage();
-        }
-        else {
-            addFailureMessage(settings().getPasswordChangeFailedMessage());
-        }
+        showMessage();
     }
 
     /**
@@ -397,10 +377,10 @@ public class SecurityFacade {
      */
     public void changeEmail(String token) throws IOException {
         if (authenticatorWithMessages().changeEmail(token)) {
-            redirectAfterLink(settings().getEmailChangedMessage());
+            redirectAfterLink();
         }
         else {
-            addFailureMessage(settings().getEmailChangeFailedMessage());
+            showMessage();
         }
     }
 
@@ -429,10 +409,10 @@ public class SecurityFacade {
      */
     public void undoEmailChange(String token, String newPassword) throws IOException {
         if (authenticatorWithMessages().undoEmailChange(token, newPassword)) {
-            redirectAfterLink(settings().getEmailChangeUndoneMessage());
+            redirectAfterLink();
         }
         else {
-            addTooManyAttemptsMessageIfMarked();
+            showMessage();
         }
     }
 
@@ -444,7 +424,8 @@ public class SecurityFacade {
      * @param email The email, in any case and with any surrounding whitespace.
      */
     public void sendMagicLink(String email) {
-        addSentMessage(authenticatorWithMessages().sendMagicLink(email), settings().getMagicLinkSentMessage());
+        authenticatorWithMessages().sendMagicLink(email);
+        showMessage();
     }
 
     /**
@@ -470,9 +451,8 @@ public class SecurityFacade {
     public void loginByMagicLink(String token) throws IOException {
         forgetCaller();
 
-        if (!authenticatorWithMessages().loginByMagicLinkAndRedirect(token)) {
-            addLoginFailedMessage();
-        }
+        authenticatorWithMessages().loginByMagicLinkAndRedirect(token);
+        showMessage();
     }
 
     /**
@@ -565,7 +545,7 @@ public class SecurityFacade {
 
     /**
      * Links a login by the given provider to the logged-in user, see {@link SecurityAuthenticator#linkProvider(String, String)}. When the password is wrong, or
-     * the user has none, it adds the configured {@link SecurityConfig#passwordChangeFailedMessage()} as a global error message, or the
+     * the user has none, it adds the configured {@link SecurityConfig#wrongPasswordMessage()} as a global error message, or the
      * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it. After the user comes back from the provider, the page shows the
      * {@link SecurityConfig#providerLinkedMessage()} or the {@link SecurityConfig#providerLinkFailedMessage()} as a global message.
      *
@@ -576,23 +556,22 @@ public class SecurityFacade {
      * @throws IllegalStateException When no user is logged in, or when an attribute of the provider is invalid.
      */
     public void linkProvider(String provider, String currentPassword) throws IOException {
-        var redirected = authenticatorWithMessages().linkProvider(provider, currentPassword);
+        authenticatorWithMessages().linkProvider(provider, currentPassword);
         forgetCaller();
-
-        if (!redirected) {
-            addFailureMessage(settings().getPasswordChangeFailedMessage());
-        }
+        showMessage();
     }
 
     /**
-     * Unlinks all logins by the given provider from the logged-in user, see {@link SecurityAuthenticator#unlinkProvider(String)}.
+     * Unlinks all logins by the given provider from the logged-in user, see {@link SecurityAuthenticator#unlinkProvider(String)}, and adds the configured
+     * {@link SecurityConfig#providerUnlinkedMessage()} as a global info message.
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
      * @throws IllegalStateException When no user is logged in, or the application has no {@link SecurityExternalLoginStore}.
      */
     public void unlinkProvider(String provider) {
-        authenticator.unlinkProvider(provider);
+        authenticatorWithMessages().unlinkProvider(provider);
         forgetCaller();
+        showMessage();
     }
 
     /**
@@ -676,9 +655,8 @@ public class SecurityFacade {
     public void loginByCode(String code) throws IOException {
         forgetCaller();
 
-        if (!authenticatorWithMessages().loginByCodeAndRedirect(code)) {
-            addMfaFailedMessage();
-        }
+        authenticatorWithMessages().loginByCodeAndRedirect(code);
+        showMessage();
     }
 
     /**
@@ -704,7 +682,7 @@ public class SecurityFacade {
     /**
      * Turns MFA on, see {@link SecurityAuthenticator#enableMfa(String, String)}. On success, {@link #getRecoveryCodes()} returns the recovery codes for the
      * rest of the request: let the page show them, and after a login which waited for the setup, go on by {@link #redirectAfterLogin()}. On failure, it adds
-     * the configured {@link SecurityConfig#passwordChangeFailedMessage()} as a global error message when the password is wrong, or the
+     * the configured {@link SecurityConfig#wrongPasswordMessage()} as a global error message when the password is wrong, or the
      * {@link SecurityConfig#mfaFailedMessage()}, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
      *
      * @param currentPassword The current password as the user typed it; ignored when the login waits for the setup.
@@ -715,17 +693,7 @@ public class SecurityFacade {
     public void enableMfa(String currentPassword, String code) {
         recoveryCodes = authenticatorWithMessages().enableMfa(currentPassword, code);
         forgetCaller();
-
-        if (!recoveryCodes.isEmpty()) {
-            return;
-        }
-
-        if (Mfa.isWrongPassword()) {
-            addFailureMessage(settings().getPasswordChangeFailedMessage());
-        }
-        else {
-            addMfaFailedMessage();
-        }
+        showMessage();
     }
 
     /**
@@ -760,25 +728,23 @@ public class SecurityFacade {
     }
 
     /**
-     * Turns MFA off, see {@link SecurityAuthenticator#disableMfa(String)}. On failure, it adds the configured {@link SecurityConfig#mfaFailedMessage()} as a
-     * global error message, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     * Turns MFA off, see {@link SecurityAuthenticator#disableMfa(String)}, and adds the configured {@link SecurityConfig#mfaDisabledMessage()} as a global info
+     * message. On failure, it adds the {@link SecurityConfig#mfaFailedMessage()} as a global error message, or the
+     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
      *
      * @param code The code of the authenticator app, or a recovery code, as the user typed it.
      * @throws IllegalStateException When no user is logged in, or when a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is
      * missing, invalid or another one than the secret was stored with.
      */
     public void disableMfa(String code) {
-        var disabled = authenticatorWithMessages().disableMfa(code);
+        authenticatorWithMessages().disableMfa(code);
         forgetCaller();
-
-        if (!disabled) {
-            addMfaFailedMessage();
-        }
+        showMessage();
     }
 
     /**
      * Replaces the recovery codes, see {@link SecurityAuthenticator#replaceRecoveryCodes(String)}. On success, {@link #getRecoveryCodes()} returns the new ones
-     * for the rest of the request. On failure, it adds a message as {@link #disableMfa(String)} does.
+     * for the rest of the request. On failure, it adds a message as {@link #disableMfa(String)} does on failure.
      *
      * @param code The code of the authenticator app, or a recovery code, as the user typed it.
      * @throws IllegalStateException When no user is logged in, when the application has no {@link SecurityTokenStore}, or when a code of an authenticator app
@@ -787,10 +753,7 @@ public class SecurityFacade {
     public void replaceRecoveryCodes(String code) {
         recoveryCodes = authenticatorWithMessages().replaceRecoveryCodes(code);
         forgetCaller();
-
-        if (recoveryCodes.isEmpty()) {
-            addMfaFailedMessage();
-        }
+        showMessage();
     }
 
     /**
@@ -806,79 +769,25 @@ public class SecurityFacade {
         return authenticator;
     }
 
-    private void redirectAfterLink(String message) throws IOException {
+    /**
+     * Shows {@link SecurityAuthenticator#getLastMessage()} as a global message, if any.
+     */
+    private void showMessage() {
+        authenticator.getLastMessage().ifPresent(message -> {
+            var severity = message.isError() ? FacesMessage.SEVERITY_ERROR : FacesMessage.SEVERITY_INFO;
+            FacesContext.getCurrentInstance().addMessage(null, new FacesMessage(severity, message.getText(), null));
+        });
+    }
+
+    private void redirectAfterLink() throws IOException {
         forgetCaller();
-        addGlobalMessage(false, message);
+        showMessage();
         var externalContext = FacesContext.getCurrentInstance().getExternalContext();
         externalContext.getSession(true); // MyFaces stores the flash in the session after the redirect is committed, and the link may have logged out.
         var flash = externalContext.getFlash();
         flash.setKeepMessages(true);
         flash.setRedirect(true);
         Logins.redirectAfterLink();
-    }
-
-    // Helpers ---------------------------------------------------------------------------------------------------------
-
-    private void addLoginFailedMessage() {
-        if (isEmailNotVerified()) {
-            addGlobalMessage(true, settings().getEmailNotVerifiedMessage());
-        }
-        else {
-            addFailureMessage(authenticator.isMfaSetupRefused() ? settings().getMfaSetupRefusedMessage() : settings().getLoginFailedMessage());
-        }
-    }
-
-    private static void addMfaFailedMessage() {
-        addFailureMessage(settings().getMfaFailedMessage());
-    }
-
-    /**
-     * Adds the given message as a global error message, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused an attempt in the
-     * current request.
-     */
-    private static void addFailureMessage(String message) {
-        if (!addTooManyAttemptsMessageIfMarked()) {
-            addGlobalMessage(true, message);
-        }
-    }
-
-    /**
-     * Adds the given message as a global info message when a link was sent, else the {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message.
-     */
-    private static void addSentMessage(boolean sent, String message) {
-        if (sent) {
-            addGlobalMessage(false, message);
-        }
-        else {
-            addTooManyAttemptsMessage();
-        }
-    }
-
-    private static void addTooManyAttemptsMessage() {
-        addGlobalMessage(true, settings().getTooManyAttemptsMessage());
-    }
-
-    /**
-     * Adds the {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message when a rate limit refused an attempt in the current request, and
-     * returns whether it did.
-     */
-    private static boolean addTooManyAttemptsMessageIfMarked() {
-        var marked = RateLimits.isMarked();
-
-        if (marked) {
-            addTooManyAttemptsMessage();
-        }
-
-        return marked;
-    }
-
-    private static void addGlobalMessage(boolean error, String text) {
-        var severity = error ? FacesMessage.SEVERITY_ERROR : FacesMessage.SEVERITY_INFO;
-        FacesContext.getCurrentInstance().addMessage(null, new FacesMessage(severity, text, null));
-    }
-
-    private static SecuritySettings settings() {
-        return SecuritySettings.of((ServletContext) FacesContext.getCurrentInstance().getExternalContext().getContext());
     }
 
 }

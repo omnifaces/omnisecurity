@@ -67,6 +67,7 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     public void updatePasswordHash(User user, String passwordHash) {
+ *         ensureCredentials(user);
  *         isUpdated(
  *             user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :passwordHash WHERE c.userId = :id")
  *                 .setParameter("passwordHash", passwordHash)
@@ -104,16 +105,24 @@ import java.util.Optional;
  *         return true;
  *     }
  *
+ *     private void ensureCredentials(User user) {
+ *         entityManager.find(User.class, user.getId()).ensureCredentials();
+ *         entityManager.flush(); // Not every provider does so before an UPDATE query.
+ *     }
+ *
  *     // Only for MFA.
  *
  *     &#64;Override
  *     public boolean createTotpSecret(User user, String totpSecret, long timeStep) {
- *         return entityManager
- *             .createQuery("UPDATE Credentials c SET c.totpSecret = :totpSecret, c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpSecret IS NULL")
- *             .setParameter("totpSecret", totpSecret)
- *             .setParameter("timeStep", timeStep)
- *             .setParameter("id", user.getId())
- *             .executeUpdate() &gt; 0;
+ *         ensureCredentials(user);
+ *         return isUpdated(
+ *             user,
+ *             entityManager
+ *                 .createQuery("UPDATE Credentials c SET c.totpSecret = :totpSecret, c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpSecret IS NULL")
+ *                 .setParameter("totpSecret", totpSecret)
+ *                 .setParameter("timeStep", timeStep)
+ *                 .setParameter("id", user.getId())
+ *         );
  *     }
  *
  *     &#64;Override
@@ -209,7 +218,8 @@ public interface SecurityUserStore<U extends SecurityUser> {
      * which uses {@link SecurityAuthenticator#sendEmailChange(String, String)}, whose undo needs only this one.
      * <p>
      * When using Jakarta Persistence, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Update only the column of the
-     * password hash, by the ID, as above.
+     * password hash, by the ID, as above. When the user has no row for it yet, insert one. When nothing is stored, throw an exception, else the user is told
+     * that the password is changed while it is not.
      * <p>
      * See the tables recommended in {@link SecurityUser}.
      *

@@ -34,12 +34,14 @@ import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityConfig;
 
 /**
- * A request which changes something is refused when a browser sends it for another site than the origin of the {@code baseURL}, or an additional one.
+ * A request which changes something is refused when a browser sends it for another site than the origin of the {@code baseURL}, or an additional one. Without
+ * {@code baseURL}, only the {@code Sec-Fetch-Site} header tells so.
  */
 class CrossSiteRequestsTest {
 
     private static final String SITE = "Sec-Fetch-Site";
     private static final String ORIGIN = "Origin";
+    private static final String HOST = "Host";
     private static final String BASE_ORIGIN = "https://example.com";
     private static final String ADDITIONAL_ORIGIN = "https://app.example.com:8443";
     private static final String FOREIGN_ORIGIN = "https://evil.example";
@@ -54,6 +56,7 @@ class CrossSiteRequestsTest {
     private DispatcherType dispatcherType = DispatcherType.REQUEST;
     private int status;
     private boolean errorPage;
+    private boolean secure;
 
     @SecurityConfig(baseURL = "https://EXAMPLE.com:443/app", additionalAllowedOrigins = "https://App.example.com:8443")
     private static class Refusing {
@@ -71,16 +74,16 @@ class CrossSiteRequestsTest {
     private static class ELBaseURL {
     }
 
-    @SecurityConfig(refuseCrossSiteRequests = "true")
+    @SecurityConfig
     private static class WithoutBaseURL {
     }
 
-    @SecurityConfig(refuseCrossSiteRequests = "#{config.refuse}")
-    private static class ELWithoutBaseURL {
+    @SecurityConfig(refuseCrossSiteRequests = "true")
+    private static class ExplicitlyRefusingWithoutBaseURL {
     }
 
     @SecurityConfig(additionalAllowedOrigins = "https://app.example.com")
-    private static class NotRefusingWithoutBaseURL {
+    private static class AdditionalOriginWithoutBaseURL {
     }
 
     @SecurityConfig(baseURL = "https://example.com", refuseCrossSiteRequests = "yes")
@@ -167,6 +170,46 @@ class CrossSiteRequestsTest {
     }
 
     @Test
+    void handshakeOfOtherOriginIsRefused() throws IOException {
+        configure(Refusing.class);
+        assertRefused("GET", handshake(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+        assertRefused("GET", handshake(SITE, "same-site", ORIGIN, "http://localhost:9090"));
+        assertRefused("GET", handshake(ORIGIN, FOREIGN_ORIGIN));
+        assertRefused("GET", handshake(ORIGIN, "null"));
+        assertAllowed("GET", handshake(SITE, "same-site", ORIGIN, ADDITIONAL_ORIGIN));
+        assertAllowed("GET", handshake(ORIGIN, BASE_ORIGIN));
+        assertAllowed("GET", handshake());
+    }
+
+    @Test
+    void handshakeOfOwnHostIsAllowed() throws IOException {
+        for (var type : List.of(Refusing.class, WithoutBaseURL.class)) {
+            configure(type);
+            assertAllowed("GET", handshake(ORIGIN, "http://localhost:8080"));
+            assertAllowed("GET", handshake(ORIGIN, "https://localhost:8080"));
+        }
+
+        configure(Refusing.class);
+        assertRefused("POST", Map.of(HOST, "localhost:8080", ORIGIN, "http://localhost:8080"));
+        secure = true;
+        assertAllowed("GET", handshake(ORIGIN, "https://localhost:8080"));
+        assertRefused("GET", handshake(ORIGIN, "http://localhost:8080"));
+    }
+
+    @Test
+    void fetchSiteAloneDecidesOnHandshakeOfOtherHostWithoutBaseURL() throws IOException {
+        configure(WithoutBaseURL.class);
+        assertRefused("GET", handshake(SITE, "same-site", ORIGIN, FOREIGN_ORIGIN));
+        assertAllowed("GET", handshake(ORIGIN, FOREIGN_ORIGIN));
+    }
+
+    @Test
+    void handshakeIsAllowedWhenNotRefusing() throws IOException {
+        configure(NotRefusing.class);
+        assertAllowed("GET", handshake(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+    }
+
+    @Test
     void refusingCanBeTurnedOnExplicitly() throws IOException {
         configure(ExplicitlyRefusing.class);
         assertRefused("POST", Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
@@ -179,9 +222,28 @@ class CrossSiteRequestsTest {
     }
 
     @Test
-    void nothingIsRefusedWithoutBaseURL() throws IOException {
-        configure(NotRefusingWithoutBaseURL.class);
-        assertAllowed("POST", Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+    void fetchSiteAloneDecidesWithoutBaseURL() throws IOException {
+        configure(WithoutBaseURL.class);
+        assertRefused("POST", Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+        assertRefused("POST", Map.of(SITE, "cross-site"));
+        assertRefused("POST", Map.of(SITE, "same-site", ORIGIN, "https://app.example.com"));
+        assertAllowed("POST", Map.of(SITE, "same-origin", ORIGIN, BASE_ORIGIN));
+        assertAllowed("POST", Map.of(SITE, "none"));
+        assertAllowed("POST", Map.of(ORIGIN, BASE_ORIGIN));
+        assertAllowed("POST", Map.of());
+    }
+
+    @Test
+    void additionalOriginIsAllowedWithoutBaseURL() throws IOException {
+        configure(AdditionalOriginWithoutBaseURL.class);
+        assertAllowed("POST", Map.of(SITE, "same-site", ORIGIN, "https://app.example.com"));
+        assertRefused("POST", Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
+    }
+
+    @Test
+    void refusingCanBeTurnedOnExplicitlyWithoutBaseURL() throws IOException {
+        configure(ExplicitlyRefusingWithoutBaseURL.class);
+        assertRefused("POST", Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
     }
 
     @Test
@@ -190,12 +252,6 @@ class CrossSiteRequestsTest {
         assertAllowed("POST", Map.of(SITE, "same-origin", ORIGIN, BASE_ORIGIN));
         assertAllowed("POST", Map.of());
         assertThrows(Throwable.class, () -> refuse("POST", Map.of(ORIGIN, FOREIGN_ORIGIN))); // Unit tests have no EL, so evaluating fails.
-    }
-
-    @Test
-    void needsBaseURL() {
-        assertInvalid(WithoutBaseURL.class, "refuseCrossSiteRequests");
-        assertInvalid(ELWithoutBaseURL.class, "refuseCrossSiteRequests");
     }
 
     @Test
@@ -228,6 +284,19 @@ class CrossSiteRequestsTest {
         assertTrue(exception.getMessage().contains(attribute), exception.getMessage());
     }
 
+    /**
+     * Returns the headers of a WebSocket handshake at {@code localhost:8080}, with the given ones, as alternating names and values.
+     */
+    private static Map<String, String> handshake(String... headers) {
+        var handshake = new HashMap<>(Map.of("Upgrade", "websocket", HOST, "localhost:8080"));
+
+        for (var i = 0; i < headers.length; i += 2) {
+            handshake.put(headers[i], headers[i + 1]);
+        }
+
+        return handshake;
+    }
+
     private void assertAllowed(String method, Map<String, String> headers) throws IOException {
         assertFalse(refuse(method, headers), () -> method + headers);
         assertEquals(0, status);
@@ -245,6 +314,7 @@ class CrossSiteRequestsTest {
             case "getHeader" -> headers.get(args[0]);
             case "getServletContext" -> context;
             case "getDispatcherType" -> dispatcherType;
+            case "isSecure" -> secure;
             default -> throw new UnsupportedOperationException(method);
         });
         return CrossSiteRequests.refuse(request, stub(HttpServletResponse.class, (method, args) -> {

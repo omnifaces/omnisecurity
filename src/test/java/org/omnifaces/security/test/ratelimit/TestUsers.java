@@ -28,6 +28,7 @@ public class TestUsers {
     public static final String PASSWORD = "secret";
     public static final String WRONG_PASSWORD = "wrong";
     public static final String ANN = "ann@example.com";
+    public static final String RIA = "ria@example.com";
     public static final String BEN = "ben@example.com";
     public static final String CID = "cid@example.com";
     public static final String DAN = "dan@example.com";
@@ -42,9 +43,10 @@ public class TestUsers {
     public static final String MIA = "mia@example.com";
     public static final String NED = "ned@example.com";
     public static final String OLA = "ola@example.com";
+    public static final String SAM = "sam@example.com";
 
     void create(@Observes @Initialized(ApplicationScoped.class) Object event, UserService userService, SecurityPasswords passwords) {
-        for (var email : new String[] { ANN, BEN, CID, DAN, EVE, FAY, GUS, HAL, IVY, JAY, KIM, LEO, MIA, NED, OLA }) {
+        for (var email : new String[] { ANN, BEN, CID, DAN, EVE, FAY, GUS, HAL, IVY, JAY, KIM, LEO, MIA, NED, OLA, RIA, SAM }) {
             userService.create(email, passwords.hash(PASSWORD));
         }
     }

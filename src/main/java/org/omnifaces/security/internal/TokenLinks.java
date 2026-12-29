@@ -148,18 +148,18 @@ public class TokenLinks {
         }
 
         userStores.get();
-        rateLimits.linkSendOfUser(Settings.of(kind).rateLimit());
+        rateLimits.linkSendOfUser(kind, Settings.of(kind).rateLimit());
         tokenStores.get();
         requireMailer();
         executor.requireAvailable();
     }
 
     /**
-     * Counts the sending of a link to the given email, and returns whether the rate limits let it through, see
-     * {@link RateLimits#allowsLinkSend(Optional, String)}. Follow it by {@link #sendCounted(LinkKind, String)}.
+     * Counts the sending of a link of the given kind to the given email, and returns whether the rate limits let it through, see
+     * {@link RateLimits#allowsLinkSend(LinkKind, Optional, String)}. Follow it by {@link #sendCounted(LinkKind, String)}.
      */
-    boolean allowsSend(String email) {
-        return rateLimits.allowsLinkSend(SecuritySettings.current().getLinkRateLimit(), email);
+    boolean allowsSend(LinkKind kind, String email) {
+        return rateLimits.allowsLinkSend(kind, SecuritySettings.current().getLinkRateLimit(), email);
     }
 
     private Optional<Link> create(
@@ -206,8 +206,8 @@ public class TokenLinks {
      * {@link #create(LinkKind, String)}. It evaluates the settings and checks the beans on the current thread, and does nothing more there. In the background,
      * it does nothing when no link is created, and logs a warning when creating or mailing fails, with only the type of the exception, which may name the
      * email; the exception itself is logged at {@code FINE}. The same goes when the executor rejects the task. It does nothing when a rate limit refuses it,
-     * see {@link RateLimits#allowsLinkSend(Optional, String)}, and in the background it creates no link when the limit per email of the found user refuses it,
-     * see {@link RateLimits#linkSendOfUser(Optional)}.
+     * see {@link RateLimits#allowsLinkSend(LinkKind, Optional, String)}, and in the background it creates no link when the limit per email of the found user
+     * refuses it, see {@link RateLimits#linkSendOfUser(LinkKind, Optional)}.
      *
      * @param kind The kind of link.
      * @param email The email, in any case and with any surrounding whitespace.
@@ -227,7 +227,7 @@ public class TokenLinks {
         var settings = Settings.of(kind);
         var tokenStore = tokenStores.get();
 
-        if (!rateLimits.allowsLinkSend(settings.rateLimit(), email)) {
+        if (!rateLimits.allowsLinkSend(kind, settings.rateLimit(), email)) {
             return false;
         }
 
@@ -236,7 +236,7 @@ public class TokenLinks {
     }
 
     /**
-     * Sends a link as {@link #send(LinkKind, String)} does, after {@link #allowsSend(String)} counted it.
+     * Sends a link as {@link #send(LinkKind, String)} does, after {@link #allowsSend(LinkKind, String)} counted it.
      */
     void sendCounted(LinkKind kind, String email) {
         sendCounted(kind, Settings.of(kind), tokenStores.get(), email, user -> true);
@@ -246,7 +246,7 @@ public class TokenLinks {
         LinkKind kind, Settings settings, SecurityTokenStore<SecurityUser> tokenStore, String email, Predicate<SecurityUser> allowed
     )
     {
-        var allowsUser = rateLimits.linkSendOfUser(settings.rateLimit());
+        var allowsUser = rateLimits.linkSendOfUser(kind, settings.rateLimit());
         mail(
             mailer -> create(kind, settings, tokenStore, email, allowed.and(user -> allowsUser.test(user.getEmail())))
                 .ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri(), link.email()))

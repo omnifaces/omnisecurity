@@ -24,6 +24,7 @@ import org.omnifaces.security.SecurityAuthenticator;
 import org.omnifaces.security.SecurityPasswords;
 import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.internal.TokenLinks;
+import org.omnifaces.security.test.app.MessagePrinter;
 import org.omnifaces.security.test.app.User;
 import org.omnifaces.security.test.app.UserService;
 import org.omnifaces.security.test.emailverification.BlockingUserService;
@@ -90,6 +91,8 @@ public class AccountServlet extends HttpServlet {
             case "/verify" -> writer.print(authenticator.verifyEmail(token));
             default -> throw new IllegalArgumentException(request.getServletPath());
         }
+
+        MessagePrinter.print(request, response, authenticator);
     }
 
     private static void printUnless(boolean handled, HttpServletResponse response) throws IOException {

@@ -18,7 +18,7 @@ Nor does it need to reinvent the security measures around them, which are easy t
 - Attempts are limited per client, per email and per user, see [Rate limits](#rate-limits).
 - A login changes the session ID, and a password change logs out the other sessions, see [Logged-in sessions](#logged-in-sessions).
 - A user whose email was changed by somebody else can take the account back, see [Undo an email change](#undo-an-email-change).
-- Posts from another site are refused once the URL of your application is configured, see [Cross-site requests](#cross-site-requests).
+- Posts and WebSocket handshakes from another site are refused, see [Cross-site requests](#cross-site-requests).
 
 **Status: under development.**
 Nothing has been released yet.
@@ -145,7 +145,8 @@ The user which OmniSecurity passes to `SecurityUserStore` methods may be stale: 
 Update only the asked column by the ID instead.
 This is not specific to OmniSecurity, the same goes for the saves of your own application beyond `SecurityUserStore` methods.
 When you keep the credentials in a separate table, as the javadoc of `SecurityUser` shows, an existing user may lack a row in it, e.g. one without a password.
-Let `updatePasswordHash` and `createTotpSecret` of `SecurityUserStore` insert it.
+Let `updatePasswordHash` and `createTotpSecret` of `SecurityUserStore` insert it, as its javadoc shows, and let `getPasswordHash` return `null` meanwhile.
+When `updatePasswordHash` stores nothing, let it throw an exception, else a password reset reports success while the password is not changed.
 
 <details>
 <summary><b>Hibernate notes</b></summary>
@@ -241,6 +242,7 @@ public class LoginServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/login.jsp").forward(request, response);
     }
 
@@ -250,14 +252,20 @@ public class LoginServlet extends HttpServlet {
         var password = request.getParameter("password");
 
         if (!authenticator.loginAndRedirect(email, password)) {
-            request.setAttribute("error", "Login failed.");
-            request.getRequestDispatcher("/WEB-INF/login.jsp").forward(request, response);
+            doGet(request, response);
         }
     }
 }
 ```
 
-Its `logoutAndRedirect` logs out and redirects to the page of `@SecurityConfig(logoutPage)`.
+`getLastMessage()` returns the message which the `#{security}` managed bean would show on a Faces page: why the login failed, or how another action ended.
+It is empty when there is nothing to tell, such as on the first visit, so the JSP can always show it by `<c:out value="${message.text}" />`.
+`isError()` of the message tells whether the action failed, e.g. for its color.
+The texts are the same settings of `@SecurityConfig`, e.g. `@SecurityConfig(loginFailedMessage)`.
+To localize them without Faces, let the expression name a CDI bean of your application, e.g. `#{yourMessages.loginFailed}`: a resource bundle of `faces-config.xml` only works within a Faces request.
+The message belongs to the current request, so when you redirect, keep its text in the session to show it on the next page.
+
+`logoutAndRedirect` of `SecurityAuthenticator` logs out and redirects to the page of `@SecurityConfig(logoutPage)`.
 
 ```java
 @WebServlet("/logout")
@@ -307,6 +315,9 @@ public class LoginResource {
     }
 }
 ```
+
+When the client shows a text to the user, return the one of `getLastMessage()`, as the servlet above does.
+Let the client decide by the status code and not by the text, because the text can be localized.
 
 A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless your application adds a mechanism which writes the response itself.
 
@@ -367,7 +378,7 @@ It counts as a password login for the [rate limits](#rate-limits).
 <details open>
 <summary><b>Faces</b></summary>
 
-`changePassword` of the `#{security}` managed bean shows `@SecurityConfig(passwordChangedMessage)`, or `@SecurityConfig(passwordChangeFailedMessage)` when the current password is wrong, or `@SecurityConfig(tooManyAttemptsMessage)` when there are too many attempts, see also [Rate limits](#rate-limits).
+`changePassword` of the `#{security}` managed bean shows `@SecurityConfig(passwordChangedMessage)`, or `@SecurityConfig(wrongPasswordMessage)` when the current password is wrong, or `@SecurityConfig(tooManyAttemptsMessage)` when there are too many attempts, see also [Rate limits](#rate-limits).
 The form below lets the user type the new password twice, and checks that both are equal by `<o:validateEqual>` of [OmniFaces](https://omnifaces.org).
 
 ```xml
@@ -390,7 +401,7 @@ Without OmniFaces, bind the confirmation to a property too, and compare both by 
 <details>
 <summary><b>Servlet</b></summary>
 
-`changePassword` of `SecurityAuthenticator` returns whether it changed the password.
+`changePassword` of `SecurityAuthenticator` returns whether it changed the password, and `getLastMessage()` then tells it to the user.
 It throws an exception when nobody is logged in, so protect the URL of the servlet, e.g. by the `/user/*` above.
 
 ```java
@@ -402,6 +413,7 @@ public class ChangePasswordServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/change-password.jsp").forward(request, response);
     }
 
@@ -409,10 +421,8 @@ public class ChangePasswordServlet extends HttpServlet {
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         var currentPassword = request.getParameter("currentPassword");
         var newPassword = request.getParameter("newPassword"); // Validate it first, see "Password strength".
-        var changed = authenticator.changePassword(currentPassword, newPassword);
-        var failure = authenticator.isRateLimited() ? "Too many attempts. Try again later." : "The current password is wrong.";
-        request.setAttribute("message", changed ? "Your password is changed." : failure);
-        request.getRequestDispatcher("/WEB-INF/change-password.jsp").forward(request, response);
+        authenticator.changePassword(currentPassword, newPassword);
+        doGet(request, response);
     }
 }
 ```
@@ -516,6 +526,17 @@ With `@SecurityConfig(refreshLoginOnUserChange = "false")`, a session keeps the 
 That is discouraged: a thief who is logged in then stays so after a password change, a password reset or a block of the user.
 
 Finding the user costs one lookup per request of a logged-in session; the primary key has an index already, any other column needs one.
+Faces resources cost none when the user was found less than a minute ago, so the images, scripts and stylesheets of a page do not add up.
+A change of the user, such as another password, applies to those within a minute, and to everything else at once.
+Configure your other static files by `@SecurityConfig(refreshLoginExcludedPaths)`, and repeat the default, which it replaces:
+
+```java
+@SecurityConfig(…, refreshLoginExcludedPaths = { "/jakarta.faces.resource/*", "/static/*", "*.png" })
+public class ApplicationConfig {
+}
+```
+
+Name only static files: a page or a servlet would show the earlier groups for up to a minute.
 When you cache the lookup, use a cache which all nodes of a cluster share or clear together.
 Otherwise, a node with an old entry does not see a password change until that entry expires: old sessions stay logged in there, and a login with the new password fails.
 
@@ -524,6 +545,7 @@ A session which stays in use ends 30 days after the login, as [NIST SP 800-63B-4
 Configure it by `@SecurityConfig(sessionMaxAge)`, from one minute to one year.
 When your application [needs two factors for everyone](#require-mfa), NIST advises [at most 24 hours](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal2reauth): set `sessionMaxAge = "P1D"` then.
 A [remember me](#remember-me) cookie logs in again after it, so do not set `rememberMeMaxAge` longer.
+A session which the cookie logged in ends together with the remember me, unless that is sliding.
 `0` turns the maximum off, which is discouraged: a thief of a session could then use it without end.
 
 A login needs cookies: OmniSecurity automatically turns off session IDs in URLs, such as `;jsessionid=...`, because they leak, and does not start when your application turns them on again.
@@ -585,7 +607,8 @@ Logout deletes the token; its cookie is removed on logout or on its next use.
 When another request replaced the token of that cookie already, a thief may have the new one, so logout then deletes all remember me tokens of the user.
 
 A login with remember me lasts 30 days by default, counted from the login itself: a login by the cookie does not extend it.
-A session which is open at that moment goes on until it expires, or until its `@SecurityConfig(sessionMaxAge)`, see also [Logged-in sessions](#logged-in-sessions).
+A session which the cookie logged in ends at that moment as well.
+When a browser sends several requests with the same cookie at the same time, e.g. when it restores its tabs, that session may end after 8 hours, and the cookie then logs in again.
 Configure it by `@SecurityConfig(rememberMeMaxAge)`, as `java.time.Duration` takes it, from one day to one year, e.g. 14 days.
 
 ```java
@@ -625,14 +648,15 @@ Jakarta Security offers no `SameSite` for it, so the default of the browser appl
 
 `forgetRememberMe` of the `#{security}` managed bean lets the logged-in user forget all devices, the current one included.
 The user stays logged in.
-It shows no message, and throws an exception when nobody is logged in.
+It shows `@SecurityConfig(rememberMeForgottenMessage)`, and throws an exception when nobody is logged in.
 
 ```xml
 <h:form>
     <h:commandButton value="Forget all devices" action="#{security.forgetRememberMe}">
-        <f:ajax />
+        <f:ajax render=":messages" />
     </h:commandButton>
 </h:form>
+<h:messages id="messages" />
 ```
 
 </details>
@@ -672,7 +696,7 @@ Email verification, password reset, email change and magic links are links with 
 Configure the absolute URL of your application by `@SecurityConfig(baseURL)`; without it, no link can be sent, and OmniSecurity will log a warning when your application starts.
 OmniSecurity builds the links from `baseURL`, never from the request URI.
 Use `https` in production, because a link proves control of the email, and a magic link logs in; `http` on a host which is not local will log a warning.
-Configuring `baseURL` also makes OmniSecurity refuse posts from another site, see also [Cross-site requests](#cross-site-requests).
+Configuring `baseURL` also lets OmniSecurity refuse WebSocket handshakes from another site, and posts from there by an old browser, see also [Cross-site requests](#cross-site-requests).
 
 ```java
 @SecurityConfig(…, baseURL = "https://example.com")
@@ -754,6 +778,7 @@ When the email is in use already, the lambda is not called, and the owner of the
 The owner then gets in by a new password, also when another person signed up with that email before.
 `signUp` returns `true` in both cases, so show the same message: the page then does not tell whether the email is registered.
 It returns `false` only when a [rate limit](#rate-limits) refuses the sign-up.
+`getLastMessage()` then returns the `@SecurityConfig(tooManyAttemptsMessage)`; it is empty when `signUp` returns `true`, because that text is yours.
 
 Mind this:
 
@@ -823,9 +848,9 @@ public class YourSignUpBacking {
     private SecurityAuthenticator authenticator;
 
     public void signUp() {
-        var allowed = authenticator.signUp(form.getEmail(), form.getPassword(),
+        authenticator.signUp(form.getEmail(), form.getPassword(),
             (normalizedEmail, passwordHash) -> yourUserService.create(normalizedEmail, passwordHash, form.getName()));
-        var message = allowed ? "Open the link in the mail to finish the sign-up." : "Too many attempts. Try again later.";
+        var message = authenticator.getLastMessage().map(SecurityMessage::getText).orElse("Open the link in the mail to finish the sign-up.");
         FacesContext.getCurrentInstance().addMessage(null, new FacesMessage(message));
     }
 
@@ -877,9 +902,10 @@ public class SignUpServlet extends HttpServlet {
             return;
         }
 
-        var allowed = authenticator.signUp(form.getEmail(), form.getPassword(),
+        authenticator.signUp(form.getEmail(), form.getPassword(),
             (normalizedEmail, passwordHash) -> yourUserService.create(normalizedEmail, passwordHash, form.getName()));
-        request.setAttribute("message", allowed ? "Open the link in the mail to finish the sign-up." : "Too many attempts. Try again later.");
+        request.setAttribute("message", authenticator.getLastMessage()
+            .orElseGet(() -> new SecurityMessage("Open the link in the mail to finish the sign-up.", false)));
         doGet(request, response);
     }
 }
@@ -997,7 +1023,7 @@ It does so only when the password matches, so it tells nothing to whoever does n
 <summary><b>Servlet</b></summary>
 
 This servlet sends a new link.
-The `send...` method returns `false` only when a rate limit refuses it, so the answer does not tell whether the email is registered.
+The message is the same whether the email is registered or not, unless a rate limit refuses it.
 
 ```java
 @WebServlet("/send-verification")
@@ -1008,15 +1034,15 @@ public class SendVerificationServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/send-verification.jsp").forward(request, response);
     }
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         var email = request.getParameter("email");
-        var sent = authenticator.sendEmailVerification(email);
-        request.setAttribute("message", sent ? "When the email is registered and not verified yet, a verification link is on its way." : "Too many attempts. Try again later.");
-        request.getRequestDispatcher("/WEB-INF/send-verification.jsp").forward(request, response);
+        authenticator.sendEmailVerification(email);
+        doGet(request, response);
     }
 }
 ```
@@ -1036,6 +1062,7 @@ public class VerifyServlet extends HttpServlet {
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         var token = request.getParameter("token");
         request.setAttribute("user", authenticator.getEmailVerificationUser(token).orElse(null));
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/verify.jsp").forward(request, response);
     }
 
@@ -1054,7 +1081,7 @@ public class VerifyServlet extends HttpServlet {
 ```
 
 `loginAndRedirect` returns `false` for a user whose email is not verified, as for a wrong password.
-`isEmailNotVerified()` then tells them apart, and returns `true` only when the password matches.
+`getLastMessage()` and `isEmailNotVerified()` then tell them apart; the latter returns `true` only when the password matches.
 
 </details>
 
@@ -1169,7 +1196,7 @@ The button also updates the `<h:panelGroup>` around the form, so that the page t
 <summary><b>Servlet</b></summary>
 
 This servlet sends the link.
-The `send...` method returns `false` only when a rate limit refuses it, so the answer does not tell whether the email is registered.
+The message is the same whether the email is registered or not, unless a rate limit refuses it.
 
 ```java
 @WebServlet("/forgot-password")
@@ -1180,15 +1207,15 @@ public class ForgotPasswordServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/forgot-password.jsp").forward(request, response);
     }
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         var email = request.getParameter("email");
-        var sent = authenticator.sendPasswordReset(email);
-        request.setAttribute("message", sent ? "When the email is registered, a password reset link is on its way." : "Too many attempts. Try again later.");
-        request.getRequestDispatcher("/WEB-INF/forgot-password.jsp").forward(request, response);
+        authenticator.sendPasswordReset(email);
+        doGet(request, response);
     }
 }
 ```
@@ -1208,6 +1235,7 @@ public class ResetPasswordServlet extends HttpServlet {
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         var token = request.getParameter("token");
         request.setAttribute("user", authenticator.getPasswordResetUser(token).orElse(null));
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/reset-password.jsp").forward(request, response);
     }
 
@@ -1396,6 +1424,7 @@ authenticator.sendEmailChange(currentPassword, newEmail, code); // The same, for
 authenticator.isEmailChangeAllowed(); // Returns false when the last change is too recent, or the user has no password.
 authenticator.getEmailChange(token); // Returns the new email, or empty when the link does not work for this user.
 authenticator.changeEmail(token); // Returns whether the email is changed.
+authenticator.getLastMessage(); // Returns the message which tells the user how the last of the above ended.
 ```
 
 </details>
@@ -1484,6 +1513,7 @@ Use the same methods of `SecurityAuthenticator`, and call `undoEmailChange` only
 ```java
 authenticator.getEmailChangeUndo(token); // Returns the old email, or empty when the link does not work.
 authenticator.undoEmailChange(token, newPassword); // Returns whether the change is undone.
+authenticator.getLastMessage(); // Returns the message which tells the user that it is undone, or that a rate limit refused it.
 ```
 
 </details>
@@ -1561,7 +1591,7 @@ A link which is used up between showing the page and clicking the button logs no
 <summary><b>Servlet</b></summary>
 
 This servlet sends the link.
-The `send...` method returns `false` only when a rate limit refuses it, so the answer does not tell whether the email is registered.
+The message is the same whether the email is registered or not, unless a rate limit refuses it.
 
 ```java
 @WebServlet("/send-magic-link")
@@ -1572,15 +1602,15 @@ public class SendMagicLinkServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/send-magic-link.jsp").forward(request, response);
     }
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         var email = request.getParameter("email");
-        var sent = authenticator.sendMagicLink(email);
-        request.setAttribute("message", sent ? "When the email is registered, a login link is on its way." : "Too many attempts. Try again later.");
-        request.getRequestDispatcher("/WEB-INF/send-magic-link.jsp").forward(request, response);
+        authenticator.sendMagicLink(email);
+        doGet(request, response);
     }
 }
 ```
@@ -1600,6 +1630,7 @@ public class MagicLinkServlet extends HttpServlet {
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         var token = request.getParameter("token");
         request.setAttribute("user", authenticator.getMagicLinkUser(token).orElse(null));
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/magic-link.jsp").forward(request, response);
     }
 
@@ -1672,6 +1703,7 @@ The page of the link still renders when the login fails, so let it tell why:
 | The user must verify the email to [set up MFA](#require-mfa) | `#{security.emailNotVerified}` | `isEmailNotVerified()` |
 
 In the last two cases, the link is used up as well, so check them first.
+Without Faces, `getLastMessage()` returns the message for the reason, which is the `@SecurityConfig(loginFailedMessage)` for a link which is used or expired.
 
 ### Login by a provider
 
@@ -1710,7 +1742,7 @@ Choose it with care: your [`SecurityExternalLoginStore`](#store-the-external-log
 Changing it later requires an update of the database, see also [Rename a provider](#rename-a-provider).
 
 Register the redirect URI at the provider: `baseURL`, `/oauth/` and the name, such as `https://example.com/oauth/google`.
-With `baseURL`, OmniSecurity also refuses posts from another site, see also [Cross-site requests](#cross-site-requests).
+With `baseURL`, OmniSecurity also refuses WebSocket handshakes from another site, and posts from there by an old browser, see also [Cross-site requests](#cross-site-requests).
 For another path, set `@SecurityConfig(oauthCallbackPath)`, by default `/oauth/{name}`; it must contain `{name}`.
 For example `oauthCallbackPath = "/foo/{name}/bar"` changes it to `https://example.com/foo/google/bar`.
 OmniSecurity listens on that path by itself, so your application needs no page nor servlet there.
@@ -1806,6 +1838,7 @@ public class ProviderLoginServlet extends HttpServlet {
 ```
 
 The login page asks `consumeProviderStatus()` why a login by a provider failed; see [`SecurityProviderStatus`](src/main/java/org/omnifaces/security/SecurityProviderStatus.java) for the reasons.
+Call it in the `doGet` of the `LoginServlet` above, before `getLastMessage()`, which then returns the message for it.
 This servlet is the page which asks whether to link the login, by `@SecurityConfig(providerLinkPage = "/link-provider")`.
 `confirmProviderLink` throws an exception when nobody is logged in, e.g. once the session expired, so protect this URL as well.
 
@@ -1904,7 +1937,7 @@ A session which is logged in already stays logged in; to log out every other ses
     <h:panelGroup id="google" layout="block">
         <h:commandButton value="Unlink Google" action="#{security.unlinkProvider('google')}"
             rendered="#{security.linkedProviders.contains('google')}">
-            <f:ajax render="google" />
+            <f:ajax render="google :messages" />
         </h:commandButton>
         <ui:fragment rendered="#{security.isProviderLinkable('google')}">
             <h:inputSecret value="#{yourAccountBacking.password}" autocomplete="current-password" />
@@ -1918,13 +1951,14 @@ A session which is logged in already stays logged in; to log out every other ses
 ```
 
 After linking, the page shows `@SecurityConfig(providerLinkedMessage)`, or `@SecurityConfig(providerLinkFailedMessage)` when it failed.
+After unlinking, it shows `@SecurityConfig(providerUnlinkedMessage)`.
 
 </details>
 
 <details>
 <summary><b>Servlet</b></summary>
 
-After linking, the browser returns to the page with the form, where `consumeProviderStatus()` tells whether it is linked.
+After linking, the browser returns to the page with the form, where `consumeProviderStatus()` tells whether it is linked, and `getLastMessage()` has the message for it.
 
 ```java
 @WebServlet("/user/providers")
@@ -1935,7 +1969,8 @@ public class ProvidersServlet extends HttpServlet {
 
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
-        request.setAttribute("status", authenticator.consumeProviderStatus().orElse(null));
+        authenticator.consumeProviderStatus(); // After it, getLastMessage() tells how the linking ended.
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.setAttribute("linked", authenticator.getLinkedProviders());
         request.getRequestDispatcher("/WEB-INF/providers.jsp").forward(request, response);
     }
@@ -2099,6 +2134,7 @@ Each response with the `uri`, the `secret` or the recovery codes gets `Cache-Con
 <summary><b>Faces</b></summary>
 
 Do not draw the QR code by `<p:barcode type="qr">` of PrimeFaces: it keeps the `uri` in the session until the session ends.
+Turning MFA off shows `@SecurityConfig(mfaDisabledMessage)`.
 
 ```xml
 <h:panelGroup id="mfa" layout="block">
@@ -2158,6 +2194,7 @@ public class UserMfaServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         request.setAttribute("setup", authenticator.getTotpSetup().orElse(null));
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/user-mfa.jsp").forward(request, response);
     }
 
@@ -2168,7 +2205,7 @@ public class UserMfaServlet extends HttpServlet {
 
         switch (request.getParameter("action")) {
             case "enable" -> request.setAttribute("recoveryCodes", authenticator.enableMfa(password, code));
-            case "disable" -> request.setAttribute("disabled", authenticator.disableMfa(code));
+            case "disable" -> authenticator.disableMfa(code);
             case "replace" -> request.setAttribute("recoveryCodes", authenticator.replaceRecoveryCodes(code));
             default -> throw new IllegalArgumentException("action");
         }
@@ -2290,7 +2327,7 @@ A refused code shows `@SecurityConfig(mfaFailedMessage)`, or `@SecurityConfig(to
 
 This servlet is the page of `@SecurityConfig(mfaPage = "/mfa")`, to which `loginAndRedirect` and `loginByMagicLinkAndRedirect` go as well.
 It asks for the code, or offers the setup to a user who [must have MFA](#require-mfa).
-Its JSP uses three request attributes: it shows `setup` as QR code when present, else the field for the code.
+Its JSP uses four request attributes: it shows the `message`, and `setup` as QR code when present, else the field for the code.
 After the setup, it shows `recoveryCodes` and a link to `continueURL`.
 Without a [login by a provider](#login-by-a-provider), that URL is always `consumeContinueURL()`.
 
@@ -2304,6 +2341,7 @@ public class MfaServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         request.setAttribute("setup", authenticator.getTotpSetup().orElse(null));
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/mfa.jsp").forward(request, response);
     }
 
@@ -2327,7 +2365,6 @@ public class MfaServlet extends HttpServlet {
             return;
         }
 
-        request.setAttribute("error", "The code is wrong or expired.");
         doGet(request, response);
     }
 }
@@ -2546,7 +2583,7 @@ This is what a login by password, link or provider then does for a user who must
 
 The hint shows only when the password, magic link or login by a provider is valid, so it tells nothing to whoever does not know the password.
 `login` and `loginByMagicLink` of the `#{security}` managed bean show `@SecurityConfig(mfaSetupRefusedMessage)`, by default "You cannot log in this way. Use your other way to log in, such as a passkey."
-Without Faces, `login` and `loginByMagicLink` return `SEND_FAILURE`, and `isMfaSetupRefused()` of `SecurityAuthenticator` then returns `true`.
+Without Faces, `login` and `loginByMagicLink` return `SEND_FAILURE`, `isMfaSetupRefused()` of `SecurityAuthenticator` then returns `true`, and `getLastMessage()` returns the same message.
 After a login by a provider, a Faces page shows the same message, and without Faces, `consumeProviderStatus()` returns `MFA_SETUP_REFUSED`.
 With `@SecurityConfig(magicLinkAutoLogin = "true")`, the page of the link must show the hint itself, see also [Magic link](#magic-link).
 A password reset or email verification which logs in shows no hint either: it goes to the `@SecurityConfig(loginPage)`.
@@ -2567,7 +2604,7 @@ Configure the limits by these settings of `@SecurityConfig`:
 | `clientRateLimit` | `20/PT1M` | every password login, password change, email change request, turning on of MFA, linking of a provider, code, sign-up, sending of a link, use of a link and return from a provider to a login which waits for it, together, per IP address of the client |
 | `loginRateLimit` | `10/PT1M` | every password login, password change, email change request, and turning on of MFA or linking of a provider by password, per email |
 | `mfaRateLimit` | `5/PT15M` | every code of an authenticator app and recovery code, the valid ones included and also for an email change, per user |
-| `linkRateLimit` | `3/PT15M` | every sign-up and every sending of an email verification, password reset, email change or magic link, together, per email; an email change counts by the new email, and apart from the others also by the current one |
+| `linkRateLimit` | `3/PT15M` | every sending of a link, per email and per kind: email verification together with sign-up, password reset, email change, and magic link; an email change counts by the new email, and also by the current one |
 | `rateLimitMaxCounters` | `100000` | the most counters in the memory of each node |
 
 A limit is a number of attempts, a slash, and a duration of at least one second and at most one day, e.g. `20/PT1M` for 20 per minute.
@@ -2590,9 +2627,11 @@ A refusal by the latter looks like a wrong password, and for a link nothing is s
 When a limit refuses an attempt, the `#{security}` managed bean shows `@SecurityConfig(tooManyAttemptsMessage)`.
 Without Faces, `login` and `loginByCode` return `SEND_FAILURE` as for a wrong password or code, `changePassword` and `disableMfa` return `false`, `enableMfa` and `replaceRecoveryCodes` return an empty list, and `signUp` and the `send...` methods return `false`.
 The methods which use a link then fail as for a used or expired link, but the link stays usable: `loginByMagicLink` returns `SEND_FAILURE`, and `verifyEmail`, `resetPassword`, `changeEmail` and `undoEmailChange` return `false`.
-`isRateLimited()` of `SecurityAuthenticator` then returns `true`, e.g. to answer a REST client with status 429.
+`isRateLimited()` of `SecurityAuthenticator` then returns `true`, e.g. to answer a REST client with status 429, and `getLastMessage()` returns the same message.
 The limit per email refuses only the password login: a login by remember me, by magic link, by a provider or by your own check goes on, so whoever exhausts it cannot lock the user out.
 The links have a limit of their own, so the sending of links cannot block the password login, nor the other way round.
+Each kind of link has its own count, so whoever exhausts it for a user does not block the other kinds.
+Whoever exhausts the one of the password reset or the magic link does not lock the user out either: the last link is in the mailbox of the user, and works.
 
 The IP address of the client is `getRemoteAddr()` of the request.
 OmniSecurity never reads `X-Forwarded-For` itself, because the client chooses it.
@@ -2659,7 +2698,9 @@ Before you turn it on, consider this:
 Another site can let the browser of a logged-in user post a form to your application, e.g. to log out or to unlink a provider (CSRF).
 Faces refuses such a post of a form by its view state, unless the view is stateless (`<f:view transient="true">`), or the application saves the state at the client (`jakarta.faces.STATE_SAVING_METHOD` is `client`): that state is not bound to a session, so an attacker can use one of their own.
 Such a view or application, a servlet and a REST endpoint have no such protection, also those in the examples above, and neither has the login itself.
-OmniSecurity refuses such requests when it knows the URL of your application:
+OmniSecurity refuses such requests: each `POST`, `PUT`, `PATCH`, `DELETE` and the like from another site gets status 403, before any filter of your application runs.
+Without further configuration, it goes by the `Sec-Fetch-Site` header, which every current browser sends over `https` and at `localhost`.
+Configure the URL of your application to also refuse such requests of an old browser, and over `http`, by the `Origin` header:
 
 ```java
 @SecurityConfig(…, baseURL = "https://example.com")
@@ -2667,10 +2708,7 @@ public class ApplicationConfig {
 }
 ```
 
-Each `POST`, `PUT`, `PATCH`, `DELETE` and the like from another site then gets status 403, before any filter of your application runs.
-Without [`baseURL`](#links-by-mail), nothing is refused, and OmniSecurity will log a warning when your application starts.
-With `refuseCrossSiteRequests = "true"` but no `baseURL`, your application fails to start.
-To allow such requests with `baseURL` as well, set `refuseCrossSiteRequests = "false"`.
+To allow such requests, set `refuseCrossSiteRequests = "false"`.
 That is discouraged: another site can then post to a servlet or a REST endpoint in the name of a logged-in user.
 When only some sites have to post, allow those by `additionalAllowedOrigins`, as below.
 With `baseURL`, your application also needs a `SecurityTokenStore`, unless it only has it for its external login providers, see also [Links by mail](#links-by-mail).
@@ -2690,13 +2728,18 @@ Whoever controls such an origin can act for each logged-in user, so allow only y
 A page which sends the `Origin` header `null`, e.g. by `Referrer-Policy: no-referrer`, cannot be allowed.
 
 A browser tells by the `Sec-Fetch-Site` header whether a request comes from your application itself, so it also works at `localhost` during development.
-An old browser does not send it, and no browser does over `http` on another host than `localhost`; the `Origin` header must then be one of the allowed origins.
+An old browser does not send it, and no browser does over `http` on another host than `localhost`; with `baseURL`, the `Origin` header must then be one of the allowed origins.
 So when you test over `http` on the address of your computer, e.g. with a phone, allow that origin as well, or let `baseURL` be that address.
 Do not send `Referrer-Policy: no-referrer` with your own pages: such a browser then sends `Origin: null`, which is refused.
 `same-origin` and `strict-origin` work.
 A request without both headers comes from another client than a browser, such as `curl` or a native app, and is let through.
 
 It does not protect a `GET`, so never let a `GET` change anything.
+The one exception is the handshake of a WebSocket: it is a `GET`, but it lets a page read and send messages in the name of the user.
+OmniSecurity refuses it as it does a `POST`, unless its `Origin` header has the same host and port as its `Host` header.
+Over `https`, it also refuses one from the `http` address of the same host; behind a proxy which terminates TLS, that needs a server which takes the forwarded protocol.
+Chrome sends no `Sec-Fetch-Site` header with it, so set `baseURL` when your application has a `@ServerEndpoint`: without it, such a handshake is let through.
+When a proxy in front changes the `Host` header, only `baseURL` and `additionalAllowedOrigins` tell which origins are allowed.
 Some servers forward a refused `POST` as a `POST` to your own error page for status 403; the response is then empty, without that page.
 `SameSite=Lax` on the session cookie is not enough with [remember me](#remember-me), because Jakarta Security offers no `SameSite` for its cookie, which then logs in instead.
 
@@ -2710,6 +2753,20 @@ Declare UTF-8 for requests in `web.xml`:
 
 Browsers do not tell the encoding of a form, and without this a server may read it as ISO-8859-1 in a servlet or REST endpoint, while Faces reads UTF-8.
 A password with e.g. `é`, which was set on a Faces page, then fails there.
+
+Send the session cookie only over HTTPS in production, also by `web.xml`:
+
+```xml
+<session-config>
+    <cookie-config>
+        <secure>true</secure>
+    </cookie-config>
+</session-config>
+```
+
+Some servers, such as WildFly, otherwise leave out `Secure`, also over HTTPS, and the browser then sends the cookie over `http` as well.
+Leave it out during development over `http` on another host than `localhost`: the login does not work there with it.
+OmniSecurity itself always makes the session cookie `HttpOnly`, so that no script can read it.
 
 GlassFish, Payara and TomEE need no server change.
 Open Liberty needs the feature `concurrent` for `signUp`, `sendEmailVerification`, `sendPasswordReset`, `sendEmailChange` and `sendMagicLink`, next to the features of your application.

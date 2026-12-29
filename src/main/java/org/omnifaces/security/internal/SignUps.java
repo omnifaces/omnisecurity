@@ -63,7 +63,7 @@ public class SignUps {
         tokenLinks.requireSendable(LinkKind.EMAIL_VERIFICATION);
         tokenLinks.requireSendable(LinkKind.PASSWORD_RESET);
 
-        if (!tokenLinks.allowsSend(normalizedEmail)) {
+        if (!tokenLinks.allowsSend(LinkKind.EMAIL_VERIFICATION, normalizedEmail)) {
             return false;
         }
 

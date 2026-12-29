@@ -20,5 +20,6 @@
 <h:body>
     <p>#{empty request.remoteUser ? 'anonymous' : request.remoteUser}</p>
     <p>#{security.mfaSetupRefused ? 'setup refused' : ''}</p>
+    <p>#{lastMessage.text}</p>
 </h:body>
 </html>

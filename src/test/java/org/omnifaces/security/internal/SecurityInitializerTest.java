@@ -25,6 +25,7 @@ import jakarta.servlet.FilterRegistration;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
+import jakarta.servlet.SessionCookieConfig;
 
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityConfig;
@@ -55,6 +56,7 @@ class SecurityInitializerTest {
                 listeners.add((ServletContextListener) args[0]);
                 yield null;
             }
+            case "getSessionCookieConfig" -> Stubs.stub(SessionCookieConfig.class, (setter, values) -> null);
             case "addFilter" -> Stubs.stub(FilterRegistration.Dynamic.class, (setter, values) -> null);
             default -> null;
         });

@@ -25,8 +25,9 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.SecurityConfig;
 
 /**
- * Refuses a cross-site request, when {@link SecurityConfig#refuseCrossSiteRequests()}. {@link CurrentExchange} calls it on every request, before the declared
- * filters, and also before an error page: some servers forward a refused POST to it as a POST, with its parameters.
+ * Refuses a cross-site request, a WebSocket handshake included, when {@link SecurityConfig#refuseCrossSiteRequests()}. Without
+ * {@link SecurityConfig#baseURL()}, only the {@code Sec-Fetch-Site} header tells so, as the own origin is unknown. {@link CurrentExchange} calls it on every
+ * request, before the declared filters, and also before an error page: some servers forward a refused POST to it as a POST, with its parameters.
  */
 final class CrossSiteRequests {
 
@@ -36,6 +37,11 @@ final class CrossSiteRequests {
     private static final String FETCH_SITE = "Sec-Fetch-Site";
     private static final Set<String> OWN_SITES = Set.of("same-origin", "none");
     private static final String ORIGIN = "Origin";
+    private static final String HOST = "Host";
+    private static final String UPGRADE = "Upgrade";
+    private static final String WEBSOCKET = "websocket";
+    private static final String HTTPS_PREFIX = "https://";
+    private static final String HTTP_PREFIX = "http://";
 
     private CrossSiteRequests() {
         throw new AssertionError();
@@ -50,7 +56,7 @@ final class CrossSiteRequests {
      * @throws IOException When the response cannot be sent.
      */
     static boolean refuse(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        if (SAFE_METHODS.contains(request.getMethod())) {
+        if (SAFE_METHODS.contains(request.getMethod()) && !isHandshake(request)) {
             return false;
         }
 
@@ -82,7 +88,37 @@ final class CrossSiteRequests {
         }
 
         var origin = request.getHeader(ORIGIN);
-        return origin == null ? site == null : settings.getAllowedOrigins().contains(origin);
+
+        if (isHandshake(request) && isOfHost(request, origin)) {
+            return true;
+        }
+
+        if (site == null && (origin == null || !settings.hasLinks())) {
+            return true;
+        }
+
+        return origin != null && settings.getAllowedOrigins().contains(origin);
+    }
+
+    /**
+     * Returns whether the given request is a WebSocket handshake: a GET with the cookies of the user, whose answers a page of another origin can read.
+     */
+    private static boolean isHandshake(HttpServletRequest request) {
+        return WEBSOCKET.equalsIgnoreCase(request.getHeader(UPGRADE));
+    }
+
+    /**
+     * Returns whether the given origin has the host and port which the browser asks the given request of. An origin without TLS does not match a secure
+     * request.
+     */
+    private static boolean isOfHost(HttpServletRequest request, String origin) {
+        var host = request.getHeader(HOST);
+
+        if (origin == null || host == null) {
+            return false;
+        }
+
+        return origin.equalsIgnoreCase(HTTPS_PREFIX + host) || !request.isSecure() && origin.equalsIgnoreCase(HTTP_PREFIX + host);
     }
 
 }

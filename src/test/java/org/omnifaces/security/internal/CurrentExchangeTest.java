@@ -208,7 +208,7 @@ class CurrentExchangeTest {
         return Stubs.stub(HttpServletRequest.class, (method, args) -> switch (method) {
             case "getSession" -> session;
             case "changeSessionId" -> "new";
-            case "getRequestedSessionId" -> null;
+            case "getRequestedSessionId", "getHeader" -> null;
             case "getDispatcherType" -> request.getDispatcherType();
             case "getMethod" -> request.getMethod();
             case "getQueryString" -> request.getQueryString();
@@ -230,7 +230,7 @@ class CurrentExchangeTest {
         return Stubs.stub(type, (method, args) -> switch (method) {
             case "getDispatcherType" -> dispatcherType;
             case "getMethod" -> "OPTIONS";
-            case "getQueryString", "getSession", "getRequestedSessionId" -> null;
+            case "getQueryString", "getSession", "getRequestedSessionId", "getHeader" -> null;
             case "getAttribute" -> attributes.get(args[0]);
             case "setAttribute" -> attributes.put((String) args[0], args[1]);
             default -> throw new UnsupportedOperationException(method);

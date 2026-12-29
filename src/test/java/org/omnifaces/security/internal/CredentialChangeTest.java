@@ -70,6 +70,9 @@ import org.omnifaces.security.SecurityUserStore;
  */
 class CredentialChangeTest {
 
+    private static final String PAGE = "/page.xhtml";
+    private static final String RESOURCE = "/jakarta.faces.resource/style.css.xhtml";
+    private static final String CHECK = SessionLoginInterceptor.class.getName() + ".CHECK";
     private static final String EMAIL = "Alice@example.com";
     private static final String CALLER_UNIQUE_ID = "1";
     private static final String OLD = "old";
@@ -100,6 +103,8 @@ class CredentialChangeTest {
     private SecuritySettings settings;
     private Cookie rememberMeCookie;
     private Instant loggedInSince = Instant.now();
+    private Instant loginEnd;
+    private String servletPath = PAGE;
     private boolean linked;
     private boolean loggedOut;
     private boolean linkLimited;
@@ -133,7 +138,8 @@ class CredentialChangeTest {
             case "getServletContext" -> context;
             case "getRemoteAddr" -> "203.0.113.7";
             case "getSession" -> session;
-            case "getRequestedSessionId" -> null;
+            case "getRequestedSessionId", "getPathInfo" -> null;
+            case "getServletPath" -> servletPath;
             case "getCookies" -> rememberMeCookie == null ? null : new Cookie[] { rememberMeCookie };
             case "changeSessionId", "getRemoteUser" -> null;
             case "getAttribute" -> attributes.get(args[0]);
@@ -149,6 +155,10 @@ class CredentialChangeTest {
 
     @SecurityConfig(refreshLoginOnUserChange = "false")
     private static class ConfigWithoutRefresh {
+    }
+
+    @SecurityConfig(refreshLoginExcludedPaths = {})
+    private static class ConfigWithoutExcludes {
     }
 
     @SecurityConfig(refreshLoginOnUserChange = "false", sessionMaxAge = "0")
@@ -764,6 +774,42 @@ class CredentialChangeTest {
     }
 
     @Test
+    void sessionIsLoggedOutAfterEndOfItsLogin() {
+        loginEnd = Instant.now().plus(TOLERANCE);
+        assertTrue(isSessionRestored());
+        loginEnd = Instant.now().minus(TOLERANCE);
+        assertFalse(isSessionRestored());
+    }
+
+    @Test
+    void facesResourceUsesLastFoundUser() {
+        assertTrue(isSessionRestoredFor(PAGE));
+        users.hidden = true;
+        assertTrue(isSessionRestoredFor(RESOURCE));
+        assertFalse(isSessionRestoredFor(PAGE));
+        assertFalse(isSessionRestoredFor(RESOURCE));
+    }
+
+    @Test
+    void facesResourceFindsUserAgainWithoutExcludes() {
+        settings.unregister();
+        configure(ConfigWithoutExcludes.class);
+        assertTrue(isSessionRestoredFor(PAGE));
+        assertFalse(sessionAttributes.containsKey(CHECK));
+        users.hidden = true;
+        assertFalse(isSessionRestoredFor(RESOURCE));
+    }
+
+    @Test
+    void facesResourceFindsUserAgainAfterMinuteOrForOtherUser() {
+        users.hidden = true;
+        sessionAttributes.put(CHECK, new SessionLoginInterceptor.Check(CALLER_UNIQUE_ID, Set.of(), Instant.now().minusSeconds(61)));
+        assertFalse(isSessionRestoredFor(RESOURCE));
+        sessionAttributes.put(CHECK, new SessionLoginInterceptor.Check("other", Set.of(), Instant.now()));
+        assertFalse(isSessionRestoredFor(RESOURCE));
+    }
+
+    @Test
     void passwordChangeDoesNotStartMaxAgeOfSessionAgain() {
         loggedInSince = Instant.now().minus(REMAINING);
         logInSession();
@@ -1232,8 +1278,13 @@ class CredentialChangeTest {
         var stamp = SessionLoginInterceptor.stampOf(users.user);
         sessionAttributes.put(
             SessionLoginInterceptor.class.getName(),
-            new SessionLoginInterceptor.Login(users.user.getCallerUniqueId(), Set.of(), stamp, null, false, loggedInSince)
+            new SessionLoginInterceptor.Login(users.user.getCallerUniqueId(), Set.of(), stamp, null, false, loggedInSince, loginEnd)
         );
+    }
+
+    private boolean isSessionRestoredFor(String path) {
+        servletPath = path;
+        return isSessionRestored();
     }
 
     private SessionLoginInterceptor.Login loginOfSession() {

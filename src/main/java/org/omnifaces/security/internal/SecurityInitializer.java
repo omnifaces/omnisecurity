@@ -35,7 +35,8 @@ import org.omnifaces.security.SecurityConfig;
 /**
  * Finds the {@link SecurityConfig} when the web application starts, and keeps it as {@link SecuritySettings}. Maps {@link CurrentExchange} on all dispatches,
  * before and after the declared filters. Lets the session ID come by cookie only: for a request with an ID in its URL, a server writes the current ID into the
- * URLs of the response, so whoever held back such a request during the login of another person would read the new ID.
+ * URLs of the response, so whoever held back such a request during the login of another person would read the new ID. Hides the session cookie from scripts,
+ * because not every server does so by itself.
  */
 @HandlesTypes(SecurityConfig.class)
 public class SecurityInitializer implements ServletContainerInitializer {
@@ -112,6 +113,7 @@ public class SecurityInitializer implements ServletContainerInitializer {
     @Override
     public void onStartup(Set<Class<?>> classes, ServletContext servletContext) {
         servletContext.setSessionTrackingModes(EnumSet.of(SessionTrackingMode.COOKIE));
+        servletContext.getSessionCookieConfig().setHttpOnly(true);
         servletContext.addListener(new Lifecycle(SecuritySettings.register(servletContext, findConfig(classes))));
         addCurrentExchange(servletContext, BEFORE_DECLARED_FILTERS);
         addCurrentExchange(servletContext, AFTER_DECLARED_FILTERS);

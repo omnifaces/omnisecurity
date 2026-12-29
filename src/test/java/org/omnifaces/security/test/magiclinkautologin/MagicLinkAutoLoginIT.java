@@ -210,8 +210,10 @@ public class MagicLinkAutoLoginIT extends OmniSecurityIT {
         var link = post("link", Map.of("email", CAROL)).body();
         var refused = open(link).body();
         assertTrue(refused.contains(ANONYMOUS) && refused.contains(SETUP_REFUSED), refused);
+        assertTrue(refused.contains("You cannot log in this way."), refused);
         var used = open(link).body();
         assertTrue(used.contains(ANONYMOUS) && !used.contains(SETUP_REFUSED), used);
+        assertTrue(used.contains("Login failed."), used);
     }
 
     @Test

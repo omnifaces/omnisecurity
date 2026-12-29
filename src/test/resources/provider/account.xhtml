@@ -27,7 +27,7 @@
             <f:ajax execute="@form" render=":messages" />
         </h:commandButton>
         <h:commandButton id="unlinkAjax" value="Unlink by ajax" action="#{security.unlinkProvider('custom')}">
-            <f:ajax render="linked" />
+            <f:ajax render="linked :messages" />
         </h:commandButton>
     </h:form>
     <h:messages id="messages" globalOnly="true" />

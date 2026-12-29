@@ -37,7 +37,7 @@ class SignUpsTest {
     private static final String HASH = "hash";
     private static final String CHECK_VERIFICATION = "check " + LinkKind.EMAIL_VERIFICATION;
     private static final String CHECK_RESET = "check " + LinkKind.PASSWORD_RESET;
-    private static final String COUNT = "count " + EMAIL;
+    private static final String COUNT = "count EMAIL_VERIFICATION " + EMAIL;
     private static final String CHECK_IN_USE = "isEmailInUse " + EMAIL;
     private static final String CREATE = "create " + EMAIL + " " + HASH;
     private static final String SEND_VERIFICATION = "send " + LinkKind.EMAIL_VERIFICATION + " " + EMAIL;
@@ -89,8 +89,8 @@ class SignUpsTest {
             }
 
             @Override
-            boolean allowsSend(String email) {
-                calls.add("count " + email);
+            boolean allowsSend(LinkKind kind, String email) {
+                calls.add("count " + kind + " " + email);
                 return allowed;
             }
 

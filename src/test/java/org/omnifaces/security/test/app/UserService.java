@@ -64,6 +64,7 @@ public class UserService implements SecurityUserStore<User> {
 
     @Override
     public void updatePasswordHash(User user, String passwordHash) {
+        ensureCredentials(user);
         isUpdated(
             user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :passwordHash WHERE c.userId = :id")
                 .setParameter("passwordHash", passwordHash)
@@ -109,14 +110,22 @@ public class UserService implements SecurityUserStore<User> {
         return true;
     }
 
+    private void ensureCredentials(User user) {
+        entityManager.find(User.class, user.getId()).ensureCredentials();
+        entityManager.flush(); // Not every provider does so before an UPDATE query.
+    }
+
     @Override
     public boolean createTotpSecret(User user, String totpSecret, long timeStep) {
-        return entityManager
-            .createQuery("UPDATE Credentials c SET c.totpSecret = :totpSecret, c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpSecret IS NULL")
-            .setParameter("totpSecret", totpSecret)
-            .setParameter("timeStep", timeStep)
-            .setParameter("id", user.getId())
-            .executeUpdate() > 0;
+        ensureCredentials(user);
+        return isUpdated(
+            user,
+            entityManager
+                .createQuery("UPDATE Credentials c SET c.totpSecret = :totpSecret, c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpSecret IS NULL")
+                .setParameter("totpSecret", totpSecret)
+                .setParameter("timeStep", timeStep)
+                .setParameter("id", user.getId())
+        );
     }
 
     @Override
@@ -161,6 +170,15 @@ public class UserService implements SecurityUserStore<User> {
 
     public void removeGroup(String email, String group) {
         findByEmail(email).orElseThrow().getCallerGroups().remove(group);
+    }
+
+    /**
+     * Deletes the credentials of the user with the given email, and clears the shared cache, which else still has the user with them.
+     */
+    public void deleteCredentials(String email) {
+        entityManager.createQuery("DELETE FROM Credentials c WHERE c.userId = (SELECT u.id FROM User u WHERE u.email = :email)").setParameter("email", email)
+            .executeUpdate();
+        entityManager.getEntityManagerFactory().getCache().evictAll();
     }
 
     public void delete(String email) {

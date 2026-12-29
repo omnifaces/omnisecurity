@@ -50,6 +50,7 @@ public class RateLimits {
     private static final String LINK = "omnisecurity:link:";
     private static final String LINK_USER = "omnisecurity:link-user:";
     private static final String EMAIL_CHANGE = "omnisecurity:email-change:";
+    private static final String KIND_END = ":";
     private static final int MAX_EMAIL_LENGTH = 254;
     private static final String INVALID_EMAIL = "The email must be a valid email address.";
     private static final Pattern ADDRESS_SYNTAX = Pattern.compile("[\\p{Cntrl}<>()\\[\\],;:\\\\\"]"); // RFC 5322 specials: a mailer may read another address.
@@ -132,36 +133,39 @@ public class RateLimits {
     }
 
     /**
-     * Counts the sending of a link to the given email, by the client of the current request, if any, and returns whether the limits let it through.
+     * Counts the sending of a link of the given kind to the given email, by the client of the current request, if any, and returns whether the limits let it
+     * through. Each kind has a counter of its own, so that whoever uses up one kind cannot stop the user from getting a link of another kind.
      *
+     * @param kind The kind of link.
      * @param limit The {@link SecurityConfig#linkRateLimit()}.
      * @param email The email, in any case and with any surrounding whitespace.
      * @return Whether {@link SecurityConfig#clientRateLimit()} and the given limit let it through.
      * @throws AmbiguousResolutionException When the application has more than one {@link SecurityRateLimiter}.
      */
-    boolean allowsLinkSend(Optional<SecuritySettings.RateLimit> limit, String email) {
+    boolean allowsLinkSend(LinkKind kind, Optional<SecuritySettings.RateLimit> limit, String email) {
         var request = CurrentExchange.findRequest();
-        return (request.isEmpty() || allowsClient(request.get())) && allowsEmail(request.orElse(null), limit, LINK, email);
+        return (request.isEmpty() || allowsClient(request.get())) && allowsEmail(request.orElse(null), limit, prefixOf(LINK, kind), email);
     }
 
     /**
-     * Returns what counts the sending of a link to the user with a given email, found by the email which was given, and tells whether the given limit lets it
-     * through, without marking a request. It is for the background, so call this on the thread which asks for the link: it resolves the
+     * Returns what counts the sending of a link of the given kind to the user with a given email, found by the email which was given, and tells whether the
+     * given limit lets it through, without marking a request. It is for the background, so call this on the thread which asks for the link: it resolves the
      * {@link SecurityRateLimiter} now.
      *
+     * @param kind The kind of link.
      * @param limit The {@link SecurityConfig#linkRateLimit()}.
      * @return What counts the sending of a link to the user with a given email, and tells whether the given limit lets it through.
      * @throws AmbiguousResolutionException When the application has more than one {@link SecurityRateLimiter}.
      */
-    Predicate<String> linkSendOfUser(Optional<SecuritySettings.RateLimit> limit) {
+    Predicate<String> linkSendOfUser(LinkKind kind, Optional<SecuritySettings.RateLimit> limit) {
         rateLimiter.get();
-        return email -> allowsEmail(null, limit, LINK_USER, email);
+        return email -> allowsEmail(null, limit, prefixOf(LINK_USER, kind), email);
     }
 
     /**
      * Counts the sending of an email change link to the given new email, asked by the user with the given current email, in the current request, and returns
-     * whether the given limit lets it through for both. The current email has a counter of its own for this, so that whoever asks for other links to it cannot
-     * stop its user from changing it.
+     * whether the given limit lets it through for both. The current email has a counter of its own for this, so that whoever changes an email to it cannot stop
+     * its user from changing it.
      *
      * @param request The request of the logged-in user.
      * @param limit The {@link SecurityConfig#linkRateLimit()}.
@@ -171,7 +175,7 @@ public class RateLimits {
      * @throws AmbiguousResolutionException When the application has more than one {@link SecurityRateLimiter}.
      */
     boolean allowsEmailChange(HttpServletRequest request, Optional<SecuritySettings.RateLimit> limit, String email, String newEmail) {
-        return allowsEmail(request, limit, EMAIL_CHANGE, email) && allowsEmail(request, limit, LINK, newEmail);
+        return allowsEmail(request, limit, EMAIL_CHANGE, email) && allowsEmail(request, limit, prefixOf(LINK, LinkKind.EMAIL_CHANGE), newEmail);
     }
 
     /**
@@ -216,6 +220,10 @@ public class RateLimits {
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
+
+    private static String prefixOf(String prefix, LinkKind kind) {
+        return prefix + kind.name() + KIND_END;
+    }
 
     /**
      * Returns whether the given normalized email is well-formed enough to get a counter: not too long, with one {@code @} between other characters, and no

@@ -46,7 +46,7 @@ import java.util.Set;
  * </tr>
  * </table>
  * <p>
- * Recommended columns of a separate table with the credentials of each user, with one row per user, also for a user without a password:
+ * Recommended columns of a separate table with the credentials of each user, with at most one row per user; a user without one has no password and no MFA:
  * <table>
  * <caption>Columns of the credentials table</caption>
  * <tr>
@@ -129,21 +129,28 @@ import java.util.Set;
  *
  *     &#64;Override
  *     public String getPasswordHash() {
- *         return credentials.getPasswordHash();
+ *         return credentials == null ? null : credentials.getPasswordHash(); // An existing user may lack a row.
+ *     }
+ *
+ *     public void ensureCredentials() {
+ *         if (credentials == null) {
+ *             credentials = new Credentials(this);
+ *         }
  *     }
  *
  *     public void setPasswordHash(String passwordHash) {
+ *         ensureCredentials();
  *         credentials.setPasswordHash(passwordHash);
  *     }
  *
  *     &#64;Override
  *     public String getTotpSecret() { // Only for MFA.
- *         return credentials.getTotpSecret();
+ *         return credentials == null ? null : credentials.getTotpSecret();
  *     }
  *
  *     &#64;Override
  *     public int getLoginFailures() { // Only for maxLoginFailures.
- *         return credentials.getLoginFailures();
+ *         return credentials == null ? 0 : credentials.getLoginFailures();
  *     }
  *
  *     // Other getters and setters.

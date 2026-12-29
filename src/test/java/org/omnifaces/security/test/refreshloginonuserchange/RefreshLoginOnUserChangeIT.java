@@ -44,6 +44,7 @@ import org.omnifaces.security.test.OmniSecurityIT;
 public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
 
     private static final String WHOAMI = "whoami";
+    private static final String RESOURCE = "jakarta.faces.resource/whoami";
     private static final String NOT_LOGGED_IN = "null false";
     private static final String NEW_PASSWORD = "other";
     private static final String CHANGE_PAGE = "change.xhtml";
@@ -70,6 +71,17 @@ public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
         assertEquals(email + " false", whoami());
         post("addadmin", Map.of("email", email));
         assertEquals(email + " true", whoami());
+    }
+
+    @Test
+    void facesResourceUsesLastFoundUser() {
+        var email = newUser();
+        login(email, PASSWORD);
+        assertEquals(email + " false", whoami());
+        post("addadmin", Map.of("email", email));
+        assertEquals(email + " false", get(RESOURCE).body());
+        assertEquals(email + " true", whoami());
+        assertEquals(email + " true", get(RESOURCE).body());
     }
 
     @Test

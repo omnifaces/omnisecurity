@@ -31,6 +31,8 @@ import static org.omnifaces.security.test.ratelimit.TestUsers.MIA;
 import static org.omnifaces.security.test.ratelimit.TestUsers.NED;
 import static org.omnifaces.security.test.ratelimit.TestUsers.OLA;
 import static org.omnifaces.security.test.ratelimit.TestUsers.PASSWORD;
+import static org.omnifaces.security.test.ratelimit.TestUsers.RIA;
+import static org.omnifaces.security.test.ratelimit.TestUsers.SAM;
 import static org.omnifaces.security.test.ratelimit.TestUsers.WRONG_PASSWORD;
 
 import java.util.Map;
@@ -169,6 +171,22 @@ public class RateLimitIT extends OmniSecurityIT {
         assertEquals("true", send(GUS));
     }
 
+    /**
+     * Anybody can ask for a verification link, which is not mailed to a user whose email is verified already.
+     */
+    @Test
+    void linkLimitOfOneKindLeavesOtherKinds() {
+        for (var i = 0; i < TestConfig.MAX_LINKS; i++) {
+            assertEquals("true", post("sendverification", Map.of("email", RIA)).body());
+        }
+
+        assertEquals("false", post("sendverification", Map.of("email", RIA)).body());
+        assertEquals("true", post("sendreset", Map.of("email", RIA)).body());
+        awaitMail(RIA);
+        assertEquals("true", send(RIA));
+        assertEquals(SUCCESS, use(tokenOf(awaitMail(RIA))));
+    }
+
     @Test
     void linkLimitCountsSignUpOnce() {
         assertEquals("true true", signUp("pam@example.com"));
@@ -290,6 +308,31 @@ public class RateLimitIT extends OmniSecurityIT {
             turnClientLimitOff();
             assertEquals("/", redirectPath(get(mock.logIn(provider(), claims))));
         }
+    }
+
+    @Test
+    void messageOfServletTellsOutcomeOfLastAction() {
+        assertEquals(SEND_FAILURE + " error: Login failed.", postForMessage("login", Map.of("email", SAM, "password", WRONG_PASSWORD)));
+        assertEquals(SUCCESS + " none", postForMessage("login", Map.of("email", SAM, "password", PASSWORD)));
+        assertEquals("true info: Your password is changed.", postForMessage("changepassword", Map.of("current", PASSWORD, "password", NEW_PASSWORD)));
+        assertEquals("true info: " + SENT_MESSAGE, postForMessage("send", Map.of("email", SAM)));
+        awaitMail(SAM);
+        assertEquals("true info: When the email is registered, a password reset link is on its way.", postForMessage("sendreset", Map.of("email", SAM)));
+        var token = tokenOf(awaitMail(SAM));
+        assertEquals("true info: Your password is reset.", postForMessage("reset", Map.of("token", token, "password", PASSWORD)));
+        assertEquals("false none", postForMessage("reset", Map.of("token", token, "password", PASSWORD)));
+        assertEquals(SEND_FAILURE + " error: Login failed.", postForMessage("use", Map.of("token", token)));
+        assertEquals("true true none", postForMessage("signup", Map.of("email", "tom@example.com", "password", PASSWORD)));
+    }
+
+    @Test
+    void messageOfServletTellsRefusalByRateLimit() {
+        var refused = " error: " + TOO_MANY_ATTEMPTS_MESSAGE;
+        exhaustClientLimit();
+        assertEquals(SEND_FAILURE + refused, postForMessage("login", Map.of("email", BEN, "password", PASSWORD)));
+        assertEquals("false" + refused, postForMessage("send", Map.of("email", SAM)));
+        assertEquals("false" + refused, postForMessage("reset", Map.of("token", "unknown", "password", NEW_PASSWORD)));
+        assertEquals("false false" + refused, postForMessage("signup", Map.of("email", "una@example.com", "password", PASSWORD)));
     }
 
     /**

@@ -22,6 +22,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.omnifaces.security.SecurityAuthenticator;
 import org.omnifaces.security.SecurityPasswords;
+import org.omnifaces.security.test.app.MessagePrinter;
 import org.omnifaces.security.test.app.UserService;
 
 /**
@@ -85,6 +86,8 @@ public class AccountServlet extends HttpServlet {
             case "/revoke" -> authenticator.revokeLogins(userService.findByEmail(email).orElseThrow());
             default -> writer.print(authenticator.login(email, password, Boolean.parseBoolean(request.getParameter("rememberMe"))).name());
         }
+
+        MessagePrinter.print(request, response, authenticator);
     }
 
     private String request(String password, String newEmail, String code) {

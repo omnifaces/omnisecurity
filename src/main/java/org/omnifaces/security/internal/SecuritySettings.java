@@ -92,14 +92,12 @@ public final class SecuritySettings {
         + EXAMPLE_BASE_URL + ": %s";
     private static final String PROVIDERS_NEED_BASE_URL = "@SecurityConfig(oauthProviders) needs baseURL, which the redirect URI of each provider starts with: the"
         + " absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
-    private static final String CROSS_SITE_NEEDS_BASE_URL = "@SecurityConfig(refuseCrossSiteRequests) needs baseURL, whose origin it allows: the absolute URL of the"
-        + " application, such as " + EXAMPLE_BASE_URL + ".";
     private static final String INVALID_ORIGIN = "@SecurityConfig(additionalAllowedOrigins) must be http or https URLs of only a scheme, a host and optionally a"
         + " port, such as https://app.example.com: %s";
     private static final String UNKNOWN_PROVIDER = "@SecurityConfig(oauthProviders) has no provider with name %s, only: %s";
     private static final String NO_BASE_URL = "@SecurityConfig(baseURL) is not set, so no email verification link, password reset link, email change"
-        + " link or magic link can be created, and a user whose email is not verified cannot log in unless emailVerificationRequired is false. Cross-site"
-        + " requests are not refused either. Set it to the absolute URL of the application, such as "
+        + " link or magic link can be created, and a user whose email is not verified cannot log in unless emailVerificationRequired is false. A cross-site"
+        + " request is refused only when the browser sends the Sec-Fetch-Site header. Set it to the absolute URL of the application, such as "
         + EXAMPLE_BASE_URL + ".";
     private static final String HTTP_BASE_URL = "@SecurityConfig(baseURL) is http on a host which is not local, so links go out without TLS: %s";
     private static final String INVALID_PAGE = "@SecurityConfig(%s) must be a normalized path which starts with one slash, without fragment: %s";
@@ -113,6 +111,10 @@ public final class SecuritySettings {
     private static final Pattern PAGE_START = Pattern.compile("/(?![\\t\\n\\r]*[/\\\\])"); // Browsers drop tabs and newlines in a URL.
     private static final String INVALID_TOKEN_PARAMETER = "@SecurityConfig(tokenParameter) must be a name of letters, digits, -, ., _ or ~: %s";
     private static final Pattern TOKEN_PARAMETER = Pattern.compile("[A-Za-z0-9._~-]+");
+    private static final String ANY = "*";
+    private static final Pattern URL_PATTERN = Pattern.compile("(/[^*]*)?/\\*|\\*\\.[^*/]+");
+    private static final String INVALID_URL_PATTERN = "@SecurityConfig(refreshLoginExcludedPaths) must be paths which start with a slash and end with /*, or"
+        + " extensions such as *.png: %s";
     private static final String INVALID_BOOLEAN = "@SecurityConfig(%s) must be true or false: %s";
     private static final int TOTP_SECRET_KEY_BYTES = 32;
     private static final String TOTP_SECRET_KEY_ALGORITHM = "AES";
@@ -140,9 +142,10 @@ public final class SecuritySettings {
      */
     private record Expressions(
         Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage, Expression tooManyAttemptsMessage,
-        Expression refreshLoginOnUserChange, Expression sessionMaxAge, Expression passwordChangedMessage, Expression passwordChangeFailedMessage,
+        Expression refreshLoginOnUserChange, List<Expression> refreshLoginExcludedPaths, Expression sessionMaxAge, Expression passwordChangedMessage,
+        Expression wrongPasswordMessage,
         Expression clientRateLimit, Expression loginRateLimit,
-        Expression rememberMeMaxAge, Expression rememberMeSliding,
+        Expression rememberMeMaxAge, Expression rememberMeSliding, Expression rememberMeForgottenMessage,
         Expression baseURL, Expression refuseCrossSiteRequests, List<Expression> additionalAllowedOrigins, Expression tokenParameter, Expression linkRateLimit,
         Expression emailVerificationRequired, Expression emailVerificationPage, Expression emailVerificationMaxAge, Expression emailVerificationSentMessage,
         Expression emailVerifiedMessage, Expression emailNotVerifiedMessage, Expression emailVerificationAutoLogin,
@@ -153,8 +156,9 @@ public final class SecuritySettings {
         Expression emailChangeUndoneMessage,
         Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkAutoLogin,
         List<ProviderSettings> providers, Expression providerLinkPage, Expression providerNotLinkedMessage, Expression providerLinkedMessage,
-        Expression providerLinkFailedMessage,
-        Expression mfaPage, Expression mfaMaxAge, Expression mfaRateLimit, Expression mfaFailedMessage, Expression mfaSetupRefusedMessage,
+        Expression providerLinkFailedMessage, Expression providerUnlinkedMessage,
+        Expression mfaPage, Expression mfaMaxAge, Expression mfaRateLimit, Expression mfaFailedMessage, Expression mfaDisabledMessage,
+        Expression mfaSetupRefusedMessage,
         Expression totpSecretKey, Expression totpIssuer
     ) {
     }
@@ -257,13 +261,15 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.loginFailedMessage(), el),
             ExpressionResolver.parse(config.tooManyAttemptsMessage(), el),
             ExpressionResolver.parse(config.refreshLoginOnUserChange(), el),
+            Arrays.stream(config.refreshLoginExcludedPaths()).map(exclude -> ExpressionResolver.parse(exclude, el)).toList(),
             ExpressionResolver.parse(config.sessionMaxAge(), el),
             ExpressionResolver.parse(config.passwordChangedMessage(), el),
-            ExpressionResolver.parse(config.passwordChangeFailedMessage(), el),
+            ExpressionResolver.parse(config.wrongPasswordMessage(), el),
             ExpressionResolver.parse(config.clientRateLimit(), el),
             ExpressionResolver.parse(config.loginRateLimit(), el),
             ExpressionResolver.parse(config.rememberMeMaxAge(), el),
             ExpressionResolver.parse(config.rememberMeSliding(), el),
+            ExpressionResolver.parse(config.rememberMeForgottenMessage(), el),
             ExpressionResolver.parse(config.baseURL(), el),
             ExpressionResolver.parse(config.refuseCrossSiteRequests(), el),
             Arrays.stream(config.additionalAllowedOrigins()).map(origin -> ExpressionResolver.parse(origin, el)).toList(),
@@ -299,10 +305,12 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.providerNotLinkedMessage(), el),
             ExpressionResolver.parse(config.providerLinkedMessage(), el),
             ExpressionResolver.parse(config.providerLinkFailedMessage(), el),
+            ExpressionResolver.parse(config.providerUnlinkedMessage(), el),
             ExpressionResolver.parse(config.mfaPage(), el),
             ExpressionResolver.parse(config.mfaMaxAge(), el),
             ExpressionResolver.parse(config.mfaRateLimit(), el),
             ExpressionResolver.parse(config.mfaFailedMessage(), el),
+            ExpressionResolver.parse(config.mfaDisabledMessage(), el),
             ExpressionResolver.parse(config.mfaSetupRefusedMessage(), el),
             ExpressionResolver.parse(config.totpSecretKey(), el),
             ExpressionResolver.parse(config.totpIssuer(), el)
@@ -351,10 +359,7 @@ public final class SecuritySettings {
      * by a listener of the application which runs earlier. The {@code #{...}} expressions are evaluated on every use.
      *
      * @throws IllegalStateException When a {@code ${...}} expression has no value, or when a bean of a {@code ${...}} expression uses these settings while they
-     * are resolved, or when a page, a max age, a rate limit, the most rate limit counters, the password hash iterations, a true or false attribute, the
-     * {@link SecurityConfig#tokenParameter()}, a non-empty {@link SecurityConfig#totpSecretKey()}, or a non-empty {@link SecurityConfig#baseURL()} with the
-     * pages of the links, without {@code #{...}}, is invalid, or when {@link SecurityConfig#refuseCrossSiteRequests()} is turned on, or has {@code #{...}},
-     * without it, or when a provider is invalid, or configured without {@link SecurityConfig#baseURL()}.
+     * are resolved, or when an attribute without {@code #{...}} is invalid, or misses another one which it needs.
      */
     void resolve() {
         var resolved = expressions();
@@ -367,6 +372,8 @@ public final class SecuritySettings {
         if (!resolved.refreshLoginOnUserChange().hasEL()) {
             isRefreshLoginOnUserChange();
         }
+
+        resolved.refreshLoginExcludedPaths().stream().filter(exclude -> !exclude.hasEL()).forEach(exclude -> requireUrlPattern(exclude.evaluate()));
 
         if (!resolved.clientRateLimit().hasEL()) {
             getClientRateLimit();
@@ -460,8 +467,8 @@ public final class SecuritySettings {
     }
 
     private void checkCrossSiteRequests(Expressions resolved) {
-        if ((resolved.refuseCrossSiteRequests().hasEL() || isRefuseCrossSiteRequests()) && !hasLinks()) {
-            throw new IllegalStateException(CROSS_SITE_NEEDS_BASE_URL);
+        if (!resolved.refuseCrossSiteRequests().hasEL()) {
+            isRefuseCrossSiteRequests();
         }
 
         resolved.additionalAllowedOrigins().stream().filter(origin -> !origin.hasEL()).forEach(origin -> parseOrigin(origin.evaluate()));
@@ -596,6 +603,37 @@ public final class SecuritySettings {
     }
 
     /**
+     * Returns whether {@link SecurityConfig#refreshLoginExcludedPaths()} has any.
+     *
+     * @return Whether {@link SecurityConfig#refreshLoginExcludedPaths()} has any.
+     */
+    boolean hasRefreshLoginExcludedPaths() {
+        return !expressions().refreshLoginExcludedPaths().isEmpty();
+    }
+
+    /**
+     * Returns whether one of the {@link SecurityConfig#refreshLoginExcludedPaths()} matches the given path.
+     *
+     * @param servletPath The servlet path of the request.
+     * @param pathInfo The path info of the request, or {@code null}.
+     * @return Whether one of the {@link SecurityConfig#refreshLoginExcludedPaths()} matches it.
+     * @throws IllegalStateException When one is invalid.
+     */
+    boolean isRefreshLoginExcluded(String servletPath, String pathInfo) {
+        var path = pathInfo == null ? servletPath : servletPath + pathInfo;
+
+        for (var exclude : expressions().refreshLoginExcludedPaths()) {
+            var pattern = requireUrlPattern(exclude.evaluate());
+
+            if (matches(pattern, path) || pathInfo != null && matches(pattern, pathInfo)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Returns the evaluated {@link SecurityConfig#passwordChangedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
      *
      * @return The evaluated {@link SecurityConfig#passwordChangedMessage()}.
@@ -605,13 +643,12 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns the evaluated {@link SecurityConfig#passwordChangeFailedMessage()}. When evaluating fails, it returns the default, and logs a warning the first
-     * time.
+     * Returns the evaluated {@link SecurityConfig#wrongPasswordMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
      *
-     * @return The evaluated {@link SecurityConfig#passwordChangeFailedMessage()}.
+     * @return The evaluated {@link SecurityConfig#wrongPasswordMessage()}.
      */
-    public String getPasswordChangeFailedMessage() {
-        return message("passwordChangeFailedMessage", expressions().passwordChangeFailedMessage()::evaluate, DEFAULTS.passwordChangeFailedMessage());
+    public String getWrongPasswordMessage() {
+        return message("wrongPasswordMessage", expressions().wrongPasswordMessage()::evaluate, DEFAULTS.wrongPasswordMessage());
     }
 
     /**
@@ -702,6 +739,16 @@ public final class SecuritySettings {
     }
 
     /**
+     * Returns the evaluated {@link SecurityConfig#rememberMeForgottenMessage()}. When evaluating fails, it returns the default, and logs a warning the first
+     * time.
+     *
+     * @return The evaluated {@link SecurityConfig#rememberMeForgottenMessage()}.
+     */
+    public String getRememberMeForgottenMessage() {
+        return message("rememberMeForgottenMessage", expressions().rememberMeForgottenMessage()::evaluate, DEFAULTS.rememberMeForgottenMessage());
+    }
+
+    /**
      * Returns the {@link SecurityConfig#baseURL()}, without trailing slashes. Logs a warning the first time when it is {@code http} on a host which is not
      * local, see {@link LocalHosts}.
      *
@@ -725,26 +772,29 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns whether to refuse a cross-site request, see {@link SecurityConfig#refuseCrossSiteRequests()}: when that is empty, whether
-     * {@link SecurityConfig#baseURL()} has {@code #{...}} or is not empty.
+     * Returns whether to refuse a cross-site request, see {@link SecurityConfig#refuseCrossSiteRequests()}: {@code true} when that is empty.
      *
      * @return Whether to refuse a cross-site request.
      */
     boolean isRefuseCrossSiteRequests() {
         var value = expressions().refuseCrossSiteRequests().evaluate();
-        return value.isEmpty() ? hasLinks() : parseBoolean("refuseCrossSiteRequests", value);
+        return value.isEmpty() || parseBoolean("refuseCrossSiteRequests", value);
     }
 
     /**
      * Returns the origins from which a request is no cross-site request, as a browser writes them in the {@code Origin} header: the one of the
-     * {@link SecurityConfig#baseURL()}, and the {@link SecurityConfig#additionalAllowedOrigins()}.
+     * {@link SecurityConfig#baseURL()}, if any, and the {@link SecurityConfig#additionalAllowedOrigins()}.
      *
      * @return The allowed origins.
      * @throws IllegalStateException When {@link #getBaseURL()} throws, or an additional one is invalid.
      */
     Set<String> getAllowedOrigins() {
         var origins = new HashSet<String>();
-        origins.add(originOf(URI.create(getBaseURL())));
+
+        if (hasLinks()) {
+            origins.add(originOf(URI.create(getBaseURL())));
+        }
+
         expressions().additionalAllowedOrigins().forEach(origin -> origins.add(parseOrigin(origin.evaluate())));
         return origins;
     }
@@ -1142,6 +1192,15 @@ public final class SecuritySettings {
     }
 
     /**
+     * Returns the evaluated {@link SecurityConfig#providerUnlinkedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#providerUnlinkedMessage()}.
+     */
+    public String getProviderUnlinkedMessage() {
+        return message("providerUnlinkedMessage", expressions().providerUnlinkedMessage()::evaluate, DEFAULTS.providerUnlinkedMessage());
+    }
+
+    /**
      * Returns the evaluated {@link SecurityConfig#mfaPage()}, else the {@link SecurityConfig#loginPage()}.
      *
      * @return The evaluated page for the second step of a login.
@@ -1183,6 +1242,15 @@ public final class SecuritySettings {
      */
     public String getMfaFailedMessage() {
         return message("mfaFailedMessage", expressions().mfaFailedMessage()::evaluate, DEFAULTS.mfaFailedMessage());
+    }
+
+    /**
+     * Returns the evaluated {@link SecurityConfig#mfaDisabledMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
+     *
+     * @return The evaluated {@link SecurityConfig#mfaDisabledMessage()}.
+     */
+    public String getMfaDisabledMessage() {
+        return message("mfaDisabledMessage", expressions().mfaDisabledMessage()::evaluate, DEFAULTS.mfaDisabledMessage());
     }
 
     /**
@@ -1326,6 +1394,26 @@ public final class SecuritySettings {
         }
 
         return uri;
+    }
+
+    private static String requireUrlPattern(String value) {
+        if (!URL_PATTERN.matcher(value).matches()) {
+            throw new IllegalStateException(String.format(INVALID_URL_PATTERN, value));
+        }
+
+        return value;
+    }
+
+    /**
+     * Returns whether the given valid URL pattern matches the given path, as in a servlet mapping: {@code /static/*} also matches {@code /static}.
+     */
+    private static boolean matches(String pattern, String path) {
+        if (pattern.startsWith(ANY)) {
+            return path.endsWith(pattern.substring(ANY.length()));
+        }
+
+        var folder = pattern.substring(0, pattern.length() - ANY.length());
+        return path.startsWith(folder) || path.length() == folder.length() - 1 && folder.startsWith(path);
     }
 
     private static String parseOrigin(String value) {

@@ -42,6 +42,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -61,6 +62,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.omnifaces.security.test.app.MessagePrinter;
 import org.omnifaces.security.test.app.User;
 
 /**
@@ -232,6 +234,15 @@ public abstract class OmniSecurityIT {
      */
     protected HttpResponse<String> post(String path, Map<String, String> fields, String... headers) {
         return send(formRequest(path, fields, headers));
+    }
+
+    /**
+     * Posts as {@link #post(String, Map, String...)} does to a servlet with a {@link MessagePrinter}, and returns the outcome followed by the message.
+     */
+    protected String postForMessage(String path, Map<String, String> fields) {
+        var allFields = new HashMap<>(fields);
+        allFields.put(MessagePrinter.PARAMETER, "");
+        return post(path, allFields).body();
     }
 
     private HttpRequest formRequest(String path, Map<String, String> fields, String... headers) {

@@ -467,7 +467,7 @@ class TokenLinksTest {
         Stubs.inject(links, "rateLimits", new RateLimits() {
 
             @Override
-            Predicate<String> linkSendOfUser(Optional<SecuritySettings.RateLimit> limit) {
+            Predicate<String> linkSendOfUser(LinkKind kind, Optional<SecuritySettings.RateLimit> limit) {
                 return email -> true;
             }
 
@@ -487,12 +487,12 @@ class TokenLinksTest {
         Stubs.inject(links, "rateLimits", new RateLimits() {
 
             @Override
-            boolean allowsLinkSend(Optional<SecuritySettings.RateLimit> limit, String email) {
+            boolean allowsLinkSend(LinkKind kind, Optional<SecuritySettings.RateLimit> limit, String email) {
                 return true;
             }
 
             @Override
-            Predicate<String> linkSendOfUser(Optional<SecuritySettings.RateLimit> limit) {
+            Predicate<String> linkSendOfUser(LinkKind kind, Optional<SecuritySettings.RateLimit> limit) {
                 return email -> true;
             }
 

@@ -31,7 +31,10 @@ import org.omnifaces.security.test.app.UserService;
 /**
  * Signs up, creates links as the {@code send} methods do without mailing them, uses them, logs in, and sets whether links log in.
  */
-@WebServlet({ "/signup", "/changeemail", "/link", "/reset", "/verifyemail", "/status", "/login", "/verified", "/linklogin", "/failstore", "/revoke" })
+@WebServlet(
+    { "/signup", "/changeemail", "/deletecredentials", "/link", "/reset", "/verifyemail", "/status", "/login", "/verified", "/linklogin", "/failstore",
+        "/revoke" }
+)
 public class AccountServlet extends HttpServlet {
 
     public static final String REFUSED = "refused";
@@ -72,6 +75,7 @@ public class AccountServlet extends HttpServlet {
             case "/signup" ->
                 userService.create(email, Boolean.parseBoolean(request.getParameter("verified")), passwords.hash(TestUsers.PASSWORD), TestUsers.ROLE);
             case "/changeemail" -> userService.changeEmail(email, request.getParameter("newEmail"));
+            case "/deletecredentials" -> userService.deleteCredentials(email);
             case "/link" -> writer.print(tokenLinks.create(LinkKind.valueOf(request.getParameter("kind")), email).map(URI::toString).orElse(""));
             case "/reset" -> writer.print(reset(token, password));
             case "/verifyemail" -> writer.print(authenticator.verifyEmail(token));

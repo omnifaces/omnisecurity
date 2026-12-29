@@ -235,7 +235,7 @@ record EmailChanges(SecurityUserStore<SecurityUser> userStore, SecurityTokenStor
     }
 
     private static Optional<? extends SecurityToken<SecurityUser>> find(SecurityTokenStore<SecurityUser> tokenStore, String hash) {
-        return tokenStore.find(hash, SecurityTokenType.EMAIL_CHANGE_LIMIT);
+        return tokenStore.find(hash, SecurityTokenType.EMAIL_CHANGE_LIMIT).filter(Tokens::isActive);
     }
 
     private static boolean isOf(SecurityUser user, SecurityToken<SecurityUser> reservation) {

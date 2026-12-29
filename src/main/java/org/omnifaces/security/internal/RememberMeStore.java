@@ -52,6 +52,8 @@ public class RememberMeStore implements RememberMeIdentityStore {
     private static final String ROTATING_KEY = RememberMeStore.class.getName() + ".ROTATING";
     private static final String ROTATED_HASH_KEY = RememberMeStore.class.getName() + ".ROTATED_HASH";
     private static final String ROTATED_EXPIRES_KEY = RememberMeStore.class.getName() + ".ROTATED_EXPIRES";
+    private static final String SESSION_END_KEY = RememberMeStore.class.getName() + ".SESSION_END";
+    private static final Duration ROTATED_SESSION_MAX_AGE = Duration.ofHours(8);
     private static final String GENERATED_KEY = RememberMeStore.class.getName() + ".GENERATED";
     private static final String COOKIE_NAME = LocalAuthenticationMechanism.class.getAnnotation(RememberMe.class).cookieName();
     private static final String ROTATED_TOKEN_USED = "A remember me token of caller %s was used again after it was rotated: deleted all its remember me tokens.";
@@ -259,7 +261,8 @@ public class RememberMeStore implements RememberMeIdentityStore {
      * Returns the user of the remember me token with the given hash, if it logs in, and rotates it. Only the request whose
      * {@link SecurityTokenStore#update(String, SecurityTokenType, Instant)} changed the token rotates it: it gets the user as attribute, see
      * {@link #getRotating(HttpServletRequest)}. Any other request takes it as rotated token, also when it was deleted meanwhile. A rotated token logs in within
-     * {@link #ROTATION_GRACE}; after that, it deletes all remember me tokens of its user.
+     * {@link #ROTATION_GRACE}; after that, it deletes all remember me tokens of its user. See {@link #takeSessionEnd(HttpServletRequest)} for how long the
+     * session of the login lasts.
      *
      * @param tokenStore The token store.
      * @param request The request.
@@ -277,6 +280,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
             request.setAttribute(ROTATING_KEY, user);
             request.setAttribute(ROTATED_HASH_KEY, hash);
             request.setAttribute(ROTATED_EXPIRES_KEY, expires.get());
+            request.setAttribute(SESSION_END_KEY, expires.get());
             return Optional.of(user);
         }
 
@@ -289,6 +293,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
             return Optional.empty();
         }
 
+        request.setAttribute(SESSION_END_KEY, expires.orElseGet(() -> now.plus(ROTATED_SESSION_MAX_AGE)));
         return rotated.map(SecurityToken::getUser);
     }
 
@@ -310,13 +315,28 @@ public class RememberMeStore implements RememberMeIdentityStore {
     }
 
     /**
-     * Forgets when the token which the given request rotated would have expired, so that the next token which it generates lasts the full max age. Call it for
-     * a login by other means than the cookie: such a login starts over.
+     * Forgets when the token of the cookie of the given request would have expired, so that the next token which it generates and the session of its login last
+     * the full max age. Call it for a login by other means than the cookie: such a login starts over.
      *
      * @param request The request.
      */
     static void forgetRotatedExpiry(HttpServletRequest request) {
         request.removeAttribute(ROTATED_EXPIRES_KEY);
+        request.removeAttribute(SESSION_END_KEY);
+    }
+
+    /**
+     * Returns when the session ends at the latest which the given request logs in by the remember me cookie: when the token of the cookie would have expired.
+     * That is no longer known for a token which another request rotated already: such a session ends after {@link #ROTATED_SESSION_MAX_AGE}, and the cookie of
+     * the new token then logs in again. It answers once: a later login of the same request starts over.
+     *
+     * @param request The request.
+     * @return When the session ends at the latest; empty for a login by other means than the cookie.
+     */
+    static Optional<Instant> takeSessionEnd(HttpServletRequest request) {
+        var end = request.getAttribute(SESSION_END_KEY) instanceof Instant instant ? Optional.of(instant) : Optional.<Instant>empty();
+        request.removeAttribute(SESSION_END_KEY);
+        return end;
     }
 
     /**
@@ -340,7 +360,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
     static Instant takeExpires(HttpServletRequest request, Duration maxAge, boolean sliding) {
         var expires = Instant.now().plus(maxAge);
         var rotatedExpires = request.getAttribute(ROTATED_EXPIRES_KEY) instanceof Instant rotated ? rotated : expires;
-        forgetRotatedExpiry(request);
+        request.removeAttribute(ROTATED_EXPIRES_KEY);
         return rotatedExpires.isBefore(expires) && !sliding ? rotatedExpires : expires;
     }
 

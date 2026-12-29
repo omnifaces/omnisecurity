@@ -89,6 +89,7 @@ public class CallServlet extends HttpServlet {
                 case "sendMagicLink" -> String.valueOf(authenticator.sendMagicLink("nobody@example.com"));
                 case "loginByMagicLink" -> authenticator.loginByMagicLink("unknown").name();
                 case "confirmProviderLink" -> String.valueOf(authenticator.confirmProviderLink());
+                case "createProviderLinkURI" -> String.valueOf(authenticator.createProviderLinkURI("google", "secret"));
                 case "unlinkProvider" -> run(() -> authenticator.unlinkProvider("google"));
                 case "loginVerifiedUser" -> authenticator.loginVerifiedUser(null, false).name();
                 case "loginByCode" -> authenticator.loginByCode("000000").name();

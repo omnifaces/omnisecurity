@@ -60,6 +60,7 @@ public class ProviderIT extends OmniSecurityIT {
     private static final String LINKED = "The login is linked to your account.";
     private static final String SETUP_REFUSED = "You cannot log in this way. Use your other way to log in, such as a passkey.";
     private static final String LINK_FAILED = "The login could not be linked to your account.";
+    private static final String UNLINKED = "The login is no longer linked to your account.";
     private static final String WRONG_PASSWORD = "The current password is wrong.";
     private static final int MAX_PENDING = 5;
     private static final int TOO_LARGE = 2 << 20;
@@ -318,6 +319,30 @@ public class ProviderIT extends OmniSecurityIT {
     }
 
     @Test
+    void messageOfServletTellsOutcomeOfLastAction() {
+        var email = create();
+        logIn(CUSTOM, email, email);
+        var refused = postForMessage("status", Map.of());
+        assertTrue(refused.startsWith("NOT_LINKED error: ") && refused.contains(NOT_LINKED), refused);
+        assertEquals("NONE none", postForMessage("status", Map.of()));
+        logInUnverified(email, email);
+        var verify = postForMessage("status", Map.of());
+        assertTrue(verify.contains(NOT_LINKED) && verify.contains(VERIFICATION_SENT), verify);
+        login(email);
+        assertEquals("true info: " + LINKED, postForMessage("confirm", Map.of()));
+        assertEquals("false error: " + LINK_FAILED, postForMessage("confirm", Map.of()));
+        assertEquals("false error: " + WRONG_PASSWORD, postForMessage("link", Map.of("provider", CUSTOM, "password", "wrong")));
+        assertEquals(" info: " + UNLINKED, postForMessage("unlink", Map.of("provider", CUSTOM)));
+        assertEquals("LINKED info: " + LINKED, linkAndReadMessage());
+    }
+
+    private String linkAndReadMessage() {
+        var subject = email();
+        get(mock.logIn(location(link(CUSTOM, PASSWORD)), claims(subject, subject, true)));
+        return postForMessage("status", Map.of());
+    }
+
+    @Test
     void canceledLinkStaysUnlinked() {
         var email = create();
         logIn(CUSTOM, email, email);
@@ -553,8 +578,9 @@ public class ProviderIT extends OmniSecurityIT {
         get(mock.logIn(authorizationURL, claims(email, email, true)));
         body = get(ACCOUNT_PAGE).body();
         assertTrue(body.contains(LINKED) && body.contains("linked: [custom]"), body);
-        update = updateOf(submitAjax(ACCOUNT_PAGE, Map.of(), "unlinkAjax", "form:linked"), "form:linked");
-        assertTrue(update.contains("linked: []"), update);
+        var unlinked = submitAjax(ACCOUNT_PAGE, Map.of(), "unlinkAjax", "form:linked " + MESSAGES);
+        assertTrue(updateOf(unlinked, "form:linked").contains("linked: []"), unlinked.body());
+        assertTrue(updateOf(unlinked, MESSAGES).contains(UNLINKED), unlinked.body());
     }
 
     @Test

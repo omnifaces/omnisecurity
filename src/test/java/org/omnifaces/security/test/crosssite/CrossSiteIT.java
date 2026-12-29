@@ -12,11 +12,19 @@
  */
 package org.omnifaces.security.test.crosssite;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
+import java.net.URI;
+import java.net.http.HttpClient;
 import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.net.http.WebSocketHandshakeException;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
 
 import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
@@ -25,7 +33,7 @@ import org.omnifaces.security.test.OmniSecurityIT;
 
 /**
  * With a {@code baseURL}, a POST for another site does not reach the servlet, also not as error page: neither when OmniSecurity refuses it, nor when the server
- * does because of a security constraint.
+ * does because of a security constraint. A WebSocket handshake for another site does not reach the endpoint.
  */
 public class CrossSiteIT extends OmniSecurityIT {
 
@@ -48,6 +56,8 @@ public class CrossSiteIT extends OmniSecurityIT {
     private static final String SITE = "Sec-Fetch-Site";
     private static final String ORIGIN = "Origin";
     private static final String FOREIGN_ORIGIN = "https://evil.example";
+    private static final String REFUSED_HANDSHAKE = "403";
+    private static final int TIMEOUT_SECONDS = 10;
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
@@ -81,6 +91,54 @@ public class CrossSiteIT extends OmniSecurityIT {
     @Test
     void getForOtherSiteIsAllowed() {
         assertAllowed("GET", get(ACTION, SITE, "cross-site"));
+    }
+
+    @Test
+    void handshakeForOtherSiteIsRefused() {
+        assertEquals(REFUSED_HANDSHAKE, handshake(FOREIGN_ORIGIN));
+    }
+
+    @Test
+    void handshakeOfApplicationItselfIsAllowed() {
+        assertEquals(GreetingEndpoint.GREETING, handshake(baseURL.getProtocol() + "://" + baseURL.getAuthority()));
+        assertEquals(GreetingEndpoint.GREETING, handshake(TestConfig.ORIGIN));
+        assertEquals(GreetingEndpoint.GREETING, handshake(TestConfig.ADDITIONAL_ORIGIN));
+    }
+
+    /**
+     * Opens a WebSocket from the given origin, and returns the greeting, or the status when the server refuses the handshake.
+     */
+    private String handshake(String origin) {
+        var greeting = new CompletableFuture<String>();
+        var listener = new WebSocket.Listener() {
+
+            @Override
+            public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+                greeting.complete(data.toString());
+                return null;
+            }
+
+        };
+
+        try {
+            var uri = URI.create(baseURL.toString().replaceFirst("^http", "ws") + "socket");
+            var socket = HttpClient.newHttpClient().newWebSocketBuilder().header(ORIGIN, origin).buildAsync(uri, listener).orTimeout(TIMEOUT_SECONDS, SECONDS)
+                .join();
+
+            try {
+                return greeting.orTimeout(TIMEOUT_SECONDS, SECONDS).join();
+            }
+            finally {
+                socket.abort();
+            }
+        }
+        catch (CompletionException e) {
+            if (e.getCause() instanceof WebSocketHandshakeException refused) {
+                return String.valueOf(refused.getResponse().statusCode());
+            }
+
+            throw e;
+        }
     }
 
     private HttpResponse<String> postAction(String... headers) {

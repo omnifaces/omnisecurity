@@ -15,7 +15,6 @@ package org.omnifaces.security.internal;
 import static java.util.logging.Level.FINE;
 
 import java.lang.reflect.Proxy;
-import java.util.List;
 import java.util.logging.Logger;
 
 import jakarta.faces.FactoryFinder;
@@ -29,8 +28,6 @@ import jakarta.faces.webapp.FacesServlet;
 import jakarta.servlet.Registration;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
-
-import org.omnifaces.security.SecurityProviderStatus;
 
 /**
  * Shows how a login by a provider ended on the next Faces page, as global messages: the callback of the provider is no Faces request. Only to be loaded when
@@ -94,22 +91,10 @@ final class ProviderMessages {
         }
 
         ProviderOutcome.consume(request).ifPresent(status -> {
-            var severity = status == SecurityProviderStatus.LINKED ? FacesMessage.SEVERITY_INFO : FacesMessage.SEVERITY_ERROR;
-            textsOf(status, SecuritySettings.of(request.getServletContext())).forEach(text -> context.addMessage(null, new FacesMessage(severity, text, null)));
+            var severity = ActionMessage.isError(status) ? FacesMessage.SEVERITY_ERROR : FacesMessage.SEVERITY_INFO;
+            ActionMessage.textsOf(status, SecuritySettings.of(request.getServletContext()))
+                .forEach(text -> context.addMessage(null, new FacesMessage(severity, text, null)));
         });
-    }
-
-    private static List<String> textsOf(SecurityProviderStatus status, SecuritySettings settings) {
-        return switch (status) {
-            case LOGIN_FAILED -> List.of(settings.getLoginFailedMessage());
-            case RATE_LIMITED -> List.of(settings.getTooManyAttemptsMessage());
-            case NOT_LINKED -> List.of(settings.getProviderNotLinkedMessage());
-            case EMAIL_NOT_VERIFIED -> List.of(settings.getProviderNotLinkedMessage(), settings.getEmailNotVerifiedMessage());
-            case EMAIL_VERIFICATION_SENT -> List.of(settings.getProviderNotLinkedMessage(), settings.getEmailVerificationSentMessage());
-            case MFA_SETUP_REFUSED -> List.of(settings.getMfaSetupRefusedMessage());
-            case LINKED -> List.of(settings.getProviderLinkedMessage());
-            case LINK_FAILED -> List.of(settings.getProviderLinkFailedMessage());
-        };
     }
 
 }

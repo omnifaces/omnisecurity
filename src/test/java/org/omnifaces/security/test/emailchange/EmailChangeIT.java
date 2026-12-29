@@ -372,6 +372,23 @@ public class EmailChangeIT extends OmniSecurityIT {
     }
 
     @Test
+    void messageOfServletTellsOutcomeOfLastAction() {
+        var email = createAndLogIn();
+        var newEmail = "new-" + email;
+        assertEquals("false error: " + WRONG_PASSWORD_MESSAGE, postForMessage("request", Map.of("password", "wrong", "email", newEmail)));
+        var sent = postForMessage("request", Map.of("password", PASSWORD, "email", newEmail));
+        assertTrue(sent.startsWith("true info: "), sent);
+        var failed = postForMessage("change", Map.of("token", "unknown"));
+        assertTrue(failed.startsWith("false error: " + FAILED_MESSAGE), failed);
+        var changed = postForMessage("change", Map.of("token", tokenOf(awaitMail(newEmail))));
+        assertTrue(changed.startsWith("true info: " + CHANGED_MESSAGE), changed);
+        var tooSoon = postForMessage("request", Map.of("password", PASSWORD, "email", "newer-" + email));
+        assertTrue(tooSoon.startsWith("false error: " + TOO_SOON_MESSAGE), tooSoon);
+        var undone = postForMessage("undo", Map.of("token", tokenOf(awaitMail(email)), "password", NEW_PASSWORD));
+        assertTrue(undone.startsWith("true info: " + UNDONE_MESSAGE), undone);
+    }
+
+    @Test
     void anotherUserCannotTakeOldEmailUntilUndo() {
         var email = createAndLogIn();
         var undoToken = changeAndTakeUndoToken(email);

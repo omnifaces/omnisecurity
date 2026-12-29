@@ -47,6 +47,7 @@ class RememberMeStoreTest {
     private static final String HASH = "hash";
     private static final Duration MAX_AGE = Duration.ofDays(30);
     private static final Duration REMAINING = Duration.ofDays(1);
+    private static final Duration WORKING_DAY = Duration.ofHours(8);
     private static final boolean SLIDING = true;
     private static final boolean NOT_SLIDING = false;
     private static final Duration WITHIN_GRACE = Duration.ofSeconds(59);
@@ -152,6 +153,30 @@ class RememberMeStoreTest {
         rotateExpiring(REMAINING);
         RememberMeStore.forgetRotatedExpiry(request);
         assertExpiresAfter(MAX_AGE, NOT_SLIDING);
+    }
+
+    @Test
+    void sessionEndsWithTokenOfCookieAlsoAfterNewTokenIsMade() {
+        var expires = rotateExpiring(REMAINING);
+        RememberMeStore.takeExpires(request, MAX_AGE, NOT_SLIDING);
+        assertEquals(Optional.of(expires), RememberMeStore.takeSessionEnd(request));
+        assertEquals(Optional.empty(), RememberMeStore.takeSessionEnd(request));
+    }
+
+    @Test
+    void sessionOfTokenWhichAnotherRequestRotatedEndsWithinWorkingDay() {
+        var start = Instant.now();
+        assertEquals(Optional.of(user), validate(store(null, token(rotatedAgo(WITHIN_GRACE)), true)));
+        var end = RememberMeStore.takeSessionEnd(request).orElseThrow();
+        assertFalse(end.isBefore(start.plus(WORKING_DAY)), end::toString);
+        assertFalse(end.isAfter(Instant.now().plus(WORKING_DAY)), end::toString);
+    }
+
+    @Test
+    void sessionOfLoginByOtherMeansHasNoEnd() {
+        rotateExpiring(REMAINING);
+        RememberMeStore.forgetRotatedExpiry(request);
+        assertEquals(Optional.empty(), RememberMeStore.takeSessionEnd(request));
     }
 
     @Test

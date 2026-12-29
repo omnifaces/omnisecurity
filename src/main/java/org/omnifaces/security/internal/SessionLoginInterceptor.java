@@ -16,6 +16,7 @@ import static jakarta.interceptor.Interceptor.Priority.PLATFORM_BEFORE;
 import static java.util.logging.Level.WARNING;
 
 import java.io.Serializable;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Set;
@@ -31,6 +32,7 @@ import jakarta.security.enterprise.CallerPrincipal;
 import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageContext;
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityUser;
 import org.omnifaces.security.SecurityUserStore;
 
@@ -38,9 +40,11 @@ import org.omnifaces.security.SecurityUserStore;
  * Keeps the login of the intercepted mechanism in the session, and logs in by it on every request of that session. With
  * {@link SecuritySettings#isRefreshLoginOnUserChange()}, it finds the user again: it logs in with the current groups, or logs out when the user is gone, has
  * another password hash or TOTP secret, has an email which is no longer verified while verification is required, or must have MFA and has none; that last
- * reason does not apply to a user whom the application itself verified. It never registers the session with the container, so that the groups come from the
- * user and not from the memory of the container, and a refresh never makes the container change the session ID of requests which are underway. It runs before
- * {@code RememberMe}, so that a request of a logged-in session does not use the remember me cookie. A logout ends the login of the session.
+ * reason does not apply to a user whom the application itself verified. A request which is excluded by {@link SecurityConfig#refreshLoginExcludedPaths()} takes
+ * over the outcome of the last time, when that is at most {@link #CHECK_MAX_AGE} ago, because one page asks for many of them. It never registers the session
+ * with the container, so that the groups come from the user and not from the memory of the container, and a refresh never makes the container change the
+ * session ID of requests which are underway. It runs before {@code RememberMe}, so that a request of a logged-in session does not use the remember me cookie. A
+ * logout ends the login of the session.
  */
 @Interceptor
 @SessionLogin
@@ -59,6 +63,9 @@ class SessionLoginInterceptor implements Serializable {
     private static final String KEY = SessionLoginInterceptor.class.getName();
     private static final String DECISION_KEY = KEY + ".DECISION";
     private static final String BY_SESSION_KEY = KEY + ".BY_SESSION";
+    private static final String CHECK_KEY = KEY + ".CHECK";
+    private static final Duration CHECK_MAX_AGE = Duration.ofMinutes(1);
+    private static final Duration CHECK_KEPT_AGE = CHECK_MAX_AGE.dividedBy(2);
     private static final String STAMP_FORMAT = "%s\n%s";
     private static final String NONE = "";
     static final String CALLER_UNIQUE_ID_HINT = "SecurityUserStore#findByCallerUniqueId must find the user by what SecurityUser#getCallerUniqueId returns.";
@@ -74,16 +81,35 @@ class SessionLoginInterceptor implements Serializable {
      * @param nextStamp The stamp which the user gets by a change which this session is making, if any, see {@link #prepareStamp}.
      * @param byApplication Whether the application itself verified the user, so that the login needs no MFA.
      * @param since When the user logged in.
+     * @param end When the login ends at the latest, whatever {@link SecuritySettings#getSessionMaxAge()} is, or {@code null}: a login by the remember me cookie
+     * ends with its token.
      */
-    record Login(String callerUniqueId, Set<String> groups, String stamp, String nextStamp, boolean byApplication, Instant since) implements Serializable {
+    record Login(String callerUniqueId, Set<String> groups, String stamp, String nextStamp, boolean byApplication, Instant since, Instant end)
+        implements
+            Serializable {
 
         private Login withStamps(String stamp, String nextStamp) {
-            return new Login(callerUniqueId, groups, stamp, nextStamp, byApplication, since);
+            return new Login(callerUniqueId, groups, stamp, nextStamp, byApplication, since, end);
         }
 
         private boolean isOf(SecurityUser user) {
             var current = stampOf(user);
             return current.equals(stamp) || current.equals(nextStamp);
+        }
+
+    }
+
+    /**
+     * The last time that the user of the session was found again, kept for the requests which {@link SecurityConfig#refreshLoginExcludedPaths()} names.
+     *
+     * @param callerUniqueId The caller unique ID of the user.
+     * @param groups The groups of the user at that time.
+     * @param time That time.
+     */
+    record Check(String callerUniqueId, Set<String> groups, Instant time) implements Serializable {
+
+        private boolean isWithin(Duration age, String callerUniqueId, Instant now) {
+            return this.callerUniqueId.equals(callerUniqueId) && time.plus(age).isAfter(now);
         }
 
     }
@@ -154,7 +180,9 @@ class SessionLoginInterceptor implements Serializable {
 
         var decision = request.getAttribute(DECISION_KEY) instanceof Decision decided ? decided : new Decision(stampOf(user), false);
         request.removeAttribute(DECISION_KEY);
-        var login = new Login(callerUniqueId, Set.copyOf(user.getCallerGroups()), decision.stamp(), null, decision.byApplication(), Instant.now());
+        var login = new Login(
+            callerUniqueId, Set.copyOf(user.getCallerGroups()), decision.stamp(), null, decision.byApplication(), Instant.now(), takeEnd(request)
+        );
         Sessions.createWithNewId(request, KEY, login);
         markBySession(request);
     }
@@ -195,7 +223,8 @@ class SessionLoginInterceptor implements Serializable {
      * Returns the groups to log in with by the given login of the session of the given request: those of the login, or with
      * {@link SecuritySettings#isRefreshLoginOnUserChange()} the current ones of its user. Returns {@code null} when it logs out, because it
      * {@link #isExpired(HttpServletRequest, Login)}, or because its user is gone, has another password hash or TOTP secret, has an email which is no longer
-     * verified, or must have MFA and has none unless the application itself verified the user.
+     * verified, or must have MFA and has none unless the application itself verified the user. An excluded request gets the groups of the last {@link Check}
+     * when that is recent.
      */
     Set<String> restore(HttpServletRequest request, Login login) {
         if (isExpired(request, login)) {
@@ -203,8 +232,17 @@ class SessionLoginInterceptor implements Serializable {
             return null;
         }
 
-        if (!SecuritySettings.of(request.getServletContext()).isRefreshLoginOnUserChange()) {
+        var settings = SecuritySettings.of(request.getServletContext());
+
+        if (!settings.isRefreshLoginOnUserChange()) {
             return login.groups();
+        }
+
+        var now = Instant.now(); // Before the lookup, so that the check is never taken as more recent than what it found.
+        var check = Sessions.find(request, CHECK_KEY, Check.class).orElse(null);
+
+        if (check != null && isExcluded(request, settings) && check.isWithin(CHECK_MAX_AGE, login.callerUniqueId(), now)) {
+            return check.groups();
         }
 
         var user = findCurrent(userStores.get(), request, login.callerUniqueId());
@@ -214,7 +252,17 @@ class SessionLoginInterceptor implements Serializable {
             return null;
         }
 
-        return user.getCallerGroups();
+        var groups = Set.copyOf(user.getCallerGroups());
+
+        if (!settings.hasRefreshLoginExcludedPaths()) {
+            return groups;
+        }
+
+        if (check == null || !check.isWithin(CHECK_KEPT_AGE, login.callerUniqueId(), now) || !check.groups().equals(groups)) {
+            Sessions.setIfAny(request, CHECK_KEY, new Check(login.callerUniqueId(), groups, now));
+        }
+
+        return groups;
     }
 
     /**
@@ -288,9 +336,26 @@ class SessionLoginInterceptor implements Serializable {
     }
 
     /**
-     * Returns whether the given login is longer ago than {@link SecuritySettings#getSessionMaxAge()}.
+     * Returns when the login of the given request ends at the latest: with its remember me token, unless {@link SecuritySettings#isRememberMeSliding()}.
+     */
+    private static Instant takeEnd(HttpServletRequest request) {
+        return RememberMeStore.takeSessionEnd(request)
+            .filter(end -> !SecuritySettings.of(request.getServletContext()).isRememberMeSliding())
+            .orElse(null);
+    }
+
+    private static boolean isExcluded(HttpServletRequest request, SecuritySettings settings) {
+        return settings.isRefreshLoginExcluded(request.getServletPath(), request.getPathInfo());
+    }
+
+    /**
+     * Returns whether the given login is past its end, or longer ago than {@link SecuritySettings#getSessionMaxAge()}.
      */
     private static boolean isExpired(HttpServletRequest request, Login login) {
+        if (login.end() != null && login.end().isBefore(Instant.now())) {
+            return true;
+        }
+
         return SecuritySettings.of(request.getServletContext())
             .getSessionMaxAge()
             .filter(maxAge -> login.since().plus(maxAge).isBefore(Instant.now()))

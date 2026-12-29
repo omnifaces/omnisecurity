@@ -13,6 +13,7 @@
 package org.omnifaces.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import jakarta.security.enterprise.AuthenticationStatus;
 
@@ -25,6 +26,12 @@ class SecurityAuthenticatorTest {
         var authenticator = new SecurityAuthenticator();
         assertEquals(AuthenticationStatus.SEND_FAILURE, authenticator.login(null, "password", false));
         assertEquals(AuthenticationStatus.SEND_FAILURE, authenticator.login("alice@example.com", null, false));
+    }
+
+    @Test
+    void lastMessageNeedsRequest() {
+        var authenticator = new SecurityAuthenticator();
+        assertThrows(IllegalStateException.class, authenticator::getLastMessage);
     }
 
 }

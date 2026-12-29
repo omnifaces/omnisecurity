@@ -12,47 +12,41 @@
  */
 package org.omnifaces.security.test.crosssitenobaseurl;
 
-import org.jboss.arquillian.container.test.api.Deployer;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.Map;
+
 import org.jboss.arquillian.container.test.api.Deployment;
-import org.jboss.arquillian.junit5.ArquillianExtension;
-import org.jboss.arquillian.test.api.ArquillianResource;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.omnifaces.security.test.OmniSecurityIT;
-import org.omnifaces.security.test.crosssitenobaseurl.config.WithBaseURL;
-import org.omnifaces.security.test.crosssitenobaseurl.config.WithoutBaseURL;
-import org.omnifaces.security.test.notokenstore.control.StubTokenStore;
+import org.omnifaces.security.test.crosssite.ActionServlet;
 
 /**
- * {@code refuseCrossSiteRequests} without a {@code baseURL} fails the deployment.
+ * Without a {@code baseURL}, and without a token store, a POST which the browser marks as one of another site does not reach the servlet.
  */
-@ExtendWith(ArquillianExtension.class)
-public class CrossSiteNoBaseURLIT {
+public class CrossSiteNoBaseURLIT extends OmniSecurityIT {
 
-    private static final String DEPLOYMENT = "cross-site-no-base-url";
-    private static final String CONTROL = "cross-site-base-url";
+    private static final String SITE = "Sec-Fetch-Site";
 
-    @ArquillianResource
-    private Deployer deployer;
-
-    @Deployment(name = DEPLOYMENT, managed = false, testable = false)
+    @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        return createDeployment(DEPLOYMENT, WithoutBaseURL.class);
-    }
-
-    @Deployment(name = CONTROL, managed = false, testable = false)
-    public static WebArchive createControlDeployment() {
-        return createDeployment(CONTROL, WithBaseURL.class);
-    }
-
-    private static WebArchive createDeployment(String name, Class<?> config) {
-        return OmniSecurityIT.createWebArchive(CrossSiteNoBaseURLIT.class, name).addClasses(config, StubTokenStore.class);
+        return createWebArchive(CrossSiteNoBaseURLIT.class).addClass(ActionServlet.class);
     }
 
     @Test
-    void missingBaseURLFailsDeployment() {
-        OmniSecurityIT.assertDeploymentFails(deployer, DEPLOYMENT, CONTROL);
+    void postForOtherSiteIsRefused() {
+        assertEquals(403, status(SITE, "cross-site", "Origin", "https://evil.example"));
+    }
+
+    @Test
+    void postOfApplicationItselfIsAllowed() {
+        assertEquals(200, status(SITE, "same-origin"));
+        assertEquals(200, status());
+    }
+
+    private int status(String... headers) {
+        return post("action", Map.of(), headers).statusCode();
     }
 
 }

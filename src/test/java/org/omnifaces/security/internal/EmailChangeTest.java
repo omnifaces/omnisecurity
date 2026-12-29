@@ -392,6 +392,17 @@ class EmailChangeTest {
     }
 
     @Test
+    void undoWhoseUpdateIsRefusedFailsAndStaysUsable() {
+        change();
+        refusesUpdate = true;
+        assertThrows(IllegalStateException.class, this::undo);
+        assertEquals(NEW_EMAIL, user.getEmail());
+        refusesUpdate = false;
+        assertTrue(undo());
+        assertEquals(EMAIL, user.getEmail());
+    }
+
+    @Test
     void failingNoticeWithUndoLeavesEmailAndLinkUsable() {
         send(NEW_EMAIL);
         onNotice = () -> {

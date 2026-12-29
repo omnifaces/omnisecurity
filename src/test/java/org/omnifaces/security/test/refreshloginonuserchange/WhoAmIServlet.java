@@ -24,7 +24,7 @@ import org.omnifaces.security.test.app.User;
 /**
  * Prints the caller unique ID, and whether the caller has the {@code ADMIN} role. It is not protected, so it shows also a caller who is not logged in.
  */
-@WebServlet("/whoami")
+@WebServlet({ "/whoami", "/jakarta.faces.resource/whoami" })
 public class WhoAmIServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;

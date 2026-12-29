@@ -18,6 +18,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.logging.Logger;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -26,6 +27,7 @@ import jakarta.inject.Inject;
 import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.security.enterprise.credential.UsernamePasswordCredential;
 
+import org.omnifaces.security.internal.ActionMessage;
 import org.omnifaces.security.internal.Caching;
 import org.omnifaces.security.internal.CurrentExchange;
 import org.omnifaces.security.internal.ExternalLogins;
@@ -154,8 +156,14 @@ public class SecurityAuthenticator {
      * @throws RuntimeException When the creator throws it, and the email is not in use afterwards.
      */
     public boolean signUp(String email, String password, SecurityUserCreator creator) {
-        Transactions.refuse();
-        return signUps.signUp(email, password, creator);
+        begin();
+        var allowed = signUps.signUp(email, password, creator);
+
+        if (!allowed) {
+            ActionMessage.keepError(SecuritySettings::getTooManyAttemptsMessage);
+        }
+
+        return allowed;
     }
 
     /**
@@ -184,17 +192,40 @@ public class SecurityAuthenticator {
      * request.
      */
     public AuthenticationStatus login(String email, String password, boolean rememberMe) {
-        Transactions.refuse();
+        begin();
 
         if (rememberMe) {
             tokenStores.require();
         }
 
-        if (email == null || password == null) {
-            return AuthenticationStatus.SEND_FAILURE;
+        return keepMessageOfLogin(
+            email == null || password == null
+                ? AuthenticationStatus.SEND_FAILURE
+                : logins.login(new UsernamePasswordCredential(email, password), rememberMe)
+        );
+    }
+
+    /**
+     * Keeps the message of a login with the given status, which tells why it failed, and returns the status.
+     */
+    private AuthenticationStatus keepMessageOfLogin(AuthenticationStatus status) {
+        if (isFailed(status)) {
+            if (UnverifiedLogin.isMarked()) {
+                ActionMessage.keepError(SecuritySettings::getEmailNotVerifiedMessage);
+            }
+            else {
+                ActionMessage.keepFailure(isMfaSetupRefused() ? SecuritySettings::getMfaSetupRefusedMessage : SecuritySettings::getLoginFailedMessage);
+            }
         }
 
-        return logins.login(new UsernamePasswordCredential(email, password), rememberMe);
+        return status;
+    }
+
+    /**
+     * Returns whether a login with the given status failed in the current request, if any: it does not wait for its second step.
+     */
+    private boolean isFailed(AuthenticationStatus status) {
+        return status == AuthenticationStatus.SEND_FAILURE && CurrentExchange.findRequest().filter(request -> !mfa.isStarted(request)).isPresent();
     }
 
     /**
@@ -322,10 +353,13 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When no user is logged in, or when the current thread handles no request.
      */
     public boolean changePassword(String currentPassword, String newPassword) {
-        Transactions.refuse();
+        begin();
         PasswordRules.requireNew(newPassword);
         var user = requireUser(NOT_LOGGED_IN);
-        return currentPassword != null && passwordChanger.change(CurrentExchange.request(), user, currentPassword, newPassword);
+        return ActionMessage.keep(
+            currentPassword != null && passwordChanger.change(CurrentExchange.request(), user, currentPassword, newPassword),
+            SecuritySettings::getPasswordChangedMessage, SecuritySettings::getWrongPasswordMessage
+        );
     }
 
     /**
@@ -337,7 +371,9 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}.
      */
     public void forgetRememberMe(SecurityUser user) {
+        ActionMessage.forget();
         rememberMeStore.forget(user);
+        ActionMessage.keepSuccess(SecuritySettings::getRememberMeForgottenMessage);
     }
 
     /**
@@ -367,8 +403,6 @@ public class SecurityAuthenticator {
      * {@code false}.
      */
     private boolean use(LinkKind kind, String token, String password) {
-        Transactions.refuse();
-
         if (!rateLimits.allowsLinkUse()) {
             return false;
         }
@@ -419,8 +453,12 @@ public class SecurityAuthenticator {
      * one {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
     public boolean sendEmailVerification(String email) {
-        Transactions.refuse();
-        return tokenLinks.send(LinkKind.EMAIL_VERIFICATION, email);
+        return send(LinkKind.EMAIL_VERIFICATION, email, SecuritySettings::getEmailVerificationSentMessage);
+    }
+
+    private boolean send(LinkKind kind, String email, Function<SecuritySettings, String> sentMessage) {
+        begin();
+        return ActionMessage.keep(tokenLinks.send(kind, email), sentMessage, SecuritySettings::getTooManyAttemptsMessage);
     }
 
     /**
@@ -455,7 +493,8 @@ public class SecurityAuthenticator {
      * with {@link SecurityConfig#emailVerificationAutoLogin()}, also when the current thread handles no request.
      */
     public boolean verifyEmail(String token) {
-        return use(LinkKind.EMAIL_VERIFICATION, token, null);
+        begin();
+        return ActionMessage.keepOfLink(use(LinkKind.EMAIL_VERIFICATION, token, null), SecuritySettings::getEmailVerifiedMessage);
     }
 
     /**
@@ -472,8 +511,7 @@ public class SecurityAuthenticator {
      * {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
     public boolean sendPasswordReset(String email) {
-        Transactions.refuse();
-        return tokenLinks.send(LinkKind.PASSWORD_RESET, email);
+        return send(LinkKind.PASSWORD_RESET, email, SecuritySettings::getPasswordResetSentMessage);
     }
 
     /**
@@ -518,8 +556,9 @@ public class SecurityAuthenticator {
      * with {@link SecurityConfig#passwordResetAutoLogin()}, also when the current thread handles no request.
      */
     public boolean resetPassword(String token, String newPassword) {
+        begin();
         PasswordRules.requireNew(newPassword);
-        return use(LinkKind.PASSWORD_RESET, token, newPassword);
+        return ActionMessage.keepOfLink(use(LinkKind.PASSWORD_RESET, token, newPassword), SecuritySettings::getPasswordResetMessage);
     }
 
     /**
@@ -572,15 +611,25 @@ public class SecurityAuthenticator {
      * {@link SecurityConfig#totpSecretKey()} is missing, invalid or another one than the secret was stored with.
      */
     public boolean sendEmailChange(String currentPassword, String newEmail, String code) {
-        Transactions.refuse();
+        begin();
         var normalizedEmail = RateLimits.requireEmail(newEmail);
         tokenLinks.requireSendable(LinkKind.EMAIL_CHANGE);
         var user = requireUser(EMAIL_NOT_LOGGED_IN);
         var request = CurrentExchange.request();
-        return passwordChanger.isConfirmed(request, user, currentPassword)
+        var sent = passwordChanger.isConfirmed(request, user, currentPassword)
             && tokenLinks.allowsChange(request, user, normalizedEmail)
             && mfa.isConfirmed(request, user, code)
             && tokenLinks.sendChange(request, user, normalizedEmail);
+
+        if (!sent && TokenLinks.isTooSoon()) {
+            ActionMessage.keepError(SecuritySettings::getEmailChangeTooSoonMessage);
+            return false;
+        }
+
+        return ActionMessage.keep(
+            sent, SecuritySettings::getEmailChangeSentMessage,
+            Mfa.isWrongCode() ? SecuritySettings::getMfaFailedMessage : SecuritySettings::getWrongPasswordMessage
+        );
     }
 
     /**
@@ -630,10 +679,13 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When the current thread handles no request.
      */
     public boolean changeEmail(String token) {
-        Transactions.refuse();
-        return rateLimits.allowsLinkUse()
-            && tokenLinks.findNewEmail(token, user -> isCaller(user) && passwordChanger.isLoggedIn(CurrentExchange.request(), user)).isPresent()
-            && tokenLinks.verify(LinkKind.EMAIL_CHANGE, token, null).isPresent();
+        begin();
+        return ActionMessage.keep(
+            rateLimits.allowsLinkUse()
+                && tokenLinks.findNewEmail(token, user -> isCaller(user) && passwordChanger.isLoggedIn(CurrentExchange.request(), user)).isPresent()
+                && tokenLinks.verify(LinkKind.EMAIL_CHANGE, token, null).isPresent(),
+            SecuritySettings::getEmailChangedMessage, SecuritySettings::getEmailChangeFailedMessage
+        );
     }
 
     /**
@@ -670,16 +722,11 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When the current thread handles no request.
      */
     public boolean undoEmailChange(String token, String newPassword) {
+        begin();
         PasswordRules.requireNew(newPassword);
-        Transactions.refuse();
-
-        if (!rateLimits.allowsLinkUse()) {
-            return false;
-        }
-
-        var user = tokenLinks.undoChange(token, newPassword);
+        var user = rateLimits.allowsLinkUse() ? tokenLinks.undoChange(token, newPassword) : Optional.<SecurityUser>empty();
         user.filter(SecurityAuthenticator::isCaller).ifPresent(found -> logout());
-        return user.isPresent();
+        return ActionMessage.keepOfLink(user.isPresent(), SecuritySettings::getEmailChangeUndoneMessage);
     }
 
     /**
@@ -700,8 +747,7 @@ public class SecurityAuthenticator {
      * {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
     public boolean sendMagicLink(String email) {
-        Transactions.refuse();
-        return tokenLinks.send(LinkKind.MAGIC_LINK, email);
+        return send(LinkKind.MAGIC_LINK, email, SecuritySettings::getMagicLinkSentMessage);
     }
 
     /**
@@ -726,13 +772,12 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When the current thread handles no request.
      */
     public AuthenticationStatus loginByMagicLink(String token) {
-        Transactions.refuse();
-
-        if (!rateLimits.allowsLinkUse() || !tokenLinks.canLogIn(LinkKind.MAGIC_LINK, token)) {
-            return AuthenticationStatus.SEND_FAILURE;
-        }
-
-        return logins.login(new LinkCredential(LinkKind.MAGIC_LINK, token, null), false);
+        begin();
+        return keepMessageOfLogin(
+            rateLimits.allowsLinkUse() && tokenLinks.canLogIn(LinkKind.MAGIC_LINK, token)
+                ? logins.login(new LinkCredential(LinkKind.MAGIC_LINK, token, null), false)
+                : AuthenticationStatus.SEND_FAILURE
+        );
     }
 
     /**
@@ -810,7 +855,9 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When the current thread handles no request.
      */
     public Optional<SecurityProviderStatus> consumeProviderStatus() {
-        return ProviderOutcome.consume(CurrentExchange.request());
+        var status = ProviderOutcome.consume(CurrentExchange.request());
+        status.ifPresent(ActionMessage::keep);
+        return status;
     }
 
     /**
@@ -833,8 +880,10 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When no user is logged in, or the current thread handles no request.
      */
     public boolean confirmProviderLink() {
-        Transactions.refuse();
-        return providerLogins.confirmLink(CurrentExchange.request(), requireUser(LINK_NOT_LOGGED_IN));
+        begin();
+        var linked = providerLogins.confirmLink(CurrentExchange.request(), requireUser(LINK_NOT_LOGGED_IN));
+        ActionMessage.keep(linked ? SecurityProviderStatus.LINKED : SecurityProviderStatus.LINK_FAILED);
+        return linked;
     }
 
     /**
@@ -885,10 +934,17 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When no user is logged in, when an attribute of the provider is invalid, or when the current thread handles no request.
      */
     public Optional<URI> createProviderLinkURI(String provider, String currentPassword) {
+        begin();
         var request = CurrentExchange.request();
-        return Optional.of(requireUser(LINK_NOT_LOGGED_IN))
+        var uri = Optional.of(requireUser(LINK_NOT_LOGGED_IN))
             .filter(user -> passwordChanger.isConfirmed(request, user, currentPassword))
             .map(user -> providerLogins.startLink(request, user, provider));
+
+        if (uri.isEmpty()) {
+            ActionMessage.keepFailure(SecuritySettings::getWrongPasswordMessage);
+        }
+
+        return uri;
     }
 
     /**
@@ -923,8 +979,9 @@ public class SecurityAuthenticator {
      * request.
      */
     public void unlinkProvider(String provider) {
-        Transactions.refuse();
+        begin();
         externalLogins.unlink(requireUser(LINK_NOT_LOGGED_IN), provider);
+        ActionMessage.keepSuccess(SecuritySettings::getProviderUnlinkedMessage);
     }
 
     /**
@@ -952,13 +1009,13 @@ public class SecurityAuthenticator {
      * request.
      */
     public AuthenticationStatus loginVerifiedUser(SecurityUser user, boolean rememberMe) {
-        Transactions.refuse();
+        begin();
 
         if (rememberMe) {
             tokenStores.require();
         }
 
-        return user == null ? AuthenticationStatus.SEND_FAILURE : logins.loginVerifiedUser(user, rememberMe);
+        return keepMessageOfLogin(user == null ? AuthenticationStatus.SEND_FAILURE : logins.loginVerifiedUser(user, rememberMe));
     }
 
     /**
@@ -1040,8 +1097,14 @@ public class SecurityAuthenticator {
      * one than the secret was stored with, or when the current thread handles no request.
      */
     public AuthenticationStatus loginByCode(String code) {
-        Transactions.refuse();
-        return mfa.verifyPending(CurrentExchange.request(), code).map(this::finish).orElse(AuthenticationStatus.SEND_FAILURE);
+        begin();
+        var status = mfa.verifyPending(CurrentExchange.request(), code).map(this::finish).orElse(AuthenticationStatus.SEND_FAILURE);
+
+        if (isFailed(status)) {
+            ActionMessage.keepFailure(SecuritySettings::getMfaFailedMessage);
+        }
+
+        return status;
     }
 
     private AuthenticationStatus finish(PendingLoginCredential credential) {
@@ -1129,10 +1192,15 @@ public class SecurityAuthenticator {
      * @throws UnsupportedOperationException When the {@link SecurityUserStore} does not support MFA.
      */
     public List<String> enableMfa(String currentPassword, String code) {
-        Transactions.refuse();
+        begin();
         forbidCaching();
         var enabled = mfa.enable(CurrentExchange.request(), getUser(), currentPassword, code);
         enabled.flatMap(Mfa.Enabled::login).ifPresent(this::finishAfterSetup);
+
+        if (enabled.isEmpty()) {
+            ActionMessage.keepFailure(Mfa.isWrongPassword() ? SecuritySettings::getWrongPasswordMessage : SecuritySettings::getMfaFailedMessage);
+        }
+
         return enabled.map(Mfa.Enabled::recoveryCodes).orElse(List.of());
     }
 
@@ -1177,8 +1245,11 @@ public class SecurityAuthenticator {
      * missing, invalid or another one than the secret was stored with, or when the current thread handles no request.
      */
     public boolean disableMfa(String code) {
-        Transactions.refuse();
-        return mfa.disable(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code);
+        begin();
+        return ActionMessage.keep(
+            mfa.disable(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code),
+            SecuritySettings::getMfaDisabledMessage, SecuritySettings::getMfaFailedMessage
+        );
     }
 
     /**
@@ -1194,9 +1265,15 @@ public class SecurityAuthenticator {
      * no request.
      */
     public List<String> replaceRecoveryCodes(String code) {
-        Transactions.refuse();
+        begin();
         forbidCaching();
-        return mfa.replaceRecoveryCodes(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code);
+        var recoveryCodes = mfa.replaceRecoveryCodes(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code);
+
+        if (recoveryCodes.isEmpty()) {
+            ActionMessage.keepFailure(SecuritySettings::getMfaFailedMessage);
+        }
+
+        return recoveryCodes;
     }
 
     /**
@@ -1213,7 +1290,36 @@ public class SecurityAuthenticator {
         return RateLimits.isMarked();
     }
 
+    /**
+     * Returns the message which tells the user how the last action of this bean in the current request ended, e.g. to show it on the page of a servlet: the one
+     * of {@link SecurityConfig} which the {@code security} bean shows for it on a Faces page. It tells no more than the user may know, e.g. not whether an
+     * email is registered.
+     * <p>
+     * It is empty before the first action, and after one which needs no message: a login which succeeded or waits for its second step, a sign-up which
+     * {@link #signUp(String, String, SecurityUserCreator)} accepted, new recovery codes, and an email verification, password reset or undo link which is used
+     * or expired, as its page tells that by itself. A method which only reads, a logout, {@link #revokeLogins(SecurityUser)}, and the start or cancellation of
+     * a login by a provider leave the message of an earlier action. {@link #consumeProviderStatus()} counts as an action when it returns a status. A login by
+     * {@link SecurityConfig#magicLinkAutoLogin()} which failed leaves its message to the {@link SecurityConfig#magicLinkPage()}.
+     * <p>
+     * It does not survive a redirect: keep the text in the session when the next page must show it. The text is evaluated on each call. A {@code #{...}} which
+     * names a resource bundle of {@code faces-config.xml} works only within a Faces request, so name a CDI bean elsewhere, else the default text returns.
+     *
+     * @return The message of the last action, if any.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public Optional<SecurityMessage> getLastMessage() {
+        return ActionMessage.find();
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
+
+    /**
+     * Starts an action which changes something: refuses it within a transaction of the application, and forgets the message of an earlier action.
+     */
+    private static void begin() {
+        ActionMessage.forget();
+        Transactions.refuse();
+    }
 
     private static void forbidCaching() {
         Caching.forbid(CurrentExchange.request(), CurrentExchange.response());

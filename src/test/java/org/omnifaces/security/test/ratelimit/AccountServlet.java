@@ -22,6 +22,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.omnifaces.security.SecurityAuthenticator;
+import org.omnifaces.security.test.app.MessagePrinter;
 import org.omnifaces.security.test.app.UserService;
 
 /**
@@ -29,7 +30,8 @@ import org.omnifaces.security.test.app.UserService;
  * off and logs in by its code, by {@link SecurityAuthenticator}, and prints the outcome; or sets the {@link Limits#getClient()}.
  */
 @WebServlet(
-    { "/signup", "/login", "/send", "/use", "/changepassword", "/sendreset", "/reset", "/setup", "/enable", "/code", "/disable", "/provider", "/verified",
+    { "/signup", "/login", "/send", "/use", "/changepassword", "/sendreset", "/sendverification", "/reset", "/setup", "/enable", "/code", "/disable",
+        "/provider", "/verified",
         "/limits" }
 )
 public class AccountServlet extends HttpServlet {
@@ -64,6 +66,7 @@ public class AccountServlet extends HttpServlet {
             case "/use" -> writer.print(authenticator.loginByMagicLink(request.getParameter("token")).name());
             case "/changepassword" -> writer.print(authenticator.changePassword(request.getParameter("current"), request.getParameter("password")));
             case "/sendreset" -> writer.print(authenticator.sendPasswordReset(request.getParameter("email")));
+            case "/sendverification" -> writer.print(authenticator.sendEmailVerification(request.getParameter("email")));
             case "/reset" -> writer.print(authenticator.resetPassword(request.getParameter("token"), request.getParameter("password")));
             case "/setup" -> writer.print(authenticator.getTotpSetup().orElseThrow().getUri());
             case "/enable" -> writer.print(String.join(",", authenticator.enableMfa(request.getParameter("current"), request.getParameter("code"))));
@@ -75,6 +78,8 @@ public class AccountServlet extends HttpServlet {
             case "/limits" -> limits.setClient(request.getParameter("client"));
             default -> throw new IllegalArgumentException(request.getServletPath());
         }
+
+        MessagePrinter.print(request, response, authenticator);
     }
 
 }

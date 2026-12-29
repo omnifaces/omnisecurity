@@ -95,7 +95,7 @@ class SessionLoginInterceptorTest {
             case "proceed" -> AuthenticationStatus.SUCCESS;
             default -> throw new UnsupportedOperationException(method);
         });
-        sessionAttributes.put(KEY, new SessionLoginInterceptor.Login("alice", Set.of(), "stamp", null, false, Instant.now()));
+        sessionAttributes.put(KEY, new SessionLoginInterceptor.Login("alice", Set.of(), "stamp", null, false, Instant.now(), null));
         var warnings = RecordedLog
             .of(SessionLoginInterceptor.class, () -> assertEquals(AuthenticationStatus.SUCCESS, interceptor.intercept(invocation)));
         assertEquals(1, warnings.size(), warnings::toString);
@@ -103,7 +103,7 @@ class SessionLoginInterceptorTest {
     }
 
     private void logout() throws Exception {
-        sessionAttributes.put(KEY, new SessionLoginInterceptor.Login("alice", Set.of(), "stamp", null, false, Instant.now()));
+        sessionAttributes.put(KEY, new SessionLoginInterceptor.Login("alice", Set.of(), "stamp", null, false, Instant.now(), null));
         var session = stub(HttpSession.class, (method, args) -> switch (method) {
             case "removeAttribute" -> sessionAttributes.remove(args[0]);
             default -> throw new UnsupportedOperationException(method);

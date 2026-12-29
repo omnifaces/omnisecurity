@@ -141,7 +141,8 @@ public enum LinkKind {
     /**
      * A link which undoes an email change, and goes to the old email, which is stored with its token. {@link EmailChanges} creates it for the new email, so it
      * works only as long as the user has that one. Its use sets a new password, and forgets every login as a password reset does, because whoever changed the
-     * email knows the old password. The email comes last: when that fails, the user still has the new one, so the link stays usable.
+     * email knows the old password. The email comes last: when that fails, also because the user got another email meanwhile, it throws, so the link stays
+     * usable.
      */
     EMAIL_CHANGE_UNDO(
         SecurityTokenType.EMAIL_CHANGE_UNDO, false, "emailChangeUndoPage", "emailChangeUndoGracePeriod", null, Duration.ofDays(1), Duration.ofDays(30)
@@ -163,7 +164,7 @@ public enum LinkKind {
             }, () -> use.forgetLogins(user));
 
             if (!use.userStore().updateEmail(user, oldEmail)) {
-                return false;
+                throw new IllegalStateException(EMAIL_NOT_RESTORED);
             }
 
             use.emailChanges().forgetChangedBack(user);
@@ -176,6 +177,8 @@ public enum LinkKind {
         }
 
     };
+
+    private static final String EMAIL_NOT_RESTORED = "The email change is not undone, because the user has another email by now.";
 
     /**
      * What {@link LinkKind#onVerify(Use, SecurityToken)} works with: the stores of the application, and the hash of the new password, which is computed only

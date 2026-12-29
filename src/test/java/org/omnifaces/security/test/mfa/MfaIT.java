@@ -67,6 +67,7 @@ public class MfaIT extends OmniSecurityIT {
     private static final String LOGIN_PAGE = "/login.xhtml";
     private static final String MFA_PAGE = "/user/mfa.xhtml";
     private static final String CODE_FAILED = "The code is wrong or expired.";
+    private static final String MFA_DISABLED = "Two-factor authentication is turned off.";
     private static final String LOGIN_FAILED = "Login failed.";
     private static final String SETUP_REFUSED_MESSAGE = "You cannot log in this way. Use your other way to log in, such as a passkey.";
     private static final String PASSWORD_FAILED = "The current password is wrong.";
@@ -425,6 +426,41 @@ public class MfaIT extends OmniSecurityIT {
     }
 
     @Test
+    void messageOfServletTellsOutcomeOfLastAction() {
+        var email = createUser(PASSWORD);
+        login(email);
+        var app = scan();
+        var code = app.nextCode();
+        assertEquals(" error: " + PASSWORD_FAILED, postForMessage("enable", Map.of("password", "wrong", "code", code)));
+        assertEquals(" error: " + CODE_FAILED, postForMessage("enable", Map.of("password", PASSWORD, "code", WRONG_CODE)));
+        var enabled = postForMessage("enable", Map.of("password", PASSWORD, "code", code));
+        assertTrue(enabled.endsWith(" none"), enabled);
+        var recoveryCode = enabled.split("[, ]")[0];
+        newBrowser();
+        assertEquals(SEND_FAILURE + " none", postForMessage("login", Map.of("email", email, "password", PASSWORD)));
+        assertEquals(SEND_FAILURE + " error: " + CODE_FAILED, postForMessage("code", Map.of("code", WRONG_CODE)));
+        assertEquals(SUCCESS + " none", postForMessage("code", Map.of("code", recoveryCode)));
+    }
+
+    @Test
+    void messageOfServletTellsWhetherMfaIsTurnedOff() {
+        var user = createMfaUser();
+        assertEquals(" error: " + CODE_FAILED, postForMessage("recoverycodes", Map.of("code", WRONG_CODE)));
+        assertEquals("false error: " + CODE_FAILED, postForMessage("disable", Map.of("code", WRONG_CODE)));
+        assertEquals("true info: " + MFA_DISABLED, postForMessage("disable", Map.of("code", user.app().nextCode())));
+    }
+
+    @Test
+    void messageOfServletTellsWhyRightPasswordIsRefused() {
+        var refused = postForMessage("login", Map.of("email", createUserWithoutSetup(), "password", PASSWORD));
+        assertTrue(refused.endsWith(" error: " + SETUP_REFUSED_MESSAGE), refused);
+        var email = createUser(PASSWORD);
+        post("unverify", Map.of("email", email));
+        var unverified = postForMessage("login", Map.of("email", email, "password", PASSWORD));
+        assertTrue(unverified.contains(" error: ") && !unverified.contains("Login failed."), unverified);
+    }
+
+    @Test
     void newRecoveryCodesReplaceOldOnes() {
         var user = createMfaUser();
         assertEquals("", post("recoverycodes", Map.of("code", WRONG_CODE)).body());
@@ -712,7 +748,9 @@ public class MfaIT extends OmniSecurityIT {
         assertEquals(RECOVERY_CODES, findRecoveryCodes(replaced).size(), replaced);
         var refused = submit(MFA_PAGE, Map.of("code", recoveryCodes.get(1)), "disable").body();
         assertTrue(refused.contains(CODE_FAILED), refused);
+        assertFalse(refused.contains(MFA_DISABLED), refused);
         var disabled = submit(MFA_PAGE, Map.of("code", app.nextCode()), "disable").body();
+        assertTrue(disabled.contains(MFA_DISABLED), disabled);
         assertTrue(disabled.contains("MFA is off."), disabled);
         assertTrue(disabled.contains("The user has no secret."), disabled);
         var limited = submit(MFA_PAGE, Map.of("password", PASSWORD, "code", WRONG_CODE), "enable").body();

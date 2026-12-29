@@ -34,7 +34,8 @@ public class TransactionIT extends OmniSecurityIT {
 
     private static final List<String> REFUSED = List.of(
         "signUp", "login", "changePassword", "revokeLogins", "sendEmailVerification", "verifyEmail", "sendPasswordReset", "resetPassword", "sendMagicLink",
-        "loginByMagicLink", "confirmProviderLink", "unlinkProvider", "loginVerifiedUser", "loginByCode", "enableMfa", "disableMfa", "replaceRecoveryCodes"
+        "loginByMagicLink", "createProviderLinkURI", "confirmProviderLink", "unlinkProvider", "loginVerifiedUser", "loginByCode", "enableMfa", "disableMfa",
+        "replaceRecoveryCodes"
     );
     private static final Map<String, String> OUTCOMES = Map.of("login", "SEND_FAILURE", "sendMagicLink", "true", "resetPassword", "false");
 

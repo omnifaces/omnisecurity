@@ -61,6 +61,7 @@ public class RememberMeIT extends OmniSecurityIT {
     private static final long MAX_AGE_TOLERANCE_SECONDS = 60;
     private static final String PAST_GRACE = "PT1H";
     private static final String ONE_DAY = "P1D";
+    private static final Duration REMAINING = Duration.ofSeconds(8);
     private static final int PARALLEL_REQUESTS = 5;
     private static final Pattern PATH = Pattern.compile("path=([^;]+)");
 
@@ -79,6 +80,24 @@ public class RememberMeIT extends OmniSecurityIT {
         assertEquals(TestConfig.MAX_AGE_SECONDS, maxAgeSeconds(cookie), MAX_AGE_TOLERANCE_SECONDS, cookie);
         assertFalse(cookie.contains("secure"), cookie);
         assertEquals(tokens + 1, tokens());
+    }
+
+    @Test
+    void sessionCookieIsHttpOnly() {
+        var cookie = setCookie(login(false), SESSION_COOKIE);
+        assertTrue(cookie.contains("httponly"), cookie);
+    }
+
+    @Test
+    void sessionOfCookieLoginEndsWithToken() throws InterruptedException {
+        login(true);
+        post(TOKENS, Map.of(TokensServlet.AGE_REMEMBER_ME, Duration.ofSeconds(TestConfig.MAX_AGE_SECONDS).minus(REMAINING).toString()));
+        var expires = expires(cookies().get(REMEMBER_ME_COOKIE));
+        expireSession();
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+        Thread.sleep(Duration.between(Instant.now(), expires).plusSeconds(1).toMillis());
+        assertEquals(302, get(WHOAMI).statusCode());
     }
 
     @Test
@@ -340,7 +359,8 @@ public class RememberMeIT extends OmniSecurityIT {
         newBrowser();
         login(true);
         var secondToken = cookies().get(REMEMBER_ME_COOKIE);
-        assertEquals(200, submit(DEVICES_PAGE, Map.of(), "forget").statusCode());
+        var body = submit(DEVICES_PAGE, Map.of(), "forget").body();
+        assertTrue(body.contains("All your devices are forgotten."), body);
         assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
         assertEquals(0, tokens());
         assertNotLoggedInBy(firstToken);

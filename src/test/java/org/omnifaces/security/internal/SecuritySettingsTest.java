@@ -683,7 +683,15 @@ class SecuritySettingsTest {
     void passwordChangeMessagesHaveDefaults() {
         var settings = register(servletContext(), null);
         assertEquals("Your password is changed.", settings.getPasswordChangedMessage());
-        assertEquals("The current password is wrong.", settings.getPasswordChangeFailedMessage());
+        assertEquals("The current password is wrong.", settings.getWrongPasswordMessage());
+    }
+
+    @Test
+    void messagesOfAccountPageHaveDefaults() {
+        var settings = register(servletContext(), null);
+        assertEquals("All your devices are forgotten.", settings.getRememberMeForgottenMessage());
+        assertEquals("The login is no longer linked to your account.", settings.getProviderUnlinkedMessage());
+        assertEquals("Two-factor authentication is turned off.", settings.getMfaDisabledMessage());
     }
 
     @Test
@@ -1148,7 +1156,56 @@ class SecuritySettingsTest {
     void missingBaseURLLogsWarningAtStartup() {
         var warnings = warningsOf(OwnLoginPage.class, SecuritySettings::resolve);
         assertEquals(1, warnings.size());
-        assertTrue(warnings.get(0).contains("Cross-site requests are not refused"), warnings.get(0));
+        assertTrue(warnings.get(0).contains("Sec-Fetch-Site"), warnings.get(0));
+    }
+
+    @SecurityConfig(refreshLoginExcludedPaths = { "/static/*", "*.png" })
+    private static class RefreshLoginExcludedPaths {
+    }
+
+    @SecurityConfig(refreshLoginExcludedPaths = "static/*")
+    private static class ExcludeWithoutSlash {
+    }
+
+    @SecurityConfig(refreshLoginExcludedPaths = "/static")
+    private static class ExcludeOfOnePath {
+    }
+
+    @SecurityConfig(refreshLoginExcludedPaths = "/static/*.png")
+    private static class ExcludeOfExtensionInFolder {
+    }
+
+    @SecurityConfig(refreshLoginExcludedPaths = "")
+    private static class EmptyExclude {
+    }
+
+    @Test
+    void facesResourcesAreExcludedByDefault() {
+        var settings = register(servletContext(), null);
+        assertTrue(settings.isRefreshLoginExcluded("/jakarta.faces.resource/style.css.xhtml", null));
+        assertTrue(settings.isRefreshLoginExcluded("/faces", "/jakarta.faces.resource/style.css"));
+        assertFalse(settings.isRefreshLoginExcluded("/page.xhtml", null));
+        assertFalse(settings.isRefreshLoginExcluded("/style.css", null));
+    }
+
+    @Test
+    void excludesMatchFolderAndExtension() {
+        var settings = resolve(RefreshLoginExcludedPaths.class);
+        assertTrue(settings.isRefreshLoginExcluded("/static/a/b.css", null));
+        assertTrue(settings.isRefreshLoginExcluded("/static", "/a.css"));
+        assertTrue(settings.isRefreshLoginExcluded("/static", null));
+        assertTrue(settings.isRefreshLoginExcluded("/images/a.png", null));
+        assertFalse(settings.isRefreshLoginExcluded("/statics/a.css", null));
+        assertFalse(settings.isRefreshLoginExcluded("/stati", null));
+        assertFalse(settings.isRefreshLoginExcluded("/a.pngx", null));
+        assertFalse(settings.isRefreshLoginExcluded("/jakarta.faces.resource/style.css.xhtml", null));
+    }
+
+    @Test
+    void invalidExcludeFailsAtStartup() {
+        for (var type : List.of(ExcludeWithoutSlash.class, ExcludeOfOnePath.class, ExcludeOfExtensionInFolder.class, EmptyExclude.class)) {
+            assertFailsAtStartup(type, "refreshLoginExcludedPaths");
+        }
     }
 
     @Test

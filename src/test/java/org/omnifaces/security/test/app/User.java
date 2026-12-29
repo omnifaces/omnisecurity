@@ -105,21 +105,28 @@ public class User implements SecurityUser {
 
     @Override
     public String getPasswordHash() {
-        return credentials.getPasswordHash();
+        return credentials == null ? null : credentials.getPasswordHash();
     }
 
     public void setPasswordHash(String passwordHash) {
+        ensureCredentials();
         credentials.setPasswordHash(passwordHash);
+    }
+
+    void ensureCredentials() {
+        if (credentials == null) {
+            credentials = new Credentials(this);
+        }
     }
 
     @Override
     public String getTotpSecret() {
-        return credentials.getTotpSecret();
+        return credentials == null ? null : credentials.getTotpSecret();
     }
 
     @Override
     public int getLoginFailures() {
-        return credentials.getLoginFailures();
+        return credentials == null ? 0 : credentials.getLoginFailures();
     }
 
     @Override

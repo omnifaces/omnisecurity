@@ -93,24 +93,38 @@ class RateLimitsTest {
         var once = Optional.of(new SecuritySettings.RateLimit(1, Duration.ofMinutes(1)));
 
         for (var i = 0; i < 2; i++) {
-            assertTrue(rateLimits.allowsLinkSend(Optional.empty(), "alice@example.com"));
-            assertTrue(rateLimits.allowsLinkSend(once, null));
-            assertTrue(rateLimits.allowsLinkSend(once, "alice"));
-            assertEquals(i == 0, rateLimits.allowsLinkSend(once, "alice@example.com"));
+            assertTrue(rateLimits.allowsLinkSend(LinkKind.MAGIC_LINK, Optional.empty(), "alice@example.com"));
+            assertTrue(rateLimits.allowsLinkSend(LinkKind.MAGIC_LINK, once, null));
+            assertTrue(rateLimits.allowsLinkSend(LinkKind.MAGIC_LINK, once, "alice"));
+            assertEquals(i == 0, rateLimits.allowsLinkSend(LinkKind.MAGIC_LINK, once, "alice@example.com"));
         }
     }
 
     @Test
-    void emailChangeCountsByNewEmailAsOtherLinksAndByCurrentEmailApart() {
+    void emailChangeCountsByNewEmailAndByCurrentEmailApartFromOtherLinks() {
         var request = Stubs.<HttpServletRequest>stub(HttpServletRequest.class, (method, args) -> null);
         var rateLimits = new RateLimits();
         Stubs.inject(rateLimits, "rateLimiter", new FirstUse<>(() -> new MemoryRateLimiter(10)));
         var once = Optional.of(new SecuritySettings.RateLimit(1, Duration.ofMinutes(1)));
-        assertTrue(rateLimits.allowsLinkSend(once, "alice@example.com"));
+        assertTrue(rateLimits.allowsLinkSend(LinkKind.MAGIC_LINK, once, "alice@example.com"));
         assertTrue(rateLimits.allowsEmailChange(request, once, "alice@example.com", "new@example.com"));
         assertFalse(rateLimits.allowsEmailChange(request, once, "alice@example.com", "other@example.com"));
         assertFalse(rateLimits.allowsEmailChange(request, once, "bob@example.com", "new@example.com"));
-        assertFalse(rateLimits.allowsLinkSend(once, "new@example.com"));
+        assertTrue(rateLimits.allowsLinkSend(LinkKind.MAGIC_LINK, once, "new@example.com"));
+    }
+
+    @Test
+    void eachKindOfLinkCountsApart() {
+        var rateLimits = new RateLimits();
+        Stubs.inject(rateLimits, "rateLimiter", new FirstUse<>(() -> new MemoryRateLimiter(10)));
+        var once = Optional.of(new SecuritySettings.RateLimit(1, Duration.ofMinutes(1)));
+
+        for (var kind : LinkKind.values()) {
+            assertTrue(rateLimits.allowsLinkSend(kind, once, "alice@example.com"), kind::name);
+            assertFalse(rateLimits.allowsLinkSend(kind, once, "alice@example.com"), kind::name);
+            assertTrue(rateLimits.linkSendOfUser(kind, once).test("alice@example.com"), kind::name);
+            assertFalse(rateLimits.linkSendOfUser(kind, once).test("alice@example.com"), kind::name);
+        }
     }
 
     @Test
