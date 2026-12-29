@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.omnifaces.security.SecurePassword;
 import org.omnifaces.security.internal.PasswordRules.Run;
 
@@ -56,6 +58,7 @@ class PasswordRulesTest {
     void foldingDoesNotMakeLongestPasswordLonger() {
         var password = "\uFB03".repeat(PasswordRules.HIGHEST_MAX_LENGTH);
         assertEquals(PasswordRules.HIGHEST_MAX_LENGTH, PasswordRules.length(PasswordRules.fold(password)));
+        assertEquals(PasswordRules.MAX_CHARS, PasswordRules.length(PasswordRules.fold("\u0390".repeat(PasswordRules.MAX_CHARS))));
         assertTrue(PasswordRules.isMadeOf(password, Set.of(Run.REPEAT), List.of()));
     }
 
@@ -202,6 +205,50 @@ class PasswordRulesTest {
         var additional = PasswordRules.commonWordsOf(constraint("additional"));
         assertTrue(PasswordRules.isMadeOf("0mnifaces!", Set.of(), additional));
         assertFalse(PasswordRules.isMadeOf("password", Set.of(), additional));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = {
+            "woaini520", "woaini5201314", "sakura123", "Saranghae1!", "tkfkdgo123", "\uBE44\uBC00\uBC88\uD6381234", "sayangku", "mahalkita", "matkhau123",
+            "namaste1",
+            "habibi123", "shalom2024", "merhaba1", "haslo123", "heslo1234", "losenord1", "salasana", "jelszo123", "lozinka1", "october2024!"
+        }
+    )
+    void commonWordsOfManyLanguagesAreFound(String password) throws NoSuchFieldException {
+        assertTrue(PasswordRules.isMadeOf(password, Set.of(Run.SEQUENCE), PasswordRules.commonWordsOf(constraint("defaults"))));
+    }
+
+    @Test
+    void wordsAreFoundWithoutRegardToAccents() {
+        assertTrue(PasswordRules.isMadeOf("contrasena", Set.of(), List.of("contrase\u00f1a")));
+        assertTrue(PasswordRules.isMadeOf("caf\u00e9", Set.of(), List.of("cafe")));
+        assertTrue(PasswordRules.isMadeOf("matkhau", Set.of(), List.of("m\u1eadtkh\u1ea9u")));
+        assertTrue(PasswordRules.isMadeOf("haslo", Set.of(), List.of("has\u0142o")));
+        assertTrue(PasswordRules.isMadeOf("kobenhavn", Set.of(), List.of("k\u00f8benhavn")));
+        assertTrue(PasswordRules.isMadeOf("dep", Set.of(), List.of("\u0111\u1eb9p")));
+        assertTrue(PasswordRules.isMadeOf("\u0130STANBUL", Set.of(), List.of("istanbul")));
+        assertTrue(PasswordRules.isMadeOf("a\u015fk\u0131m", Set.of(), List.of("askim")));
+        assertTrue(PasswordRules.isMadeOf("\u03b9\u0390", Set.of(), List.of("\u03b9\u03b9")));
+        assertTrue(PasswordRules.isMadeOf("\u03b9\u03b9", Set.of(), List.of("\u03b9\u0390")));
+    }
+
+    @Test
+    void marksWhichMakeAnotherLetterAreNoAccents() {
+        assertFalse(PasswordRules.isMadeOf("\uac01", Set.of(), List.of("\uac04")));
+        assertFalse(PasswordRules.isMadeOf("\u30ac\u30b9", Set.of(), List.of("\u30ab\u30b9")));
+        assertFalse(PasswordRules.isMadeOf("\u0c2e\u0c48", Set.of(), List.of("\u0c2e\u0c46")));
+    }
+
+    @Test
+    void eachCommonWordIsListedOnce() throws NoSuchFieldException {
+        var words = PasswordRules.commonWordsOf(constraint("defaults"));
+
+        for (var word : words) {
+            var same = words.stream().filter(other -> PasswordRules.length(other) == PasswordRules.length(word))
+                .filter(other -> PasswordRules.isMadeOf(word, Set.of(), List.of(other))).toList();
+            assertEquals(List.of(word), same);
+        }
     }
 
     @Test

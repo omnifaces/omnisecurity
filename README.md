@@ -107,7 +107,7 @@ public class ApplicationConfig {
 }
 ```
 
-Or let it depend on a property of your `SecurityUser`, such as `isAdmin()`.
+Or let it depend on a property of your `SecurityUser` implementation, such as `isAdmin()`.
 That needs no declared role, and it works without Faces too.
 
 ```java
@@ -323,8 +323,8 @@ A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless your application a
 
 </details>
 
-Do **not** call a method of `SecurityAuthenticator` which signs up, logs in, sends a link or changes a user within a transaction: your `Security*Store` implementations must commit by themselves.
-Methods which only read, such as `getUser()`, are fine there.
+Do **not** call within a transaction a method of `SecurityAuthenticator` which signs up, logs in, sends a link or changes a user: your `Security*Store` implementations must commit by themselves.
+Methods which only read, such as `getUser()`, are fine to be called within a transaction.
 Within a transaction of Jakarta Transactions (JTA), such as in a `@Transactional` or `@Stateless` bean, each method which may not be called there throws an `IllegalStateException` when the context parameter `jakarta.faces.PROJECT_STAGE` in `web.xml` is `Development`, and else logs a warning.
 This check only works for Jakarta Transactions: a transaction of a `RESOURCE_LOCAL` persistence unit goes unnoticed.
 
@@ -465,14 +465,14 @@ It refuses a password which:
 
 - has fewer than `@SecurePassword(min)` Unicode code points, by default 8, or more than `@SecurePassword(max)`, by default 64 and at most 256;
 - is made of repeats, sequences or keyboard walks on QWERTY, AZERTY, QWERTZ, ЙЦУКЕН or the numeric keypad, such as `passwordpassword`, `123456789`, `qwerty123456`, `azerty` or `789456123`, unless switched off by `@SecurePassword(rejectRepeats = false)`, `@SecurePassword(rejectSequences = false)` and `@SecurePassword(rejectKeyboardWalks = false)`;
-- is made of default common words in English, French, German, Dutch, Spanish, Portuguese, Italian, Russian, Ukrainian and Belarusian, such as `password`, `p4ssw0rd`, `Welcome2024!` or `iloveyoudragon`, unless switched off by `@SecurePassword(rejectCommonWords = false)`;
+- is made of default common words in many languages of Europe, the Middle East, Asia and Africa, such as `password`, `p4ssw0rd`, `Welcome2024!`, `iloveyoudragon` or `woaini520`, unless switched off by `@SecurePassword(rejectCommonWords = false)`;
 - is made of additional common words which you can specify in `@SecurePassword(additionalCommonWords)`;
 - is made of the email of the logged-in user, or of the user of the password reset link or [undo link](#undo-an-email-change) in the request, or the part of that email before the `@`;
 - is made of the host of `@SecurityConfig(baseURL)`, or one of its labels but the last.
 
 It checks the entire password, without regard to case, after NFC normalization.
 It also refuses a password made of several of these in a row, such as `password123456`: a common word and a sequence.
-Words match also with common look-alike characters, such as `0` for `o` or `@` for `a`.
+Words match without regard to accents, and also with common look-alike characters, such as `0` for `o` or `@` for `a`.
 Adding up to 5 characters other than letters to a word, before and after together, does not help: `password2024!` is refused as well.
 Each reason has its own message: change it by `@SecurePassword(tooShortMessage)`, `@SecurePassword(tooLongMessage)`, and `@SecurePassword(message)` for a password which is too easy to guess.
 
@@ -1433,7 +1433,7 @@ authenticator.getLastMessage(); // Returns the message which tells the user how 
 
 Somebody who took over a session and knows the password can change the email at once, and then a password reset by the old email no longer helps.
 So the notice to the old email has an undo link, by which the user takes the account back.
-When your `SecurityMailer` throws while sending that notice, the user keeps the old email, and can use the link in the mail to the new email again.
+When your `SecurityMailer` implementation throws while sending that notice, the user keeps the old email, and can use the link in the mail to the new email again.
 
 Configure the page of the undo link by `@SecurityConfig(emailChangeUndoPage)`.
 It is required when `emailChangePage` is set, and has no default: without it, your application does not start.
@@ -2277,7 +2277,7 @@ Turning MFA on or off logs out the other sessions of the user, see also [Logged-
 Turning it on also forgets every remember me, the one of the current device included.
 
 To move to another phone, the user turns MFA off and on again.
-When a user lost both the phone and the recovery codes, let an administrator check who it is, and let your application call `deleteTotpSecret(user)` of your `SecurityUserStore`.
+When a user lost both the phone and the recovery codes, let an administrator check who it is, and let your application call `deleteTotpSecret(user)` of your `SecurityUserStore` implementation.
 
 A change of the email does not turn MFA off, and neither does its [undo](#undo-an-email-change).
 So never store a new email which is not verified yet: the user could else give the account the email of another person, who is then locked out.
@@ -2689,7 +2689,7 @@ Before you turn it on, consider this:
 - Whoever knows the email of a user can block the password by wrong ones, with the default `loginRateLimit` within 10 minutes.
 - It needs a column `login_failures`, `getLoginFailures()` of your `SecurityUser` implementation, and `addLoginFailure` and `resetLoginFailures` of your `SecurityUserStore` implementation, as their javadocs show.
   When one is missing, the application does not start, and the exception names it.
-  When a producer method creates your `SecurityUserStore`, or its user type is an interface or abstract, the first call of the missing method throws it.
+  When a producer method creates your `SecurityUserStore` implementation, or its user type is an interface or abstract, the first call of the missing method throws it.
 - A wrong password for a registered email costs a write to the database, and one for an unknown email does not.
   Who measures the response time of many logins may so learn whether an email is registered.
 

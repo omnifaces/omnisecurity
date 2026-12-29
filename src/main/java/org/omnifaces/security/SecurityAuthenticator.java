@@ -62,10 +62,10 @@ import org.omnifaces.security.internal.UserStores;
  * {@link #forgetRememberMe(SecurityUser)} and {@link #revokeLogins(SecurityUser)} need no request. Faces pages use the {@code security} bean instead, see
  * {@link SecurityFacade}.
  * <p>
- * Do not call a method which signs up, logs in, sends a link or changes a user within a transaction of the application: the stores must commit by themselves. A
- * method which only reads, such as {@link #getUser()}, is fine there. Any of the former, except {@link #forgetRememberMe(SecurityUser)}, throws
- * {@link IllegalStateException} within a Jakarta transaction when the Faces project stage is {@code Development}, by its context parameter in {@code web.xml},
- * and logs a warning in any other stage.
+ * Do not call within a transaction of the application a method which signs up, logs in, sends a link or changes a user: the stores must commit by themselves. A
+ * method which only reads, such as {@link #getUser()}, is fine to be called within a transaction. Any of the former, except
+ * {@link #forgetRememberMe(SecurityUser)}, throws {@link IllegalStateException} within a Jakarta transaction when the Faces project stage is
+ * {@code Development}, by its context parameter in {@code web.xml}, and logs a warning in any other stage.
  */
 @ApplicationScoped
 public class SecurityAuthenticator {
@@ -366,6 +366,9 @@ public class SecurityAuthenticator {
      * Forgets every login with remember me of the given user, on all devices: deletes all its remember me tokens, so that no cookie logs in again. A session
      * which is logged in already stays logged in until it is logged out or expires. Call it e.g. when the user asks to forget all devices;
      * {@link #changePassword(String, String)}, {@link #resetPassword(String, String)} and {@link #enableMfa(String, String)} do it by themselves.
+     * <p>
+     * Preferably call it outside a transaction of the application. Within one, it works, but the tokens are only deleted when that commits. When it rolls back,
+     * they stay, while {@link #getLastMessage()} still returns the {@link SecurityMessages#rememberMeForgotten()}.
      *
      * @param user The user.
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}.

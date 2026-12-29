@@ -12,6 +12,7 @@
  */
 package org.omnifaces.security.internal;
 
+import java.lang.Character.UnicodeScript;
 import java.net.IDN;
 import java.net.URI;
 import java.text.Normalizer;
@@ -114,42 +115,155 @@ public final class PasswordRules {
             new String[] { "789", "456", "123", "0" }
         )
     );
+
+    /**
+     * The common words: base words which occur often in breached passwords, as people type them there. Names of people are left out, unless they are also a
+     * common word or the name of a deity. An accent makes no difference, see {@link #isMadeOf(String, Set, Collection)}.
+     * <p>
+     * Sources to update them from:
+     * <ul>
+     * <li>Candidates: the most used passwords, of all languages, per language and per year, of
+     * <a href="https://github.com/danielmiessler/SecLists/tree/master/Passwords/Common-Credentials">SecLists</a>, without their digits and symbols.</li>
+     * <li>How often a candidate occurs: the <a href="https://haveibeenpwned.com/API/v3#PwnedPasswords">Pwned Passwords API</a>, for the word itself and the
+     * word followed by {@code 1} and by {@code 123} together. About 30,000 is enough for a word, about 750,000 for an English one. The word for password in a
+     * language, and the rest of a series such as the months, may occur less often.</li>
+     * </ul>
+     */
     private static final Set<String> COMMON_WORDS = Set.of(
         // English
-        "password", "passwd", "passcode", "pass", "letmein", "welcome", "login", "admin", "administrator", "root", "user", "guest", "test", "secret",
-        "changeme", "default", "iloveyou", "love", "monkey", "dragon", "master", "sunshine", "princess", "football", "baseball", "soccer", "shadow", "superman",
-        "batman", "trustno1", "whatever", "hello", "freedom", "computer", "starwars", "pokemon", "access", "flower", "summer", "winter", "spring", "autumn",
+        "password", "passwd", "passcode", "pass", "letmein", "welcome", "login", "admin", "administrator", "root", "user", "guest", "test", "demo",
+        "secret", "private", "changeme", "changeit", "default", "system", "manager", "support", "security", "access", "iloveyou", "iloveu", "loveyou",
+        "loveme", "mylove", "love", "lovely", "monkey", "dragon", "master", "sunshine", "princess", "babygirl", "angel", "football", "baseball",
+        "basketball", "soccer", "hockey", "shadow", "superman", "batman", "spiderman", "trustno1", "whatever", "hello", "freedom", "computer",
+        "internet", "windows", "google", "facebook", "samsung", "starwars", "pokemon", "naruto", "minecraft", "matrix", "flower", "butterfly",
+        "rainbow", "diamond", "chocolate", "cookie", "banana", "cheese", "pepper", "peanut", "purple", "orange", "yellow", "silver", "tiger", "hunter",
+        "killer", "mustang", "thunder", "phoenix", "happy", "lucky", "money", "music", "forever", "family", "friends", "mother", "student", "school",
+        "jesus", "blessed", "fuckyou", "london", "america", "canada", "england", "australia", "liverpool", "chelsea", "arsenal", "summer", "winter",
+        "spring", "autumn", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
 
         // French
-        "motdepasse", "bonjour", "soleil", "jetaime", "bienvenue", "amour", "chocolat", "hiver", "printemps",
+        "motdepasse", "bonjour", "coucou", "soleil", "jetaime", "bienvenue", "amour", "doudou", "loulou", "chouchou", "chocolat", "papillon", "cheval",
+        "etoile", "famille", "france", "marseille", "toulouse", "hiver", "printemps",
 
         // German
-        "passwort", "kennwort", "hallo", "schatz", "geheim", "willkommen", "ichliebedich", "fussball", "sommer",
+        "passwort", "kennwort", "hallo", "schatz", "schatzi", "geheim", "willkommen", "ichliebedich", "liebe", "sonne", "sonnenschein", "ficken",
+        "arschloch", "fussball", "bayern", "schalke", "borussia", "deutschland", "berlin", "hamburg", "sommer",
 
         // Dutch
-        "wachtwoord", "welkom", "voetbal", "liefde", "schatje", "zomer",
+        "wachtwoord", "welkom", "voetbal", "feyenoord", "liefde", "schatje", "lekker", "konijn", "nederland", "amsterdam", "zomer",
 
         // Spanish
-        "contraseña", "clave", "hola", "teamo", "tequiero", "amor", "bienvenido", "secreto", "futbol", "verano",
+        "contraseña", "clave", "hola", "teamo", "teamomucho", "tequiero", "amor", "corazón", "bienvenido", "secreto", "futbol", "barcelona",
+        "realmadrid", "estrella", "mariposa", "princesa", "bonita", "mierda", "familia", "alianza", "mexico", "argentina", "colombia", "verano",
+        "primavera",
 
         // Portuguese
-        "senha", "bemvindo", "segredo", "futebol", "saudade",
+        "senha", "bemvindo", "segredo", "futebol", "flamengo", "palmeiras", "corinthians", "benfica", "sporting", "saudade", "euteamo", "amorzinho",
+        "gatinha", "felicidade", "vitória", "deusefiel", "jesuscristo", "brasil", "portugal", "saopaulo",
 
         // Italian
-        "ciao", "amore", "tiamo", "benvenuto", "segreto", "calcio",
+        "ciao", "amore", "amoremio", "tiamo", "benvenuto", "segreto", "calcio", "juventus", "forzamilan", "milan", "napoli", "roma", "italia",
+        "stella", "tesoro", "cucciolo", "farfalla", "principessa", "estate",
+
+        // Romanian
+        "parola", "teiubesc", "iubire", "dragoste", "salut", "românia", "bucureşti",
+
+        // Greek
+        "kodikos", "malakas", "kalimera", "olympiakos", "paokara",
+
+        // Swedish
+        "lösenord", "hejsan", "hejhej", "hemligt", "fotboll", "sommar", "sverige",
+
+        // Danish and Norwegian
+        "passord", "adgangskode", "kodeord", "hemmelig", "fotball", "danmark",
+
+        // Finnish
+        "salasana", "perkele", "moimoi", "kissa",
+
+        // Hungarian
+        "jelszó", "szeretlek", "szerelem", "macska", "magyar", "budapest",
+
+        // Polish
+        "hasło", "kochanie", "kochamcie", "misiek", "słonko", "polska", "kurwa", "dupa",
+
+        // Czech and Slovak
+        "heslo", "láska", "slunicko", "mamina", "miláčik", "slovensko", "sparta",
+
+        // Croatian and Serbian
+        "lozinka", "volimte", "ljubav", "dinamo", "zvezda", "partizan", "hrvatska", "srbija", "zagreb",
+
+        // Lithuanian, Latvian and Estonian
+        "slaptažodis", "labas", "lietuva", "parole", "parool",
+
+        // Bulgarian
+        "парола", "levski",
 
         // Russian
-        "пароль", "привет", "любовь",
+        "пароль", "привет", "любовь", "люблю", "солнце", "солнышко",
+
+        // Russian, in Latin letters
+        "parol", "privet", "solnce", "krasotka", "moskva", "spartak",
 
         // Russian, typed on the US layout
-        "gfhjkm", "ghbdtn",
+        "gfhjkm", "ghbdtn", "cjkysirj",
 
         // Ukrainian
-        "привіт", "кохання",
+        "привіт", "кохання", "ukraina", "dynamo",
 
         // Belarusian
-        "прывітанне", "каханне"
+        "прывітанне", "каханне",
+
+        // Turkish
+        "şifre", "merhaba", "selam", "aşkım", "sevgilim", "seniseviyorum", "sanane", "galatasaray", "fenerbahçe", "beşiktaş", "türkiye", "istanbul",
+        "ankara",
+
+        // Arabic, also in Latin letters
+        "كلمةالسر",
+        "habibi", "salam", "bismillah", "alhamdulillah", "allah", "islam",
+
+        // Hebrew, also in Latin letters
+        "סיסמה",
+        "sisma", "shalom", "israel",
+
+        // Hindi and other languages of South Asia, in Latin letters
+        "namaste", "krishna", "ganesh", "sairam", "omsairam", "saibaba", "jaimatadi", "jaishreeram", "india", "indian", "bharat", "hindustan",
+        "pakistan", "bangladesh",
+
+        // Indonesian and Malay
+        "katasandi", "katalaluan", "rahasia", "sayang", "sayangku", "sayangkamu", "cinta", "cintaku", "cantik", "ganteng", "kucing", "anjing",
+        "bintang", "sukses", "keluarga", "merdeka", "selamat", "indonesia", "jakarta", "malaysia",
+
+        // Filipino
+        "mahal", "mahalko", "mahalkita", "pangit", "ganda", "pilipinas", "philippines",
+
+        // Vietnamese
+        "mậtkhẩu", "anhyêuem", "emyêuanh", "anhyêu", "tìnhyêu", "khôngbiết", "vietnam", "hanoi", "saigon",
+
+        // Thai, also in Latin letters
+        "รหัสผ่าน", "thailand", "bangkok",
+
+        // Chinese, also in Latin letters and in digits which sound like words
+        "密码", "mima", "woaini", "woaiwojia", "nihao", "xiaoxiao", "caonima", "buzhidao", "woshishui", "beijing", "shanghai", "5201314", "1314520",
+        "7758521",
+
+        // Japanese, also in Latin letters
+        "パスワード", "pasuwado", "sakura", "aishiteru", "daisuki", "arigato", "arigatou", "himawari", "nekoneko", "kuroneko", "doraemon", "nippon", "tokyo",
+
+        // Korean, also in Latin letters
+        "비밀번호", "사랑해", "sarang", "saranghae", "korea",
+
+        // Korean, typed on the US layout
+        "qlalfqjsgh", "qlqjs", "tkfkdgo", "tkfkd", "dkssud",
+
+        // Languages of Africa
+        "nakupenda", "nigeria", "kenya", "ghana", "southafrica"
     );
+
+    private static final int LAST_ASCII = 0x7F;
+    private static final Set<UnicodeScript> ACCENTED_SCRIPTS = EnumSet
+        .of(UnicodeScript.LATIN, UnicodeScript.GREEK, UnicodeScript.CYRILLIC, UnicodeScript.ARABIC);
+    private static final String DOTTED_I = "i\u0307";
+    private static final String UNDOTTED_I = "i";
     private static final String EMAIL_AT = "@";
     private static final String HOST_LABEL_SEPARATOR = "\\.";
     private static final Pattern TRAILING_DOT = Pattern.compile("\\.$");
@@ -294,10 +408,10 @@ public final class PasswordRules {
     /**
      * Returns whether the entire given password, normalized to NFC, without regard to case, is made of runs of the given kinds and of the given words, one
      * after the other, e.g. {@code qwerty123456} of a keyboard walk and a sequence. When it has a word, it may be preceded and followed by together at most 5
-     * characters other than letters, e.g. {@code P@ssw0rd2024!} of the word {@code password} and an affix. A word matches also with look-alike characters, e.g.
-     * {@code 0} for {@code o}, {@code 1}, {@code !} or {@code l} for {@code i}, {@code 2} for {@code z}, {@code 3} for {@code e}, {@code 4} or {@code @} for
-     * {@code a}, {@code 5} or {@code $} for {@code s}, {@code 6} or {@code 9} for {@code g}, {@code 7} for {@code t}, and {@code 8} for {@code b}. A word which
-     * {@link #isTooLong(CharSequence)} is ignored.
+     * characters other than letters, e.g. {@code P@ssw0rd2024!} of the word {@code password} and an affix. A word matches without regard to accents, e.g.
+     * {@code contrasena} for {@code contraseña}, and also with look-alike characters, e.g. {@code 0} for {@code o}, {@code 1}, {@code !} or {@code l} for
+     * {@code i}, {@code 2} for {@code z}, {@code 3} for {@code e}, {@code 4} or {@code @} for {@code a}, {@code 5} or {@code $} for {@code s}, {@code 6} or
+     * {@code 9} for {@code g}, {@code 7} for {@code t}, and {@code 8} for {@code b}. A word which {@link #isTooLong(CharSequence)} is ignored.
      *
      * @param password The password.
      * @param runs The kinds of runs to look for.
@@ -392,7 +506,8 @@ public final class PasswordRules {
      */
     static String fold(String value) {
         var normalized = normalize(value);
-        var folded = normalized.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+        var lowerCase = normalized.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT).replace(DOTTED_I, UNDOTTED_I);
+        var folded = Normalizer.normalize(lowerCase, Normalizer.Form.NFC);
 
         if (length(folded) <= HIGHEST_MAX_LENGTH) {
             return folded;
@@ -423,9 +538,10 @@ public final class PasswordRules {
     }
 
     private static int lookAlikeOf(int codePoint) {
-        return switch (codePoint) {
-            case '0' -> 'o';
-            case '1', '!', 'l' -> 'i';
+        var base = withoutAccent(codePoint);
+        return switch (base) {
+            case '0', 'ø' -> 'o';
+            case '1', '!', 'l', 'ł' -> 'i';
             case '2' -> 'z';
             case '3' -> 'e';
             case '4', '@' -> 'a';
@@ -434,8 +550,22 @@ public final class PasswordRules {
             case '7' -> 't';
             case '8' -> 'b';
             case '9' -> 'g';
-            default -> codePoint;
+            case 'đ' -> 'd';
+            default -> base;
         };
+    }
+
+    /**
+     * Returns the letter of the given code point without its accents, or the code point itself when it has none, or when its script has no accents: the marks
+     * of e.g. Japanese and Telugu make another letter.
+     */
+    private static int withoutAccent(int codePoint) {
+        if (codePoint <= LAST_ASCII) {
+            return codePoint;
+        }
+
+        var base = Normalizer.normalize(Character.toString(codePoint), Normalizer.Form.NFD).codePointAt(0);
+        return ACCENTED_SCRIPTS.contains(UnicodeScript.of(base)) ? base : codePoint;
     }
 
     private static boolean isMadeOf(int[] codePoints, Set<Run> runs, List<int[]> words, boolean needsWord) {
