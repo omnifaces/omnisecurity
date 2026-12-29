@@ -13,6 +13,7 @@
 package org.omnifaces.security.test.password;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.SecurityMessages;
 import org.omnifaces.security.test.OmniSecurityIT;
 import org.omnifaces.security.test.app.User;
 
@@ -20,7 +21,9 @@ import org.omnifaces.security.test.app.User;
     clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginPage = TestConfig.LOGIN_PAGE, landingPage = "#{request.isUserInRole('"
         + User.ADMIN_GROUP + "') ? '" + TestConfig.ADMIN_LANDING_PAGE + "' : '"
         + TestConfig.LANDING_PAGE
-        + "'}", logoutPage = TestConfig.LOGOUT_PAGE, loginFailedMessage = "#{i18n.loginFailed}", passwordHashIterations = TestConfig.ITERATIONS
+        + "'}", logoutPage = TestConfig.LOGOUT_PAGE, messages = @SecurityMessages(
+            loginFailed = "#{i18n.loginFailed}"
+        ), passwordHashIterations = TestConfig.ITERATIONS
 )
 public class TestConfig {
 

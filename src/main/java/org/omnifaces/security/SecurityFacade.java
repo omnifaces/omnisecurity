@@ -136,10 +136,10 @@ public class SecurityFacade {
      * Logs in by email and password. On success, it redirects to the page which needed login, else to the configured {@link SecurityConfig#landingPage()}; but
      * first to the {@link SecurityConfig#providerLinkPage()} when {@link #getProviderLink()} has a login by a provider which waits to be linked. When the user
      * has MFA or must have it, it redirects to the {@link SecurityConfig#mfaPage()} for the second step. On failure, it adds the configured
-     * {@link SecurityConfig#loginFailedMessage()} as a global error message, or the {@link SecurityConfig#emailNotVerifiedMessage()} when only the email is not
-     * verified, see {@link SecurityConfig#emailVerificationRequired()}, or the {@link SecurityConfig#mfaSetupRefusedMessage()} when only the user may not set
-     * up MFA at login, see {@link SecurityUser#isMfaSetupAllowedAtLogin()}, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused
-     * it. When a mechanism of the application wrote the response already, it completes the Faces response.
+     * {@link SecurityMessages#loginFailed()} as a global error message, or the {@link SecurityMessages#emailNotVerified()} when only the email is not verified,
+     * see {@link SecurityConfig#emailVerificationRequired()}, or the {@link SecurityMessages#mfaSetupRefused()} when only the user may not set up MFA at login,
+     * see {@link SecurityUser#isMfaSetupAllowedAtLogin()}, or the {@link SecurityMessages#tooManyAttempts()} when a rate limit refused it. When a mechanism of
+     * the application wrote the response already, it completes the Faces response.
      *
      * @param email The email.
      * @param password The password as the user typed it.
@@ -186,8 +186,8 @@ public class SecurityFacade {
 
     /**
      * Changes the password of the logged-in user, see {@link SecurityAuthenticator#changePassword(String, String)}, and adds the configured
-     * {@link SecurityConfig#passwordChangedMessage()} as a global info message, or the {@link SecurityConfig#wrongPasswordMessage()} as a global error message
-     * when the current password does not match, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     * {@link SecurityMessages#passwordChanged()} as a global info message, or the {@link SecurityMessages#wrongPassword()} as a global error message when the
+     * current password does not match, or the {@link SecurityMessages#tooManyAttempts()} when a rate limit refused it.
      *
      * @param currentPassword The current password as the user typed it.
      * @param newPassword The new password as the user typed it; let the form require it and check its strength, e.g. by {@link SecurePassword}.
@@ -203,7 +203,7 @@ public class SecurityFacade {
     /**
      * Forgets every login with remember me of the logged-in user, on all devices, the current one included, see
      * {@link SecurityAuthenticator#forgetRememberMe(SecurityUser)}. Each session which is logged in already stays logged in. It adds the configured
-     * {@link SecurityConfig#rememberMeForgottenMessage()} as a global info message.
+     * {@link SecurityMessages#rememberMeForgotten()} as a global info message.
      *
      * @throws IllegalStateException When no user is logged in, or when the application has no {@link SecurityTokenStore}.
      */
@@ -214,8 +214,8 @@ public class SecurityFacade {
 
     /**
      * Sends an email verification link to the user with the given email, see {@link SecurityAuthenticator#sendEmailVerification(String)}, and adds the
-     * configured {@link SecurityConfig#emailVerificationSentMessage()} as a global info message, whether the email is registered and not verified yet or not,
-     * or the {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message when a rate limit refused it.
+     * configured {@link SecurityMessages#emailVerificationSent()} as a global info message, whether the email is registered and not verified yet or not, or the
+     * {@link SecurityMessages#tooManyAttempts()} as a global error message when a rate limit refused it.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      */
@@ -239,9 +239,9 @@ public class SecurityFacade {
     /**
      * Verifies the email by the token of an email verification link, see {@link SecurityAuthenticator#verifyEmail(String)}. By default, it neither logs in nor
      * logs out; with {@link SecurityConfig#emailVerificationAutoLogin()}, which is discouraged, it also logs in. On success, it adds the configured
-     * {@link SecurityConfig#emailVerifiedMessage()} as a global info message, keeps it in the flash, and redirects to the {@link SecurityConfig#loginPage()},
-     * or as {@link #login(String, String)} does when logged in, or when the login waits for its second step. When a rate limit refused it, it adds the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message. On another failure, it does nothing more: the page tells by
+     * {@link SecurityMessages#emailVerified()} as a global info message, keeps it in the flash, and redirects to the {@link SecurityConfig#loginPage()}, or as
+     * {@link #login(String, String)} does when logged in, or when the login waits for its second step. When a rate limit refused it, it adds the
+     * {@link SecurityMessages#tooManyAttempts()} as a global error message. On another failure, it does nothing more: the page tells by
      * {@link #getEmailVerificationUser(String)} that the link is used or expired.
      *
      * @param token The token of the email verification link: the request parameter {@link SecurityConfig#tokenParameter()} of the
@@ -259,8 +259,8 @@ public class SecurityFacade {
 
     /**
      * Sends a password reset link to the user with the given email, see {@link SecurityAuthenticator#sendPasswordReset(String)}, and adds the configured
-     * {@link SecurityConfig#passwordResetSentMessage()} as a global info message, whether the email is registered or not, or the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message when a rate limit refused it.
+     * {@link SecurityMessages#passwordResetSent()} as a global info message, whether the email is registered or not, or the
+     * {@link SecurityMessages#tooManyAttempts()} as a global error message when a rate limit refused it.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      */
@@ -284,10 +284,10 @@ public class SecurityFacade {
     /**
      * Sets the new password by the token of a password reset link, see {@link SecurityAuthenticator#resetPassword(String, String)}. By default, it does not log
      * in, and logs out a caller who is logged in as the user; with {@link SecurityConfig#passwordResetAutoLogin()}, which is discouraged, it logs in. On
-     * success, it adds the configured {@link SecurityConfig#passwordResetMessage()} as a global info message, keeps it in the flash, and redirects to the
+     * success, it adds the configured {@link SecurityMessages#passwordReset()} as a global info message, keeps it in the flash, and redirects to the
      * {@link SecurityConfig#loginPage()}, or as {@link #login(String, String)} does when logged in, or when the login waits for its second step. When a rate
-     * limit refused it, it adds the {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message. On another failure, it does nothing more: the
-     * page tells by {@link #getPasswordResetUser(String)} that the link is used or expired.
+     * limit refused it, it adds the {@link SecurityMessages#tooManyAttempts()} as a global error message. On another failure, it does nothing more: the page
+     * tells by {@link #getPasswordResetUser(String)} that the link is used or expired.
      *
      * @param token The token of the password reset link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#passwordResetPage()}.
@@ -306,10 +306,10 @@ public class SecurityFacade {
 
     /**
      * Mails a link which changes the email of the logged-in user to the given new one, see {@link SecurityAuthenticator#sendEmailChange(String, String)}, and
-     * adds the configured {@link SecurityConfig#emailChangeSentMessage()} as a global info message, whether another user has the new email or not, or the
-     * {@link SecurityConfig#wrongPasswordMessage()} as a global error message when the current password does not match or the user has none, or the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it. It adds the {@link SecurityConfig#emailChangeTooSoonMessage()} when the
-     * last email change of the user is too recent, and the {@link SecurityConfig#mfaFailedMessage()} when the user has MFA on: use
+     * adds the configured {@link SecurityMessages#emailChangeSent()} as a global info message, whether another user has the new email or not, or the
+     * {@link SecurityMessages#wrongPassword()} as a global error message when the current password does not match or the user has none, or the
+     * {@link SecurityMessages#tooManyAttempts()} when a rate limit refused it. It adds the {@link SecurityMessages#emailChangeTooSoon()} when the last email
+     * change of the user is too recent, and the {@link SecurityMessages#mfaFailed()} when the user has MFA on: use
      * {@link #sendEmailChange(String, String, String)} for such a user. Let a user without a password set one by {@link #sendPasswordReset(String)} first.
      *
      * @param currentPassword The current password as the user typed it.
@@ -367,9 +367,9 @@ public class SecurityFacade {
 
     /**
      * Changes the email of the logged-in user by the token of an email change link, see {@link SecurityAuthenticator#changeEmail(String)}. On success, it adds
-     * the configured {@link SecurityConfig#emailChangedMessage()} as a global info message, keeps it in the flash, and redirects as
-     * {@link #login(String, String)} does. On failure, it adds the {@link SecurityConfig#emailChangeFailedMessage()} as a global error message, or the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     * the configured {@link SecurityMessages#emailChanged()} as a global info message, keeps it in the flash, and redirects as {@link #login(String, String)}
+     * does. On failure, it adds the {@link SecurityMessages#emailChangeFailed()} as a global error message, or the {@link SecurityMessages#tooManyAttempts()}
+     * when a rate limit refused it.
      *
      * @param token The token of the email change link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#emailChangePage()}.
@@ -397,9 +397,9 @@ public class SecurityFacade {
 
     /**
      * Undoes an email change and sets the new password, by the token of the link which was mailed to the old email, see
-     * {@link SecurityAuthenticator#undoEmailChange(String, String)}. On success, it adds the configured {@link SecurityConfig#emailChangeUndoneMessage()} as a
+     * {@link SecurityAuthenticator#undoEmailChange(String, String)}. On success, it adds the configured {@link SecurityMessages#emailChangeUndone()} as a
      * global info message, keeps it in the flash, and redirects to the {@link SecurityConfig#loginPage()}. When a rate limit refused it, it adds the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message. On another failure, it does nothing more: the page tells by
+     * {@link SecurityMessages#tooManyAttempts()} as a global error message. On another failure, it does nothing more: the page tells by
      * {@link #getEmailChangeUndo(String)} that the link is used or expired.
      *
      * @param token The token of the link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#emailChangeUndoPage()}.
@@ -418,8 +418,8 @@ public class SecurityFacade {
 
     /**
      * Sends a magic link to the user with the given email, see {@link SecurityAuthenticator#sendMagicLink(String)}, and adds the configured
-     * {@link SecurityConfig#magicLinkSentMessage()} as a global info message, whether the email is registered or not, or the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} as a global error message when a rate limit refused it.
+     * {@link SecurityMessages#magicLinkSent()} as a global info message, whether the email is registered or not, or the
+     * {@link SecurityMessages#tooManyAttempts()} as a global error message when a rate limit refused it.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      */
@@ -441,9 +441,9 @@ public class SecurityFacade {
 
     /**
      * Logs in by the token of a magic link, see {@link SecurityAuthenticator#loginByMagicLinkAndRedirect(String)}. On success, it redirects as
-     * {@link #login(String, String)} does. On failure, it adds the configured {@link SecurityConfig#loginFailedMessage()} as a global error message, or the
-     * {@link SecurityConfig#emailNotVerifiedMessage()}, the {@link SecurityConfig#mfaSetupRefusedMessage()} or the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} as {@link #login(String, String)} does.
+     * {@link #login(String, String)} does. On failure, it adds the configured {@link SecurityMessages#loginFailed()} as a global error message, or the
+     * {@link SecurityMessages#emailNotVerified()}, the {@link SecurityMessages#mfaSetupRefused()} or the {@link SecurityMessages#tooManyAttempts()} as
+     * {@link #login(String, String)} does.
      *
      * @param token The token of the magic link: the request parameter {@link SecurityConfig#tokenParameter()} of the {@link SecurityConfig#magicLinkPage()}.
      * @throws IOException When the redirect fails.
@@ -493,8 +493,8 @@ public class SecurityFacade {
 
     /**
      * Links the login of {@link #getProviderLink()} to the logged-in user, see {@link SecurityAuthenticator#confirmProviderLink()}, and redirects as
-     * {@link #redirectAfterLogin()} does. The next Faces page shows the {@link SecurityConfig#providerLinkedMessage()} or the
-     * {@link SecurityConfig#providerLinkFailedMessage()} as a global message.
+     * {@link #redirectAfterLogin()} does. The next Faces page shows the {@link SecurityMessages#providerLinked()} or the
+     * {@link SecurityMessages#providerLinkFailed()} as a global message.
      *
      * @throws IOException When the redirect fails.
      * @throws IllegalStateException When no user is logged in.
@@ -545,9 +545,9 @@ public class SecurityFacade {
 
     /**
      * Links a login by the given provider to the logged-in user, see {@link SecurityAuthenticator#linkProvider(String, String)}. When the password is wrong, or
-     * the user has none, it adds the configured {@link SecurityConfig#wrongPasswordMessage()} as a global error message, or the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it. After the user comes back from the provider, the page shows the
-     * {@link SecurityConfig#providerLinkedMessage()} or the {@link SecurityConfig#providerLinkFailedMessage()} as a global message.
+     * the user has none, it adds the configured {@link SecurityMessages#wrongPassword()} as a global error message, or the
+     * {@link SecurityMessages#tooManyAttempts()} when a rate limit refused it. After the user comes back from the provider, the page shows the
+     * {@link SecurityMessages#providerLinked()} or the {@link SecurityMessages#providerLinkFailed()} as a global message.
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
      * @param currentPassword The current password as the user typed it, not hashed.
@@ -563,7 +563,7 @@ public class SecurityFacade {
 
     /**
      * Unlinks all logins by the given provider from the logged-in user, see {@link SecurityAuthenticator#unlinkProvider(String)}, and adds the configured
-     * {@link SecurityConfig#providerUnlinkedMessage()} as a global info message.
+     * {@link SecurityMessages#providerUnlinked()} as a global info message.
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
      * @throws IllegalStateException When no user is logged in, or the application has no {@link SecurityExternalLoginStore}.
@@ -595,8 +595,8 @@ public class SecurityFacade {
 
     /**
      * Returns whether a login in the current request failed only because the email of its user is not verified, see
-     * {@link SecurityAuthenticator#isEmailNotVerified()}. The login methods of this bean show the {@link SecurityConfig#emailNotVerifiedMessage()} by
-     * themselves; with {@link SecurityConfig#magicLinkAutoLogin()}, the {@link SecurityConfig#magicLinkPage()} must show a hint for it.
+     * {@link SecurityAuthenticator#isEmailNotVerified()}. The login methods of this bean show the {@link SecurityMessages#emailNotVerified()} by themselves;
+     * with {@link SecurityConfig#magicLinkAutoLogin()}, the {@link SecurityConfig#magicLinkPage()} must show a hint for it.
      *
      * @return Whether a login in the current request failed only because the email is not verified.
      */
@@ -607,7 +607,7 @@ public class SecurityFacade {
     /**
      * Returns whether a login in the current request failed only because the user may not set up MFA at login, see
      * {@link SecurityAuthenticator#isMfaSetupRefused()}. {@link #login(String, String)} and {@link #loginByMagicLink(String)} show the
-     * {@link SecurityConfig#mfaSetupRefusedMessage()} for it by themselves; with {@link SecurityConfig#magicLinkAutoLogin()}, the
+     * {@link SecurityMessages#mfaSetupRefused()} for it by themselves; with {@link SecurityConfig#magicLinkAutoLogin()}, the
      * {@link SecurityConfig#magicLinkPage()} must show a hint for it.
      *
      * @return Whether a login in the current request failed only because the user may not set up MFA at login.
@@ -644,8 +644,8 @@ public class SecurityFacade {
 
     /**
      * Finishes a login by a code, see {@link SecurityAuthenticator#loginByCodeAndRedirect(String)}. On success, it redirects as {@link #login(String, String)}
-     * does. On failure, it adds the configured {@link SecurityConfig#mfaFailedMessage()} as a global error message, or the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     * does. On failure, it adds the configured {@link SecurityMessages#mfaFailed()} as a global error message, or the
+     * {@link SecurityMessages#tooManyAttempts()} when a rate limit refused it.
      *
      * @param code The code of the authenticator app, or a recovery code, as the user typed it.
      * @throws IOException When the redirect fails.
@@ -682,8 +682,8 @@ public class SecurityFacade {
     /**
      * Turns MFA on, see {@link SecurityAuthenticator#enableMfa(String, String)}. On success, {@link #getRecoveryCodes()} returns the recovery codes for the
      * rest of the request: let the page show them, and after a login which waited for the setup, go on by {@link #redirectAfterLogin()}. On failure, it adds
-     * the configured {@link SecurityConfig#wrongPasswordMessage()} as a global error message when the password is wrong, or the
-     * {@link SecurityConfig#mfaFailedMessage()}, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     * the configured {@link SecurityMessages#wrongPassword()} as a global error message when the password is wrong, or the
+     * {@link SecurityMessages#mfaFailed()}, or the {@link SecurityMessages#tooManyAttempts()} when a rate limit refused it.
      *
      * @param currentPassword The current password as the user typed it; ignored when the login waits for the setup.
      * @param code The code of the authenticator app, as the user typed it.
@@ -728,9 +728,9 @@ public class SecurityFacade {
     }
 
     /**
-     * Turns MFA off, see {@link SecurityAuthenticator#disableMfa(String)}, and adds the configured {@link SecurityConfig#mfaDisabledMessage()} as a global info
-     * message. On failure, it adds the {@link SecurityConfig#mfaFailedMessage()} as a global error message, or the
-     * {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused it.
+     * Turns MFA off, see {@link SecurityAuthenticator#disableMfa(String)}, and adds the configured {@link SecurityMessages#mfaDisabled()} as a global info
+     * message. On failure, it adds the {@link SecurityMessages#mfaFailed()} as a global error message, or the {@link SecurityMessages#tooManyAttempts()} when a
+     * rate limit refused it.
      *
      * @param code The code of the authenticator app, or a recovery code, as the user typed it.
      * @throws IllegalStateException When no user is logged in, or when a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is

@@ -160,7 +160,7 @@ public class SecurityAuthenticator {
         var allowed = signUps.signUp(email, password, creator);
 
         if (!allowed) {
-            ActionMessage.keepError(SecuritySettings::getTooManyAttemptsMessage);
+            ActionMessage.keepError(SecurityMessages::tooManyAttempts);
         }
 
         return allowed;
@@ -211,10 +211,10 @@ public class SecurityAuthenticator {
     private AuthenticationStatus keepMessageOfLogin(AuthenticationStatus status) {
         if (isFailed(status)) {
             if (UnverifiedLogin.isMarked()) {
-                ActionMessage.keepError(SecuritySettings::getEmailNotVerifiedMessage);
+                ActionMessage.keepError(SecurityMessages::emailNotVerified);
             }
             else {
-                ActionMessage.keepFailure(isMfaSetupRefused() ? SecuritySettings::getMfaSetupRefusedMessage : SecuritySettings::getLoginFailedMessage);
+                ActionMessage.keepFailure(isMfaSetupRefused() ? SecurityMessages::mfaSetupRefused : SecurityMessages::loginFailed);
             }
         }
 
@@ -358,7 +358,7 @@ public class SecurityAuthenticator {
         var user = requireUser(NOT_LOGGED_IN);
         return ActionMessage.keep(
             currentPassword != null && passwordChanger.change(CurrentExchange.request(), user, currentPassword, newPassword),
-            SecuritySettings::getPasswordChangedMessage, SecuritySettings::getWrongPasswordMessage
+            SecurityMessages::passwordChanged, SecurityMessages::wrongPassword
         );
     }
 
@@ -373,7 +373,7 @@ public class SecurityAuthenticator {
     public void forgetRememberMe(SecurityUser user) {
         ActionMessage.forget();
         rememberMeStore.forget(user);
-        ActionMessage.keepSuccess(SecuritySettings::getRememberMeForgottenMessage);
+        ActionMessage.keepSuccess(SecurityMessages::rememberMeForgotten);
     }
 
     /**
@@ -453,12 +453,12 @@ public class SecurityAuthenticator {
      * one {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
     public boolean sendEmailVerification(String email) {
-        return send(LinkKind.EMAIL_VERIFICATION, email, SecuritySettings::getEmailVerificationSentMessage);
+        return send(LinkKind.EMAIL_VERIFICATION, email, SecurityMessages::emailVerificationSent);
     }
 
-    private boolean send(LinkKind kind, String email, Function<SecuritySettings, String> sentMessage) {
+    private boolean send(LinkKind kind, String email, Function<SecurityMessages, String> sentMessage) {
         begin();
-        return ActionMessage.keep(tokenLinks.send(kind, email), sentMessage, SecuritySettings::getTooManyAttemptsMessage);
+        return ActionMessage.keep(tokenLinks.send(kind, email), sentMessage, SecurityMessages::tooManyAttempts);
     }
 
     /**
@@ -494,7 +494,7 @@ public class SecurityAuthenticator {
      */
     public boolean verifyEmail(String token) {
         begin();
-        return ActionMessage.keepOfLink(use(LinkKind.EMAIL_VERIFICATION, token, null), SecuritySettings::getEmailVerifiedMessage);
+        return ActionMessage.keepOfLink(use(LinkKind.EMAIL_VERIFICATION, token, null), SecurityMessages::emailVerified);
     }
 
     /**
@@ -511,7 +511,7 @@ public class SecurityAuthenticator {
      * {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
     public boolean sendPasswordReset(String email) {
-        return send(LinkKind.PASSWORD_RESET, email, SecuritySettings::getPasswordResetSentMessage);
+        return send(LinkKind.PASSWORD_RESET, email, SecurityMessages::passwordResetSent);
     }
 
     /**
@@ -558,7 +558,7 @@ public class SecurityAuthenticator {
     public boolean resetPassword(String token, String newPassword) {
         begin();
         PasswordRules.requireNew(newPassword);
-        return ActionMessage.keepOfLink(use(LinkKind.PASSWORD_RESET, token, newPassword), SecuritySettings::getPasswordResetMessage);
+        return ActionMessage.keepOfLink(use(LinkKind.PASSWORD_RESET, token, newPassword), SecurityMessages::passwordReset);
     }
 
     /**
@@ -622,13 +622,13 @@ public class SecurityAuthenticator {
             && tokenLinks.sendChange(request, user, normalizedEmail);
 
         if (!sent && TokenLinks.isTooSoon()) {
-            ActionMessage.keepError(SecuritySettings::getEmailChangeTooSoonMessage);
+            ActionMessage.keepError(SecurityMessages::emailChangeTooSoon);
             return false;
         }
 
         return ActionMessage.keep(
-            sent, SecuritySettings::getEmailChangeSentMessage,
-            Mfa.isWrongCode() ? SecuritySettings::getMfaFailedMessage : SecuritySettings::getWrongPasswordMessage
+            sent, SecurityMessages::emailChangeSent,
+            Mfa.isWrongCode() ? SecurityMessages::mfaFailed : SecurityMessages::wrongPassword
         );
     }
 
@@ -684,7 +684,7 @@ public class SecurityAuthenticator {
             rateLimits.allowsLinkUse()
                 && tokenLinks.findNewEmail(token, user -> isCaller(user) && passwordChanger.isLoggedIn(CurrentExchange.request(), user)).isPresent()
                 && tokenLinks.verify(LinkKind.EMAIL_CHANGE, token, null).isPresent(),
-            SecuritySettings::getEmailChangedMessage, SecuritySettings::getEmailChangeFailedMessage
+            SecurityMessages::emailChanged, SecurityMessages::emailChangeFailed
         );
     }
 
@@ -726,7 +726,7 @@ public class SecurityAuthenticator {
         PasswordRules.requireNew(newPassword);
         var user = rateLimits.allowsLinkUse() ? tokenLinks.undoChange(token, newPassword) : Optional.<SecurityUser>empty();
         user.filter(SecurityAuthenticator::isCaller).ifPresent(found -> logout());
-        return ActionMessage.keepOfLink(user.isPresent(), SecuritySettings::getEmailChangeUndoneMessage);
+        return ActionMessage.keepOfLink(user.isPresent(), SecurityMessages::emailChangeUndone);
     }
 
     /**
@@ -747,7 +747,7 @@ public class SecurityAuthenticator {
      * {@link SecurityMailer}, the server offers no managed executor, or the current thread is no thread of the application.
      */
     public boolean sendMagicLink(String email) {
-        return send(LinkKind.MAGIC_LINK, email, SecuritySettings::getMagicLinkSentMessage);
+        return send(LinkKind.MAGIC_LINK, email, SecurityMessages::magicLinkSent);
     }
 
     /**
@@ -941,7 +941,7 @@ public class SecurityAuthenticator {
             .map(user -> providerLogins.startLink(request, user, provider));
 
         if (uri.isEmpty()) {
-            ActionMessage.keepFailure(SecuritySettings::getWrongPasswordMessage);
+            ActionMessage.keepFailure(SecurityMessages::wrongPassword);
         }
 
         return uri;
@@ -981,7 +981,7 @@ public class SecurityAuthenticator {
     public void unlinkProvider(String provider) {
         begin();
         externalLogins.unlink(requireUser(LINK_NOT_LOGGED_IN), provider);
-        ActionMessage.keepSuccess(SecuritySettings::getProviderUnlinkedMessage);
+        ActionMessage.keepSuccess(SecurityMessages::providerUnlinked);
     }
 
     /**
@@ -1101,7 +1101,7 @@ public class SecurityAuthenticator {
         var status = mfa.verifyPending(CurrentExchange.request(), code).map(this::finish).orElse(AuthenticationStatus.SEND_FAILURE);
 
         if (isFailed(status)) {
-            ActionMessage.keepFailure(SecuritySettings::getMfaFailedMessage);
+            ActionMessage.keepFailure(SecurityMessages::mfaFailed);
         }
 
         return status;
@@ -1198,7 +1198,7 @@ public class SecurityAuthenticator {
         enabled.flatMap(Mfa.Enabled::login).ifPresent(this::finishAfterSetup);
 
         if (enabled.isEmpty()) {
-            ActionMessage.keepFailure(Mfa.isWrongPassword() ? SecuritySettings::getWrongPasswordMessage : SecuritySettings::getMfaFailedMessage);
+            ActionMessage.keepFailure(Mfa.isWrongPassword() ? SecurityMessages::wrongPassword : SecurityMessages::mfaFailed);
         }
 
         return enabled.map(Mfa.Enabled::recoveryCodes).orElse(List.of());
@@ -1248,7 +1248,7 @@ public class SecurityAuthenticator {
         begin();
         return ActionMessage.keep(
             mfa.disable(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code),
-            SecuritySettings::getMfaDisabledMessage, SecuritySettings::getMfaFailedMessage
+            SecurityMessages::mfaDisabled, SecurityMessages::mfaFailed
         );
     }
 
@@ -1270,7 +1270,7 @@ public class SecurityAuthenticator {
         var recoveryCodes = mfa.replaceRecoveryCodes(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code);
 
         if (recoveryCodes.isEmpty()) {
-            ActionMessage.keepFailure(SecuritySettings::getMfaFailedMessage);
+            ActionMessage.keepFailure(SecurityMessages::mfaFailed);
         }
 
         return recoveryCodes;

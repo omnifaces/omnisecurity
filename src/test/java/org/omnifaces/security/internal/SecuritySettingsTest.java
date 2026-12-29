@@ -42,6 +42,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.SecurityMessages;
 import org.omnifaces.security.SecurityOAuthProvider;
 import org.omnifaces.security.SecurityOAuthProviderType;
 import org.omnifaces.security.test.OmniSecurityIT;
@@ -63,8 +64,12 @@ class SecuritySettingsTest {
     private static final class BeanValue {
     }
 
-    @SecurityConfig(landingPage = "#{undefined.bean}", loginFailedMessage = "#{i18n.loginFailed} (${sys:" + JAVA_VERSION + "})")
+    @SecurityConfig(landingPage = "#{undefined.bean}", messages = @SecurityMessages(loginFailed = "#{i18n.loginFailed} (${sys:" + JAVA_VERSION + "})"))
     private static final class ELValue {
+    }
+
+    @SecurityConfig(messages = @SecurityMessages(emailVerified = "#{i18n.done}", emailChanged = "#{i18n.done}", passwordReset = "Done."))
+    private static final class SharedMessage {
     }
 
     @SecurityConfig(sessionMaxAge = "0")
@@ -605,56 +610,63 @@ class SecuritySettingsTest {
         var settings = register(servletContext(), ELValue.class.getAnnotation(SecurityConfig.class));
         settings.resolve();
         var expected = "Wrong #{i18n.loginFailed} (" + System.getProperty(JAVA_VERSION) + ")";
-        assertEquals(expected, settings.getLoginFailedMessage(expression -> "Wrong " + expression));
+        assertEquals(expected, settings.getMessage(SecurityMessages::loginFailed, expression -> "Wrong " + expression));
     }
 
     @Test
     void loginFailedMessageFallsBackToDefault() {
         var settings = register(servletContext(), ELValue.class.getAnnotation(SecurityConfig.class));
         settings.resolve();
-        assertEquals("Login failed.", settings.getLoginFailedMessage(expression -> {
+        assertEquals("Login failed.", settings.getMessage(SecurityMessages::loginFailed, expression -> {
             throw new IllegalArgumentException(expression);
         }));
+    }
+
+    @Test
+    void messagesWithSameExpressionFallBackToOwnDefault() {
+        var settings = register(servletContext(), SharedMessage.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        Function<String, Object> failing = expression -> {
+            throw new IllegalArgumentException(expression);
+        };
+        assertEquals("Your email is verified.", settings.getMessage(SecurityMessages::emailVerified, failing));
+        assertEquals("Your email is changed.", settings.getMessage(SecurityMessages::emailChanged, failing));
+        assertEquals("Shared", settings.getMessage(SecurityMessages::emailVerified, expression -> "Shared"));
+    }
+
+    @Test
+    void messagesWithSameExpressionShareOneWarning() {
+        var settings = register(servletContext(), SharedMessage.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        Function<String, Object> failing = expression -> {
+            throw new IllegalArgumentException(expression);
+        };
+        var records = recordLogs(() -> {
+            settings.getMessage(SecurityMessages::emailVerified, failing);
+            settings.getMessage(SecurityMessages::emailChanged, failing);
+        });
+        assertEquals(List.of(Level.WARNING, Level.FINE), records.stream().map(LogRecord::getLevel).toList());
+    }
+
+    @Test
+    void messagesWhichAreNotSetKeepTheirDefault() {
+        var settings = register(servletContext(), SharedMessage.class.getAnnotation(SecurityConfig.class));
+        settings.resolve();
+        assertEquals("Done.", settings.getMessage(SecurityMessages::passwordReset));
+        assertEquals("Login failed.", settings.getMessage(SecurityMessages::loginFailed));
     }
 
     @Test
     void loginFailedMessageLogsWarningOnlyOnFirstFailure() {
         var settings = register(servletContext(), ELValue.class.getAnnotation(SecurityConfig.class));
         settings.resolve();
-        var records = new ArrayList<LogRecord>();
-        var handler = new Handler() {
-
-            @Override
-            public void publish(LogRecord record) {
-                records.add(record);
-            }
-
-            @Override
-            public void flush() {
-            }
-
-            @Override
-            public void close() {
-            }
-
-        };
-        var logger = Logger.getLogger(SecuritySettings.class.getName());
-        var level = logger.getLevel();
-        logger.setLevel(Level.FINE);
-        logger.addHandler(handler);
-
-        try {
+        var records = recordLogs(() -> {
             for (int i = 0; i < 2; i++) {
-                settings.getLoginFailedMessage(expression -> {
+                settings.getMessage(SecurityMessages::loginFailed, expression -> {
                     throw new IllegalArgumentException(expression);
                 });
             }
-        }
-        finally {
-            logger.removeHandler(handler);
-            logger.setLevel(level);
-        }
-
+        });
         assertEquals(2, records.size());
         assertEquals(Level.WARNING, records.get(0).getLevel());
         assertNotNull(records.get(0).getThrown());
@@ -682,16 +694,16 @@ class SecuritySettingsTest {
     @Test
     void passwordChangeMessagesHaveDefaults() {
         var settings = register(servletContext(), null);
-        assertEquals("Your password is changed.", settings.getPasswordChangedMessage());
-        assertEquals("The current password is wrong.", settings.getWrongPasswordMessage());
+        assertEquals("Your password is changed.", settings.getMessage(SecurityMessages::passwordChanged));
+        assertEquals("The current password is wrong.", settings.getMessage(SecurityMessages::wrongPassword));
     }
 
     @Test
     void messagesOfAccountPageHaveDefaults() {
         var settings = register(servletContext(), null);
-        assertEquals("All your devices are forgotten.", settings.getRememberMeForgottenMessage());
-        assertEquals("The login is no longer linked to your account.", settings.getProviderUnlinkedMessage());
-        assertEquals("Two-factor authentication is turned off.", settings.getMfaDisabledMessage());
+        assertEquals("All your devices are forgotten.", settings.getMessage(SecurityMessages::rememberMeForgotten));
+        assertEquals("The login is no longer linked to your account.", settings.getMessage(SecurityMessages::providerUnlinked));
+        assertEquals("Two-factor authentication is turned off.", settings.getMessage(SecurityMessages::mfaDisabled));
     }
 
     @Test
@@ -700,7 +712,7 @@ class SecuritySettingsTest {
         assertEquals(new SecuritySettings.RateLimit(20, Duration.ofMinutes(1)), settings.getClientRateLimit().orElseThrow());
         assertEquals(new SecuritySettings.RateLimit(10, Duration.ofMinutes(1)), settings.getLoginRateLimit().orElseThrow());
         assertEquals(new SecuritySettings.RateLimit(3, Duration.ofMinutes(15)), settings.getLinkRateLimit().orElseThrow());
-        assertEquals("Too many attempts. Try again later.", settings.getTooManyAttemptsMessage());
+        assertEquals("Too many attempts. Try again later.", settings.getMessage(SecurityMessages::tooManyAttempts));
         assertEquals(100_000, settings.getRateLimitMaxCounters());
     }
 
@@ -1283,6 +1295,40 @@ class SecuritySettingsTest {
 
     private List<String> warningsOf(Class<?> type, Consumer<SecuritySettings> action) {
         return RecordedLog.of(SecuritySettings.class, () -> action.accept(register(servletContext(), type.getAnnotation(SecurityConfig.class))));
+    }
+
+    private static List<LogRecord> recordLogs(Runnable action) {
+        var records = new ArrayList<LogRecord>();
+        var handler = new Handler() {
+
+            @Override
+            public void publish(LogRecord record) {
+                records.add(record);
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+
+        };
+        var logger = Logger.getLogger(SecuritySettings.class.getName());
+        var level = logger.getLevel();
+        logger.setLevel(Level.FINE);
+        logger.addHandler(handler);
+
+        try {
+            action.run();
+        }
+        finally {
+            logger.removeHandler(handler);
+            logger.setLevel(level);
+        }
+
+        return records;
     }
 
 }

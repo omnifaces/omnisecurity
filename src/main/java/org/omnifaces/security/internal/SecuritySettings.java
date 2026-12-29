@@ -14,7 +14,9 @@ package org.omnifaces.security.internal;
 
 import static java.util.logging.Level.WARNING;
 import static java.util.stream.Collectors.joining;
+import static java.util.stream.Collectors.toMap;
 
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Duration;
@@ -41,6 +43,7 @@ import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.SecurityMessages;
 
 /**
  * The {@link SecurityConfig} of the application, with its {@code ${...}} expressions resolved once, on first use or at the latest when the application starts,
@@ -141,25 +144,18 @@ public final class SecuritySettings {
      * The attributes of {@link SecurityConfig} which hold expressions.
      */
     private record Expressions(
-        Expression loginPage, Expression landingPage, Expression logoutPage, Expression loginFailedMessage, Expression tooManyAttemptsMessage,
-        Expression refreshLoginOnUserChange, List<Expression> refreshLoginExcludedPaths, Expression sessionMaxAge, Expression passwordChangedMessage,
-        Expression wrongPasswordMessage,
+        Expression loginPage, Expression landingPage, Expression logoutPage,
+        Expression refreshLoginOnUserChange, List<Expression> refreshLoginExcludedPaths, Expression sessionMaxAge,
         Expression clientRateLimit, Expression loginRateLimit,
-        Expression rememberMeMaxAge, Expression rememberMeSliding, Expression rememberMeForgottenMessage,
+        Expression rememberMeMaxAge, Expression rememberMeSliding,
         Expression baseURL, Expression refuseCrossSiteRequests, List<Expression> additionalAllowedOrigins, Expression tokenParameter, Expression linkRateLimit,
-        Expression emailVerificationRequired, Expression emailVerificationPage, Expression emailVerificationMaxAge, Expression emailVerificationSentMessage,
-        Expression emailVerifiedMessage, Expression emailNotVerifiedMessage, Expression emailVerificationAutoLogin,
-        Expression passwordResetPage, Expression passwordResetMaxAge, Expression passwordResetSentMessage, Expression passwordResetMessage,
-        Expression passwordResetAutoLogin,
-        Expression emailChangePage, Expression emailChangeMaxAge, Expression emailChangeSentMessage, Expression emailChangedMessage,
-        Expression emailChangeFailedMessage, Expression emailChangeUndoGracePeriod, Expression emailChangeTooSoonMessage, Expression emailChangeUndoPage,
-        Expression emailChangeUndoneMessage,
-        Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkSentMessage, Expression magicLinkAutoLogin,
-        List<ProviderSettings> providers, Expression providerLinkPage, Expression providerNotLinkedMessage, Expression providerLinkedMessage,
-        Expression providerLinkFailedMessage, Expression providerUnlinkedMessage,
-        Expression mfaPage, Expression mfaMaxAge, Expression mfaRateLimit, Expression mfaFailedMessage, Expression mfaDisabledMessage,
-        Expression mfaSetupRefusedMessage,
-        Expression totpSecretKey, Expression totpIssuer
+        Expression emailVerificationRequired, Expression emailVerificationPage, Expression emailVerificationMaxAge, Expression emailVerificationAutoLogin,
+        Expression passwordResetPage, Expression passwordResetMaxAge, Expression passwordResetAutoLogin,
+        Expression emailChangePage, Expression emailChangeMaxAge, Expression emailChangeUndoGracePeriod, Expression emailChangeUndoPage,
+        Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkAutoLogin,
+        List<ProviderSettings> providers, Expression providerLinkPage,
+        Expression mfaPage, Expression mfaMaxAge, Expression mfaRateLimit,
+        Expression totpSecretKey, Expression totpIssuer, Map<String, Expression> messages
     ) {
     }
 
@@ -258,18 +254,13 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.loginPage(), el),
             ExpressionResolver.parse(config.landingPage(), el),
             ExpressionResolver.parse(config.logoutPage(), el),
-            ExpressionResolver.parse(config.loginFailedMessage(), el),
-            ExpressionResolver.parse(config.tooManyAttemptsMessage(), el),
             ExpressionResolver.parse(config.refreshLoginOnUserChange(), el),
             Arrays.stream(config.refreshLoginExcludedPaths()).map(exclude -> ExpressionResolver.parse(exclude, el)).toList(),
             ExpressionResolver.parse(config.sessionMaxAge(), el),
-            ExpressionResolver.parse(config.passwordChangedMessage(), el),
-            ExpressionResolver.parse(config.wrongPasswordMessage(), el),
             ExpressionResolver.parse(config.clientRateLimit(), el),
             ExpressionResolver.parse(config.loginRateLimit(), el),
             ExpressionResolver.parse(config.rememberMeMaxAge(), el),
             ExpressionResolver.parse(config.rememberMeSliding(), el),
-            ExpressionResolver.parse(config.rememberMeForgottenMessage(), el),
             ExpressionResolver.parse(config.baseURL(), el),
             ExpressionResolver.parse(config.refuseCrossSiteRequests(), el),
             Arrays.stream(config.additionalAllowedOrigins()).map(origin -> ExpressionResolver.parse(origin, el)).toList(),
@@ -278,43 +269,46 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.emailVerificationRequired(), el),
             ExpressionResolver.parse(config.emailVerificationPage(), el),
             ExpressionResolver.parse(config.emailVerificationMaxAge(), el),
-            ExpressionResolver.parse(config.emailVerificationSentMessage(), el),
-            ExpressionResolver.parse(config.emailVerifiedMessage(), el),
-            ExpressionResolver.parse(config.emailNotVerifiedMessage(), el),
             ExpressionResolver.parse(config.emailVerificationAutoLogin(), el),
             ExpressionResolver.parse(config.passwordResetPage(), el),
             ExpressionResolver.parse(config.passwordResetMaxAge(), el),
-            ExpressionResolver.parse(config.passwordResetSentMessage(), el),
-            ExpressionResolver.parse(config.passwordResetMessage(), el),
             ExpressionResolver.parse(config.passwordResetAutoLogin(), el),
             ExpressionResolver.parse(config.emailChangePage(), el),
             ExpressionResolver.parse(config.emailChangeMaxAge(), el),
-            ExpressionResolver.parse(config.emailChangeSentMessage(), el),
-            ExpressionResolver.parse(config.emailChangedMessage(), el),
-            ExpressionResolver.parse(config.emailChangeFailedMessage(), el),
             ExpressionResolver.parse(config.emailChangeUndoGracePeriod(), el),
-            ExpressionResolver.parse(config.emailChangeTooSoonMessage(), el),
             ExpressionResolver.parse(config.emailChangeUndoPage(), el),
-            ExpressionResolver.parse(config.emailChangeUndoneMessage(), el),
             ExpressionResolver.parse(config.magicLinkPage(), el),
             ExpressionResolver.parse(config.magicLinkMaxAge(), el),
-            ExpressionResolver.parse(config.magicLinkSentMessage(), el),
             ExpressionResolver.parse(config.magicLinkAutoLogin(), el),
             ProviderSettings.parse(config.oauthProviders(), config.oauthCallbackPath(), el),
             ExpressionResolver.parse(config.providerLinkPage(), el),
-            ExpressionResolver.parse(config.providerNotLinkedMessage(), el),
-            ExpressionResolver.parse(config.providerLinkedMessage(), el),
-            ExpressionResolver.parse(config.providerLinkFailedMessage(), el),
-            ExpressionResolver.parse(config.providerUnlinkedMessage(), el),
             ExpressionResolver.parse(config.mfaPage(), el),
             ExpressionResolver.parse(config.mfaMaxAge(), el),
             ExpressionResolver.parse(config.mfaRateLimit(), el),
-            ExpressionResolver.parse(config.mfaFailedMessage(), el),
-            ExpressionResolver.parse(config.mfaDisabledMessage(), el),
-            ExpressionResolver.parse(config.mfaSetupRefusedMessage(), el),
             ExpressionResolver.parse(config.totpSecretKey(), el),
-            ExpressionResolver.parse(config.totpIssuer(), el)
+            ExpressionResolver.parse(config.totpIssuer(), el),
+            parseMessages(config.messages(), el)
         );
+    }
+
+    /**
+     * Returns the expressions of the given messages, by the value of their attribute.
+     */
+    private static Map<String, Expression> parseMessages(SecurityMessages messages, Function<String, Object> el) {
+        return Arrays.stream(SecurityMessages.class.getDeclaredMethods())
+            .filter(method -> method.getDefaultValue() != null)
+            .map(attribute -> valueOf(attribute, messages))
+            .distinct()
+            .collect(toMap(Function.identity(), value -> ExpressionResolver.parse(value, el)));
+    }
+
+    private static String valueOf(Method attribute, SecurityMessages messages) {
+        try {
+            return (String) attribute.invoke(messages);
+        }
+        catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private Expressions resolveOnce(Supplier<Expressions> resolver) {
@@ -527,54 +521,39 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns the given evaluation of the message of the given attribute. When it fails, it returns the given default, and logs a warning the first time.
+     * Returns the evaluated message of the given attribute. When evaluating fails, it returns the default, and logs a warning the first time for its value.
+     *
+     * @param attribute The attribute of {@link SecurityMessages}.
+     * @return The evaluated message.
      */
-    private String message(String attribute, Supplier<String> evaluation, String defaultValue) {
+    public String getMessage(Function<SecurityMessages, String> attribute) {
+        return message(attribute, Expression::evaluate);
+    }
+
+    /**
+     * Does what {@link #getMessage(Function)} does, with EL by the given evaluator.
+     */
+    String getMessage(Function<SecurityMessages, String> attribute, Function<String, Object> el) {
+        return message(attribute, expression -> expression.evaluate(el));
+    }
+
+    private String message(Function<SecurityMessages, String> attribute, Function<Expression, String> evaluation) {
+        var value = attribute.apply(config.messages());
+        var expression = expressions().messages().get(value);
+
         try {
-            return evaluation.get();
+            return evaluation.apply(expression);
         }
         catch (RuntimeException e) {
-            if (failureLogged.add(attribute)) {
-                logger.log(WARNING, e, () -> "Evaluating " + attribute + " failed; showing the default.");
+            if (failureLogged.add(value)) {
+                logger.log(WARNING, e, () -> "Evaluating the message " + value + " failed; showing the default.");
             }
             else {
-                logger.fine(() -> "Evaluating " + attribute + " failed again; showing the default: " + e);
+                logger.fine(() -> "Evaluating the message " + value + " failed again; showing the default: " + e);
             }
 
-            return defaultValue;
+            return attribute.apply(DEFAULTS.messages());
         }
-    }
-
-    private String loginFailedMessage(Supplier<String> evaluation) {
-        return message("loginFailedMessage", evaluation, DEFAULTS.loginFailedMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#loginFailedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#loginFailedMessage()}.
-     */
-    public String getLoginFailedMessage() {
-        var message = expressions().loginFailedMessage();
-        return loginFailedMessage(message::evaluate);
-    }
-
-    /**
-     * Returns the {@link SecurityConfig#loginFailedMessage()}, with EL by the given evaluator. When evaluating fails, it logs a warning the first time, and
-     * returns the default.
-     */
-    String getLoginFailedMessage(Function<String, Object> el) {
-        var message = expressions().loginFailedMessage();
-        return loginFailedMessage(() -> message.evaluate(el));
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#tooManyAttemptsMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#tooManyAttemptsMessage()}.
-     */
-    public String getTooManyAttemptsMessage() {
-        return message("tooManyAttemptsMessage", expressions().tooManyAttemptsMessage()::evaluate, DEFAULTS.tooManyAttemptsMessage());
     }
 
     /**
@@ -631,24 +610,6 @@ public final class SecuritySettings {
         }
 
         return false;
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#passwordChangedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#passwordChangedMessage()}.
-     */
-    public String getPasswordChangedMessage() {
-        return message("passwordChangedMessage", expressions().passwordChangedMessage()::evaluate, DEFAULTS.passwordChangedMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#wrongPasswordMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#wrongPasswordMessage()}.
-     */
-    public String getWrongPasswordMessage() {
-        return message("wrongPasswordMessage", expressions().wrongPasswordMessage()::evaluate, DEFAULTS.wrongPasswordMessage());
     }
 
     /**
@@ -736,16 +697,6 @@ public final class SecuritySettings {
      */
     boolean isRememberMeSliding() {
         return parseBoolean("rememberMeSliding", expressions().rememberMeSliding().evaluate());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#rememberMeForgottenMessage()}. When evaluating fails, it returns the default, and logs a warning the first
-     * time.
-     *
-     * @return The evaluated {@link SecurityConfig#rememberMeForgottenMessage()}.
-     */
-    public String getRememberMeForgottenMessage() {
-        return message("rememberMeForgottenMessage", expressions().rememberMeForgottenMessage()::evaluate, DEFAULTS.rememberMeForgottenMessage());
     }
 
     /**
@@ -973,110 +924,6 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns the evaluated {@link SecurityConfig#emailVerificationSentMessage()}. When evaluating fails, it returns the default, and logs a warning the first
-     * time.
-     *
-     * @return The evaluated {@link SecurityConfig#emailVerificationSentMessage()}.
-     */
-    public String getEmailVerificationSentMessage() {
-        return message("emailVerificationSentMessage", expressions().emailVerificationSentMessage()::evaluate, DEFAULTS.emailVerificationSentMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#emailVerifiedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#emailVerifiedMessage()}.
-     */
-    public String getEmailVerifiedMessage() {
-        return message("emailVerifiedMessage", expressions().emailVerifiedMessage()::evaluate, DEFAULTS.emailVerifiedMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#emailNotVerifiedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#emailNotVerifiedMessage()}.
-     */
-    public String getEmailNotVerifiedMessage() {
-        return message("emailNotVerifiedMessage", expressions().emailNotVerifiedMessage()::evaluate, DEFAULTS.emailNotVerifiedMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#passwordResetSentMessage()}. When evaluating fails, it returns the default, and logs a warning the first
-     * time.
-     *
-     * @return The evaluated {@link SecurityConfig#passwordResetSentMessage()}.
-     */
-    public String getPasswordResetSentMessage() {
-        return message("passwordResetSentMessage", expressions().passwordResetSentMessage()::evaluate, DEFAULTS.passwordResetSentMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#passwordResetMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#passwordResetMessage()}.
-     */
-    public String getPasswordResetMessage() {
-        return message("passwordResetMessage", expressions().passwordResetMessage()::evaluate, DEFAULTS.passwordResetMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#emailChangeSentMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#emailChangeSentMessage()}.
-     */
-    public String getEmailChangeSentMessage() {
-        return message("emailChangeSentMessage", expressions().emailChangeSentMessage()::evaluate, DEFAULTS.emailChangeSentMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#emailChangedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#emailChangedMessage()}.
-     */
-    public String getEmailChangedMessage() {
-        return message("emailChangedMessage", expressions().emailChangedMessage()::evaluate, DEFAULTS.emailChangedMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#emailChangeFailedMessage()}. When evaluating fails, it returns the default, and logs a warning the first
-     * time.
-     *
-     * @return The evaluated {@link SecurityConfig#emailChangeFailedMessage()}.
-     */
-    public String getEmailChangeFailedMessage() {
-        return message("emailChangeFailedMessage", expressions().emailChangeFailedMessage()::evaluate, DEFAULTS.emailChangeFailedMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#emailChangeTooSoonMessage()}. When evaluating fails, it returns the default, and logs a warning the first
-     * time.
-     *
-     * @return The evaluated {@link SecurityConfig#emailChangeTooSoonMessage()}.
-     */
-    public String getEmailChangeTooSoonMessage() {
-        return message("emailChangeTooSoonMessage", expressions().emailChangeTooSoonMessage()::evaluate, DEFAULTS.emailChangeTooSoonMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#emailChangeUndoneMessage()}. When evaluating fails, it returns the default, and logs a warning the first
-     * time.
-     *
-     * @return The evaluated {@link SecurityConfig#emailChangeUndoneMessage()}.
-     */
-    public String getEmailChangeUndoneMessage() {
-        return message("emailChangeUndoneMessage", expressions().emailChangeUndoneMessage()::evaluate, DEFAULTS.emailChangeUndoneMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#magicLinkSentMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#magicLinkSentMessage()}.
-     */
-    public String getMagicLinkSentMessage() {
-        return message("magicLinkSentMessage", expressions().magicLinkSentMessage()::evaluate, DEFAULTS.magicLinkSentMessage());
-    }
-
-    /**
      * Returns whether opening a magic link logs in by itself, see {@link SecurityConfig#magicLinkAutoLogin()}.
      *
      * @return Whether opening a magic link logs in by itself.
@@ -1163,44 +1010,6 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns the evaluated {@link SecurityConfig#providerNotLinkedMessage()}. When evaluating fails, it returns the default, and logs a warning the first
-     * time.
-     *
-     * @return The evaluated {@link SecurityConfig#providerNotLinkedMessage()}.
-     */
-    String getProviderNotLinkedMessage() {
-        return message("providerNotLinkedMessage", expressions().providerNotLinkedMessage()::evaluate, DEFAULTS.providerNotLinkedMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#providerLinkedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#providerLinkedMessage()}.
-     */
-    String getProviderLinkedMessage() {
-        return message("providerLinkedMessage", expressions().providerLinkedMessage()::evaluate, DEFAULTS.providerLinkedMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#providerLinkFailedMessage()}. When evaluating fails, it returns the default, and logs a warning the first
-     * time.
-     *
-     * @return The evaluated {@link SecurityConfig#providerLinkFailedMessage()}.
-     */
-    String getProviderLinkFailedMessage() {
-        return message("providerLinkFailedMessage", expressions().providerLinkFailedMessage()::evaluate, DEFAULTS.providerLinkFailedMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#providerUnlinkedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#providerUnlinkedMessage()}.
-     */
-    public String getProviderUnlinkedMessage() {
-        return message("providerUnlinkedMessage", expressions().providerUnlinkedMessage()::evaluate, DEFAULTS.providerUnlinkedMessage());
-    }
-
-    /**
      * Returns the evaluated {@link SecurityConfig#mfaPage()}, else the {@link SecurityConfig#loginPage()}.
      *
      * @return The evaluated page for the second step of a login.
@@ -1233,33 +1042,6 @@ public final class SecuritySettings {
      */
     Optional<RateLimit> getMfaRateLimit() {
         return parseRateLimit("mfaRateLimit", DEFAULTS.mfaRateLimit(), expressions().mfaRateLimit().evaluate());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#mfaFailedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#mfaFailedMessage()}.
-     */
-    public String getMfaFailedMessage() {
-        return message("mfaFailedMessage", expressions().mfaFailedMessage()::evaluate, DEFAULTS.mfaFailedMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#mfaDisabledMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#mfaDisabledMessage()}.
-     */
-    public String getMfaDisabledMessage() {
-        return message("mfaDisabledMessage", expressions().mfaDisabledMessage()::evaluate, DEFAULTS.mfaDisabledMessage());
-    }
-
-    /**
-     * Returns the evaluated {@link SecurityConfig#mfaSetupRefusedMessage()}. When evaluating fails, it returns the default, and logs a warning the first time.
-     *
-     * @return The evaluated {@link SecurityConfig#mfaSetupRefusedMessage()}.
-     */
-    public String getMfaSetupRefusedMessage() {
-        return message("mfaSetupRefusedMessage", expressions().mfaSetupRefusedMessage()::evaluate, DEFAULTS.mfaSetupRefusedMessage());
     }
 
     /**

@@ -92,8 +92,8 @@ final class ProviderMessages {
 
         ProviderOutcome.consume(request).ifPresent(status -> {
             var severity = ActionMessage.isError(status) ? FacesMessage.SEVERITY_ERROR : FacesMessage.SEVERITY_INFO;
-            ActionMessage.textsOf(status, SecuritySettings.of(request.getServletContext()))
-                .forEach(text -> context.addMessage(null, new FacesMessage(severity, text, null)));
+            var settings = SecuritySettings.of(request.getServletContext());
+            ActionMessage.textsOf(status).forEach(text -> context.addMessage(null, new FacesMessage(severity, settings.getMessage(text), null)));
         });
     }
 

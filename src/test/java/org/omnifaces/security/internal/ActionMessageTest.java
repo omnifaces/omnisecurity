@@ -31,6 +31,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityAuthenticator;
 import org.omnifaces.security.SecurityMessage;
+import org.omnifaces.security.SecurityMessages;
+import org.omnifaces.security.SecurityProviderStatus;
 import org.omnifaces.security.SecurityUser;
 import org.omnifaces.security.SecurityUserCreator;
 
@@ -115,11 +117,25 @@ class ActionMessageTest {
     void textIsEvaluatedOnEachCallOnly() throws Exception {
         var evaluations = new AtomicInteger();
         inRequest(() -> {
-            ActionMessage.keepError(found -> String.valueOf(evaluations.incrementAndGet()));
+            ActionMessage.keepError(messages -> {
+                evaluations.incrementAndGet();
+                return messages.loginFailed();
+            });
             assertEquals(0, evaluations.get());
-            assertEquals(Optional.of("1"), text());
-            assertEquals(Optional.of("2"), text());
+            assertEquals(Optional.of("Login failed."), text());
+            assertEquals(1, evaluations.get());
+            assertEquals(Optional.of("Login failed."), text());
+            assertEquals(2, evaluations.get());
             assertTrue(authenticator.getLastMessage().orElseThrow().isError());
+        });
+    }
+
+    @Test
+    void textsOfProviderStatusAreJoined() throws Exception {
+        inRequest(() -> {
+            ActionMessage.keep(SecurityProviderStatus.EMAIL_NOT_VERIFIED);
+            var expected = settings.getMessage(SecurityMessages::providerNotLinked) + " " + settings.getMessage(SecurityMessages::emailNotVerified);
+            assertEquals(Optional.of(expected), text());
         });
     }
 

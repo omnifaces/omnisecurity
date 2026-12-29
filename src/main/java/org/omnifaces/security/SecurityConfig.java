@@ -46,9 +46,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * A {@code ${...}} expression is resolved once, at the latest when the application starts, so a missing value fails the deployment. Its value is cached, and
  * never scanned for expressions. A {@code #{...}} expression is evaluated on every use, so it can follow the request. Only {@link #beanName()} does not support
  * EL, and {@link #oauthCallbackPath()} does not support {@code #{...}}. An invalid value fails the deployment. An invalid value of a {@code #{...}} expression
- * throws {@link IllegalStateException} on use, except in a message, which then shows its default.
- * <p>
- * The {@code security} bean shows the messages on a Faces page. Elsewhere, {@link SecurityAuthenticator#getLastMessage()} returns the one of the last action.
+ * throws {@link IllegalStateException} on use, except in one of the {@link #messages()}, which then shows its default.
  * <p>
  * Without this annotation, the defaults of its attributes apply. With it on more than one class, the deployment fails.
  */
@@ -122,32 +120,6 @@ public @interface SecurityConfig {
     String logoutPage() default "/";
 
     /**
-     * Returns the message which the {@code security} bean shows when login fails. The default is {@code Login failed.} When evaluating it fails, the default is
-     * shown, and a warning is logged the first time.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.loginFailed}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when login fails.
-     */
-    String loginFailedMessage() default "Login failed.";
-
-    /**
-     * Returns the message which the {@code security} bean shows when a rate limit refuses an attempt: a login, a password change, a code, the sending of a link
-     * or the use of a link, see {@link #clientRateLimit()}, {@link #loginRateLimit()}, {@link #mfaRateLimit()} and {@link #linkRateLimit()}. The default is
-     * {@code Too many attempts. Try again later.} It tells nothing about whether an email is registered: unknown emails count as well. When evaluating it
-     * fails, the default is shown, and a warning is logged the first time.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.tooManyAttempts}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when a rate limit refuses an attempt.
-     */
-    String tooManyAttemptsMessage() default "Too many attempts. Try again later.";
-
-    /**
      * Returns the iterations of the PBKDF2 hashes which OmniSecurity makes, when the application has no {@link SecurityPasswordHasher}. The default is
      * {@code 600000}, as per OWASP for PBKDF2 with HMAC-SHA256. A stored hash with fewer iterations is replaced on the next successful login. It must be at
      * least 1,024, as Jakarta Security requires of {@code Pbkdf2PasswordHash}; this is checked when the application starts, also when the application has its
@@ -219,31 +191,6 @@ public @interface SecurityConfig {
     String sessionMaxAge() default "P30D";
 
     /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#changePassword(String, String)} changed the password. The default
-     * is {@code Your password is changed.} When evaluating it fails, the default is shown, and a warning is logged the first time.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordChanged}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after the password is changed.
-     */
-    String passwordChangedMessage() default "Your password is changed.";
-
-    /**
-     * Returns the message which the {@code security} bean shows when {@link SecurityFacade#changePassword(String, String)} or another method which asks for the
-     * current password, such as {@link SecurityFacade#sendEmailChange(String, String)}, failed, because that password is wrong. The default is
-     * {@code The current password is wrong.} When evaluating it fails, the default is shown, and a warning is logged the first time.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.wrongPassword}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when the current password is wrong.
-     */
-    String wrongPasswordMessage() default "The current password is wrong.";
-
-    /**
      * Returns the most attempts per client within a time window, as a number, a slash and a duration as {@link Duration#parse(CharSequence)} takes it, or
      * {@code 0} for no limit. The default is {@code 20/PT1M}, 20 per minute. It allows at most 1,000 attempts per window; for more, set it to {@code 0} and
      * limit in front of the application. It counts every password login, also by {@link SecurityAuthenticator#changePassword(String, String)},
@@ -276,8 +223,9 @@ public @interface SecurityConfig {
      * email gets a counter. A {@code +tag} in the local part of an email does not count, so that the aliases of a mailbox count together, e.g.
      * {@code john+shop@example.com} as {@code john@example.com}; the user is still found by the email with its tag, unless your
      * {@link SecurityUserStore#findByEmail(String)} drops it. It refuses only the password login: a login by remember me, by magic link, by a provider or by a
-     * check of the application goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the {@link #tooManyAttemptsMessage()};
-     * {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong password.
+     * check of the application goes on, so whoever exhausts it cannot lock the user out. The {@code security} bean shows the
+     * {@link SecurityMessages#tooManyAttempts()}; {@link SecurityAuthenticator#login(String, String, boolean)} returns {@code SEND_FAILURE}, as for a wrong
+     * password.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
@@ -359,18 +307,6 @@ public @interface SecurityConfig {
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
      */
     String rememberMeSliding() default "false";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#forgetRememberMe()}. The default is
-     * {@code All your devices are forgotten.} When evaluating it fails, the default is shown, and a warning is logged the first time.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.rememberMeForgotten}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after it forgets every remember me.
-     */
-    String rememberMeForgottenMessage() default "All your devices are forgotten.";
 
     /**
      * Returns the absolute URL of the application, e.g. {@code https://example.com/app}, which the links of
@@ -467,7 +403,7 @@ public @interface SecurityConfig {
      * other way round. It counts by the given email, and in the background also by the email of the user it finds, where it sends nothing more once over the
      * limit, without telling. Unknown emails count as well; only a well-formed email gets a counter. A {@code +tag} does not count, as with
      * {@link #loginRateLimit()}. An email change counts by the new email, and by the current one with a counter of its own. The {@code security} bean shows the
-     * {@link #tooManyAttemptsMessage()}; the {@code send...} methods of {@link SecurityAuthenticator} and
+     * {@link SecurityMessages#tooManyAttempts()}; the {@code send...} methods of {@link SecurityAuthenticator} and
      * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)} return {@code false}.
      * <p>
      * A {@code #{...}} value is evaluated on every use, on the thread which calls the {@code send...} method or
@@ -481,10 +417,10 @@ public @interface SecurityConfig {
      * Returns whether a login needs a verified email, see {@link SecurityUser#isEmailVerified()}. It must be {@code true} or {@code false}.
      * <p>
      * When {@code true}, the default, a user whose email is not verified cannot log in: a password login fails, also when the password matches, and only then
-     * the {@code security} bean shows the {@link #emailNotVerifiedMessage()} instead of the {@link #loginFailedMessage()}; such a user gets no magic link, and
-     * a login by magic link, by a provider, by a check of the application or by remember me fails. Someone who signs up with the email of another person thus
-     * cannot log in, as long as that person does not verify the email. With {@link #refreshLoginOnUserChange()}, a logged-in session of a user whose email is
-     * no longer verified is logged out on its next request.
+     * the {@code security} bean shows the {@link SecurityMessages#emailNotVerified()} instead of the {@link SecurityMessages#loginFailed()}; such a user gets
+     * no magic link, and a login by magic link, by a provider, by a check of the application or by remember me fails. Someone who signs up with the email of
+     * another person thus cannot log in, as long as that person does not verify the email. With {@link #refreshLoginOnUserChange()}, a logged-in session of a
+     * user whose email is no longer verified is logged out on its next request.
      * <p>
      * When {@code false}, the application decides what a user whose email is not verified may do. That is discouraged: anybody can then sign up with the email
      * of another person, and use the account in the name of that person. Only turning MFA on always needs a verified email, see
@@ -533,46 +469,6 @@ public @interface SecurityConfig {
      * @return How long an email verification link works.
      */
     String emailVerificationMaxAge() default "P1D";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendEmailVerification(String)}, whether the email is registered and
-     * not verified yet or not, unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}. The default is
-     * {@code When the email is registered and not verified yet, a verification link is on its way.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailVerificationSent}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after it sends an email verification link.
-     */
-    String emailVerificationSentMessage() default "When the email is registered and not verified yet, a verification link is on its way.";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#verifyEmail(String)} verified the email. The default is
-     * {@code Your email is verified.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailVerified}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after it verified the email.
-     */
-    String emailVerifiedMessage() default "Your email is verified.";
-
-    /**
-     * Returns the message which the {@code security} bean shows when a password login fails because the email is not verified, see
-     * {@link #emailVerificationRequired()}, or when a login fails because the user must set up MFA, which needs a verified email. The default is
-     * {@code Your email is not verified yet. Open the link in the verification mail.} It shows only when the password matches, or the magic link is valid, so
-     * it tells nothing to another caller. It also shows after a login by a provider which did not verify the email, when the application has no
-     * {@link SecurityMailer}, whether the email is registered or not.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailNotVerified}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when the email is not verified.
-     */
-    String emailNotVerifiedMessage() default "Your email is not verified yet. Open the link in the verification mail.";
 
     /**
      * Returns whether verifying the email by a link also logs in. It must be {@code true} or {@code false}.
@@ -634,31 +530,6 @@ public @interface SecurityConfig {
      * @return How long a password reset link works.
      */
     String passwordResetMaxAge() default "PT1H";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendPasswordReset(String)}, whether the email is registered or not,
-     * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}. The default is
-     * {@code When the email is registered, a password reset link is on its way.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordResetSent}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after it sends a password reset link.
-     */
-    String passwordResetSentMessage() default "When the email is registered, a password reset link is on its way.";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#resetPassword(String, String)} set the new password. The default is
-     * {@code Your password is reset.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.passwordReset}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after it set the new password.
-     */
-    String passwordResetMessage() default "Your password is reset.";
 
     /**
      * Returns whether setting a new password by a link also logs in. It must be {@code true} or {@code false}.
@@ -723,42 +594,6 @@ public @interface SecurityConfig {
     String emailChangeMaxAge() default "PT1H";
 
     /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendEmailChange(String, String)}, whether another user has the new
-     * email or not. The default is {@code When the new email is not in use yet, a link which confirms it is on its way.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailChangeSent}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after it sends an email change link.
-     */
-    String emailChangeSentMessage() default "When the new email is not in use yet, a link which confirms it is on its way.";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#changeEmail(String)} changed the email. The default is
-     * {@code Your email is changed.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailChanged}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after it changed the email.
-     */
-    String emailChangedMessage() default "Your email is changed.";
-
-    /**
-     * Returns the message which the {@code security} bean shows when {@link SecurityFacade#changeEmail(String)} did not change the email: the link is used or
-     * expired, or of another user, or another user got the new email meanwhile. The default is {@code Your email is not changed. Ask for a new link.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailChangeFailed}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when the email is not changed.
-     */
-    String emailChangeFailedMessage() default "Your email is not changed. Ask for a new link.";
-
-    /**
      * Returns how long the old email can undo an email change, as {@link Duration#parse(CharSequence)} takes it, or {@code 0} for no undo. The default is
      * {@code P7D}, seven days. It must be at least one day, and at most 30 days. {@code 0} is discouraged: a user whose email was changed by a thief can then
      * not take the account back without help of the application.
@@ -780,18 +615,6 @@ public @interface SecurityConfig {
      * @return How long the old email can undo an email change.
      */
     String emailChangeUndoGracePeriod() default "P7D";
-
-    /**
-     * Returns the message which the {@code security} bean shows when {@link SecurityFacade#sendEmailChange(String, String)} is refused, because the last email
-     * change of the user is within the {@link #emailChangeUndoGracePeriod()}. The default is {@code You changed your email recently. Try again later.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailChangeTooSoon}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when the last email change is too recent.
-     */
-    String emailChangeTooSoonMessage() default "You changed your email recently. Try again later.";
 
     /**
      * Returns the path of the page which the link of an email change opens for the old email, relative to the context root, with the token as request parameter
@@ -821,18 +644,6 @@ public @interface SecurityConfig {
      * @return The path of the page which undoes an email change.
      */
     String emailChangeUndoPage() default "";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#undoEmailChange(String, String)} undid an email change. The default
-     * is {@code Your old email is restored, and your new password is set.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.emailChangeUndone}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after it undid an email change.
-     */
-    String emailChangeUndoneMessage() default "Your old email is restored, and your new password is set.";
 
     /**
      * Returns the path of the page which a magic link opens, relative to the context root, with the token as request parameter {@link #tokenParameter()}.
@@ -871,18 +682,6 @@ public @interface SecurityConfig {
      * @return How long a magic link works.
      */
     String magicLinkMaxAge() default "PT15M";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#sendMagicLink(String)}, whether the email is registered or not,
-     * unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}. The default is {@code When the email is registered, a login link is on its way.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.magicLinkSent}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after it sends a magic link.
-     */
-    String magicLinkSentMessage() default "When the email is registered, a login link is on its way.";
 
     /**
      * Returns whether opening a magic link logs in by itself. It must be {@code true} or {@code false}.
@@ -946,55 +745,6 @@ public @interface SecurityConfig {
     String providerLinkPage() default "";
 
     /**
-     * Returns the message which the {@code security} bean shows when a login by a provider is linked to no user. The default is
-     * {@code This login is not linked to an account yet. If you have an account, log in the way you usually do, and you can link it.} When evaluating it fails,
-     * the default is shown, and a warning is logged the first time. It may not tell whether a user has the email of the login.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.providerNotLinked}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when a login by a provider is linked to no user.
-     */
-    String providerNotLinkedMessage() default "This login is not linked to an account yet. If you have an account, log in the way you usually do, and you can link it.";
-
-    /**
-     * Returns the message which the {@code security} bean shows when a login by a provider is linked to the logged-in user. The default is {@code The login is
-     * linked to your account.} When evaluating it fails, the default is shown, and a warning is logged the first time.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.providerLinked}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when a login by a provider is linked.
-     */
-    String providerLinkedMessage() default "The login is linked to your account.";
-
-    /**
-     * Returns the message which the {@code security} bean shows when a login by a provider cannot be linked to the logged-in user. The default is {@code The
-     * login could not be linked to your account.} When evaluating it fails, the default is shown, and a warning is logged the first time.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.providerLinkFailed}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when a login by a provider cannot be linked.
-     */
-    String providerLinkFailedMessage() default "The login could not be linked to your account.";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#unlinkProvider(String)}. The default is
-     * {@code The login is no longer linked to your account.} When evaluating it fails, the default is shown, and a warning is logged the first time.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.providerUnlinked}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after it unlinks a provider.
-     */
-    String providerUnlinkedMessage() default "The login is no longer linked to your account.";
-
-    /**
      * Returns the page for the second step of a login, relative to the context root: it asks for the code when {@link SecurityFacade#isMfaPending()}, and
      * offers the setup of MFA when {@link SecurityFacade#isMfaSetupPending()}. The default, empty, is the {@link #loginPage()}, which then does that itself.
      * <p>
@@ -1034,47 +784,6 @@ public @interface SecurityConfig {
     String mfaRateLimit() default "5/PT15M";
 
     /**
-     * Returns the message which the {@code security} bean shows when a code is refused, unless a rate limit refuses it, see {@link #tooManyAttemptsMessage()}.
-     * The default is {@code The code is wrong or expired.}
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.mfaFailed}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when a code is refused.
-     */
-    String mfaFailedMessage() default "The code is wrong or expired.";
-
-    /**
-     * Returns the message which the {@code security} bean shows after {@link SecurityFacade#disableMfa(String)} turned MFA off. The default is
-     * {@code Two-factor authentication is turned off.} When evaluating it fails, the default is shown, and a warning is logged the first time.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.mfaDisabled}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows after MFA is turned off.
-     */
-    String mfaDisabledMessage() default "Two-factor authentication is turned off.";
-
-    /**
-     * Returns the message which the {@code security} bean shows when a login by password, magic link or provider fails only because the user must have MFA, has
-     * none, and may not set it up at login, see {@link SecurityUser#isMfaSetupAllowedAtLogin()}. The default is
-     * {@code You cannot log in this way. Use your other way to log in, such as a passkey.} It shows only when the password, magic link or login by a provider
-     * is valid, so it tells nothing to a caller who does not know the password. Name the check of the application in it. With {@link #magicLinkAutoLogin()},
-     * the bean shows no message when the link is opened: let the page show a hint when {@link SecurityFacade#isMfaSetupRefused()}. Neither does it after
-     * {@link SecurityFacade#resetPassword(String, String)} or {@link SecurityFacade#verifyEmail(String)}: the login page then shows only that the password is
-     * reset or the email is verified.
-     * <p>
-     * For example, in Faces name a resource bundle of {@code faces-config.xml}: {@code #{i18n.mfaSetupRefused}}.
-     * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
-     *
-     * @return The message which the {@code security} bean shows when the user may not set up MFA at login.
-     */
-    String mfaSetupRefusedMessage() default "You cannot log in this way. Use your other way to log in, such as a passkey.";
-
-    /**
      * Returns the key which encrypts the TOTP (time-based one-time password) secrets of MFA before the {@link SecurityUserStore} gets them: 32 random bytes as
      * Base64, e.g. of {@code openssl rand -base64 32}. MFA needs it: without it, the default, setting up MFA and checking a code of an authenticator app throw
      * an {@link IllegalStateException}. Keep it out of the database and the source code, e.g. by <code>${config:totp.key}</code> or a bean. With another key,
@@ -1098,5 +807,12 @@ public @interface SecurityConfig {
      * @return The name of the application which an authenticator app shows with its codes.
      */
     String totpIssuer() default "";
+
+    /**
+     * Returns the messages which tell the user how an action ended. The default is {@link SecurityMessages} with its own defaults; set only those which differ.
+     *
+     * @return The messages which tell the user how an action ended.
+     */
+    SecurityMessages messages() default @SecurityMessages;
 
 }

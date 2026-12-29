@@ -12,13 +12,15 @@
  */
 package org.omnifaces.security.internal;
 
+import static java.util.stream.Collectors.joining;
+
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 
 import org.omnifaces.security.SecurityAuthenticator;
-import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityMessage;
+import org.omnifaces.security.SecurityMessages;
 import org.omnifaces.security.SecurityProviderStatus;
 
 /**
@@ -26,9 +28,9 @@ import org.omnifaces.security.SecurityProviderStatus;
  * REST endpoints never ask, and an expression can depend on the user whom the action changed. Without a current request, nothing is kept.
  *
  * @param error Whether the action failed.
- * @param text Evaluates the text.
+ * @param texts The attributes of {@link SecurityMessages} which make up the text.
  */
-public record ActionMessage(boolean error, Function<SecuritySettings, String> text) {
+public record ActionMessage(boolean error, List<Function<SecurityMessages, String>> texts) {
 
     private static final String KEY = ActionMessage.class.getName();
     private static final String SEPARATOR = " ";
@@ -43,40 +45,40 @@ public record ActionMessage(boolean error, Function<SecuritySettings, String> te
     /**
      * Keeps the given message of an action which succeeded.
      *
-     * @param text Evaluates the text.
+     * @param text The attribute of the text.
      */
-    public static void keepSuccess(Function<SecuritySettings, String> text) {
-        keep(false, text);
+    public static void keepSuccess(Function<SecurityMessages, String> text) {
+        keep(false, List.of(text));
     }
 
     /**
      * Keeps the given message of an action which failed.
      *
-     * @param text Evaluates the text.
+     * @param text The attribute of the text.
      */
-    public static void keepError(Function<SecuritySettings, String> text) {
-        keep(true, text);
+    public static void keepError(Function<SecurityMessages, String> text) {
+        keep(true, List.of(text));
     }
 
     /**
-     * Keeps the given message of an action which failed, or the {@link SecurityConfig#tooManyAttemptsMessage()} when a rate limit refused an attempt in the
-     * current request.
+     * Keeps the given message of an action which failed, or the {@link SecurityMessages#tooManyAttempts()} when a rate limit refused an attempt in the current
+     * request.
      *
-     * @param text Evaluates the text.
+     * @param text The attribute of the text.
      */
-    public static void keepFailure(Function<SecuritySettings, String> text) {
-        keepError(isRateLimited() ? SecuritySettings::getTooManyAttemptsMessage : text);
+    public static void keepFailure(Function<SecurityMessages, String> text) {
+        keepError(isRateLimited() ? SecurityMessages::tooManyAttempts : text);
     }
 
     /**
      * Keeps the message of an action which succeeded or failed.
      *
      * @param succeeded Whether the action succeeded.
-     * @param success Evaluates the text for {@link #keepSuccess(Function)}.
-     * @param failure Evaluates the text for {@link #keepFailure(Function)}.
+     * @param success The attribute of the text for {@link #keepSuccess(Function)}.
+     * @param failure The attribute of the text for {@link #keepFailure(Function)}.
      * @return Whether the action succeeded.
      */
-    public static boolean keep(boolean succeeded, Function<SecuritySettings, String> success, Function<SecuritySettings, String> failure) {
+    public static boolean keep(boolean succeeded, Function<SecurityMessages, String> success, Function<SecurityMessages, String> failure) {
         if (succeeded) {
             keepSuccess(success);
         }
@@ -92,15 +94,15 @@ public record ActionMessage(boolean error, Function<SecuritySettings, String> te
      * the link is used or expired.
      *
      * @param succeeded Whether the action succeeded.
-     * @param success Evaluates the text for {@link #keepSuccess(Function)}.
+     * @param success The attribute of the text for {@link #keepSuccess(Function)}.
      * @return Whether the action succeeded.
      */
-    public static boolean keepOfLink(boolean succeeded, Function<SecuritySettings, String> success) {
+    public static boolean keepOfLink(boolean succeeded, Function<SecurityMessages, String> success) {
         if (succeeded) {
             keepSuccess(success);
         }
         else if (isRateLimited()) {
-            keepError(SecuritySettings::getTooManyAttemptsMessage);
+            keepError(SecurityMessages::tooManyAttempts);
         }
 
         return succeeded;
@@ -112,7 +114,7 @@ public record ActionMessage(boolean error, Function<SecuritySettings, String> te
      * @param status The status.
      */
     public static void keep(SecurityProviderStatus status) {
-        keep(isError(status), settings -> String.join(SEPARATOR, textsOf(status, settings)));
+        keep(isError(status), textsOf(status));
     }
 
     /**
@@ -124,7 +126,11 @@ public record ActionMessage(boolean error, Function<SecuritySettings, String> te
     public static Optional<SecurityMessage> find() {
         var request = CurrentExchange.request();
         return Optional.ofNullable((ActionMessage) request.getAttribute(KEY))
-            .map(message -> new SecurityMessage(message.text.apply(SecuritySettings.of(request.getServletContext())), message.error));
+            .map(message -> new SecurityMessage(message.evaluate(SecuritySettings.of(request.getServletContext())), message.error));
+    }
+
+    private String evaluate(SecuritySettings settings) {
+        return texts.stream().map(settings::getMessage).collect(joining(SEPARATOR));
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------
@@ -137,23 +143,23 @@ public record ActionMessage(boolean error, Function<SecuritySettings, String> te
     }
 
     /**
-     * Returns the texts which tell the given status.
+     * Returns the attributes of {@link SecurityMessages} whose texts tell the given status.
      */
-    static List<String> textsOf(SecurityProviderStatus status, SecuritySettings settings) {
+    static List<Function<SecurityMessages, String>> textsOf(SecurityProviderStatus status) {
         return switch (status) {
-            case LOGIN_FAILED -> List.of(settings.getLoginFailedMessage());
-            case RATE_LIMITED -> List.of(settings.getTooManyAttemptsMessage());
-            case NOT_LINKED -> List.of(settings.getProviderNotLinkedMessage());
-            case EMAIL_NOT_VERIFIED -> List.of(settings.getProviderNotLinkedMessage(), settings.getEmailNotVerifiedMessage());
-            case EMAIL_VERIFICATION_SENT -> List.of(settings.getProviderNotLinkedMessage(), settings.getEmailVerificationSentMessage());
-            case MFA_SETUP_REFUSED -> List.of(settings.getMfaSetupRefusedMessage());
-            case LINKED -> List.of(settings.getProviderLinkedMessage());
-            case LINK_FAILED -> List.of(settings.getProviderLinkFailedMessage());
+            case LOGIN_FAILED -> List.of(SecurityMessages::loginFailed);
+            case RATE_LIMITED -> List.of(SecurityMessages::tooManyAttempts);
+            case NOT_LINKED -> List.of(SecurityMessages::providerNotLinked);
+            case EMAIL_NOT_VERIFIED -> List.of(SecurityMessages::providerNotLinked, SecurityMessages::emailNotVerified);
+            case EMAIL_VERIFICATION_SENT -> List.of(SecurityMessages::providerNotLinked, SecurityMessages::emailVerificationSent);
+            case MFA_SETUP_REFUSED -> List.of(SecurityMessages::mfaSetupRefused);
+            case LINKED -> List.of(SecurityMessages::providerLinked);
+            case LINK_FAILED -> List.of(SecurityMessages::providerLinkFailed);
         };
     }
 
-    private static void keep(boolean error, Function<SecuritySettings, String> text) {
-        CurrentExchange.findRequest().ifPresent(request -> request.setAttribute(KEY, new ActionMessage(error, text)));
+    private static void keep(boolean error, List<Function<SecurityMessages, String>> texts) {
+        CurrentExchange.findRequest().ifPresent(request -> request.setAttribute(KEY, new ActionMessage(error, texts)));
     }
 
     private static boolean isRateLimited() {

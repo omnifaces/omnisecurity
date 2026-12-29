@@ -185,8 +185,8 @@ When your application verifies the email by itself before it stores the user, or
 The OmniSecurity-provided `#{security}` managed bean does the login, the logout and the current user.
 After login, it returns to the restricted page which triggered the login, else to the `@SecurityConfig(landingPage)`.
 A failed login shows the login failed message as a global `FacesMessage`.
-Every message which the `#{security}` managed bean shows is a setting of `@SecurityConfig`, e.g. `@SecurityConfig(loginFailedMessage)`.
-You can localize them using e.g. `@SecurityConfig(loginFailedMessage = "#{i18n.loginFailed}")`.
+Every message which the `#{security}` managed bean shows is a setting of [`@SecurityMessages`](src/main/java/org/omnifaces/security/SecurityMessages.java), e.g. `@SecurityMessages(loginFailed)`.
+You can localize them using e.g. `@SecurityConfig(messages = @SecurityMessages(loginFailed = "#{i18n.loginFailed}"))`.
 `yourLoginBacking` is a `@Named @RequestScoped` bean of your application with `email` and `password` properties; later examples add `rememberMe` and `code`.
 For brevity, the Faces examples show all messages by one `<h:messages>`.
 Next to `h` and `f`, they use the namespaces `c` for `jakarta.tags.core`, `ui` for `jakarta.faces.facelets`, and `o` for `omnifaces` of [OmniFaces](https://omnifaces.org).
@@ -261,7 +261,7 @@ public class LoginServlet extends HttpServlet {
 `getLastMessage()` returns the message which the `#{security}` managed bean would show on a Faces page: why the login failed, or how another action ended.
 It is empty when there is nothing to tell, such as on the first visit, so the JSP can always show it by `<c:out value="${message.text}" />`.
 `isError()` of the message tells whether the action failed, e.g. for its color.
-The texts are the same settings of `@SecurityConfig`, e.g. `@SecurityConfig(loginFailedMessage)`.
+The texts are the same settings of [`@SecurityMessages`](src/main/java/org/omnifaces/security/SecurityMessages.java), e.g. `@SecurityMessages(loginFailed)`.
 To localize them without Faces, let the expression name a CDI bean of your application, e.g. `#{yourMessages.loginFailed}`: a resource bundle of `faces-config.xml` only works within a Faces request.
 The message belongs to the current request, so when you redirect, keep its text in the session to show it on the next page.
 
@@ -378,7 +378,7 @@ It counts as a password login for the [rate limits](#rate-limits).
 <details open>
 <summary><b>Faces</b></summary>
 
-`changePassword` of the `#{security}` managed bean shows `@SecurityConfig(passwordChangedMessage)`, or `@SecurityConfig(wrongPasswordMessage)` when the current password is wrong, or `@SecurityConfig(tooManyAttemptsMessage)` when there are too many attempts, see also [Rate limits](#rate-limits).
+`changePassword` of the `#{security}` managed bean shows `@SecurityMessages(passwordChanged)`, or `@SecurityMessages(wrongPassword)` when the current password is wrong, or `@SecurityMessages(tooManyAttempts)` when there are too many attempts, see also [Rate limits](#rate-limits).
 The form below lets the user type the new password twice, and checks that both are equal by `<o:validateEqual>` of [OmniFaces](https://omnifaces.org).
 
 ```xml
@@ -648,7 +648,7 @@ Jakarta Security offers no `SameSite` for it, so the default of the browser appl
 
 `forgetRememberMe` of the `#{security}` managed bean lets the logged-in user forget all devices, the current one included.
 The user stays logged in.
-It shows `@SecurityConfig(rememberMeForgottenMessage)`, and throws an exception when nobody is logged in.
+It shows `@SecurityMessages(rememberMeForgotten)`, and throws an exception when nobody is logged in.
 
 ```xml
 <h:form>
@@ -778,7 +778,7 @@ When the email is in use already, the lambda is not called, and the owner of the
 The owner then gets in by a new password, also when another person signed up with that email before.
 `signUp` returns `true` in both cases, so show the same message: the page then does not tell whether the email is registered.
 It returns `false` only when a [rate limit](#rate-limits) refuses the sign-up.
-`getLastMessage()` then returns the `@SecurityConfig(tooManyAttemptsMessage)`; it is empty when `signUp` returns `true`, because that text is yours.
+`getLastMessage()` then returns the `@SecurityMessages(tooManyAttempts)`; it is empty when `signUp` returns `true`, because that text is yours.
 
 Mind this:
 
@@ -978,7 +978,7 @@ The user then logs in as usual: the link itself neither logs in nor logs out.
 <summary><b>Faces</b></summary>
 
 This form lets the user ask for a new link.
-It shows `@SecurityConfig(emailVerificationSentMessage)`, whether the email is registered or not, or `@SecurityConfig(tooManyAttemptsMessage)` when there are too many attempts, see also [Rate limits](#rate-limits).
+It shows `@SecurityMessages(emailVerificationSent)`, whether the email is registered or not, or `@SecurityMessages(tooManyAttempts)` when there are too many attempts, see also [Rate limits](#rate-limits).
 
 ```xml
 <h:form>
@@ -992,7 +992,7 @@ It shows `@SecurityConfig(emailVerificationSentMessage)`, whether the email is r
 
 The `@SecurityConfig(emailVerificationPage)` needs to have a button which verifies.
 `getEmailVerificationUser(token)` of the `#{security}` managed bean returns `null` when the link is used or expired.
-On success, `verifyEmail(token)` of the `#{security}` managed bean redirects to the `@SecurityConfig(loginPage)`, or, when the caller is logged in, to the page which needed login, else the `@SecurityConfig(landingPage)`, and shows `@SecurityConfig(emailVerifiedMessage)` there.
+On success, `verifyEmail(token)` of the `#{security}` managed bean redirects to the `@SecurityConfig(loginPage)`, or, when the caller is logged in, to the page which needed login, else the `@SecurityConfig(landingPage)`, and shows `@SecurityMessages(emailVerified)` there.
 The button also updates the `<h:panelGroup>` around the form, so that the page tells when the link was used up in the meantime.
 
 ```xml
@@ -1014,7 +1014,7 @@ The button also updates the `<h:panelGroup>` around the form, so that the page t
 <h:messages id="messages" />
 ```
 
-A login by a user whose email is not verified shows `@SecurityConfig(emailNotVerifiedMessage)` instead of `@SecurityConfig(loginFailedMessage)`.
+A login by a user whose email is not verified shows `@SecurityMessages(emailNotVerified)` instead of `@SecurityMessages(loginFailed)`.
 It does so only when the password matches, so it tells nothing to whoever does not know the password.
 
 </details>
@@ -1153,7 +1153,7 @@ The user then logs in with the new password, which also lets the browser offer t
 <summary><b>Faces</b></summary>
 
 This form sends the link.
-It shows `@SecurityConfig(passwordResetSentMessage)`, whether the email is registered or not, or `@SecurityConfig(tooManyAttemptsMessage)` when there are too many attempts, see also [Rate limits](#rate-limits).
+It shows `@SecurityMessages(passwordResetSent)`, whether the email is registered or not, or `@SecurityMessages(tooManyAttempts)` when there are too many attempts, see also [Rate limits](#rate-limits).
 
 ```xml
 <h:form>
@@ -1167,7 +1167,7 @@ It shows `@SecurityConfig(passwordResetSentMessage)`, whether the email is regis
 
 The page of the link has a form which sets the new password.
 `getPasswordResetUser(token)` of the `#{security}` managed bean returns `null` when the link is used or expired.
-On success, `resetPassword` of the `#{security}` managed bean redirects to the `@SecurityConfig(loginPage)`, or, when another user is logged in, to the page which needed login, else the `@SecurityConfig(landingPage)`, and shows `@SecurityConfig(passwordResetMessage)` there.
+On success, `resetPassword` of the `#{security}` managed bean redirects to the `@SecurityConfig(loginPage)`, or, when another user is logged in, to the page which needed login, else the `@SecurityConfig(landingPage)`, and shows `@SecurityMessages(passwordReset)` there.
 The button also updates the `<h:panelGroup>` around the form, so that the page tells when the link was used up in the meantime.
 
 ```xml
@@ -1408,7 +1408,7 @@ The button also updates the `<h:panelGroup>` around the form, so that the page t
 ```
 
 After the change, the user goes to the `@SecurityConfig(landingPage)`.
-Configure the messages by `@SecurityConfig(emailChangeSentMessage)`, `emailChangedMessage`, `emailChangeFailedMessage` and `emailChangeTooSoonMessage`.
+Configure the messages by `@SecurityMessages(emailChangeSent)`, `emailChanged`, `emailChangeFailed` and `emailChangeTooSoon`.
 
 </details>
 
@@ -1501,7 +1501,7 @@ So tell the user in the mail and on the page whom to contact, and let an adminis
 <h:messages id="messages" />
 ```
 
-After the undo, the user goes to the `@SecurityConfig(loginPage)`, with the `@SecurityConfig(emailChangeUndoneMessage)`.
+After the undo, the user goes to the `@SecurityConfig(loginPage)`, with the `@SecurityMessages(emailChangeUndone)`.
 
 </details>
 
@@ -1544,7 +1544,7 @@ A link which is used or expired leaves an existing login alone, unless it is use
 <summary><b>Faces</b></summary>
 
 This form sends the link.
-It shows `@SecurityConfig(magicLinkSentMessage)`, whether the email is registered or not, or `@SecurityConfig(tooManyAttemptsMessage)` when there are too many attempts, see also [Rate limits](#rate-limits).
+It shows `@SecurityMessages(magicLinkSent)`, whether the email is registered or not, or `@SecurityMessages(tooManyAttempts)` when there are too many attempts, see also [Rate limits](#rate-limits).
 `yourLoginBacking` validates the email itself, e.g. by `@NotBlank @Email` on its `email` property.
 A message about its format tells nothing about whether the email is registered.
 
@@ -1703,7 +1703,7 @@ The page of the link still renders when the login fails, so let it tell why:
 | The user must verify the email to [set up MFA](#require-mfa) | `#{security.emailNotVerified}` | `isEmailNotVerified()` |
 
 In the last two cases, the link is used up as well, so check them first.
-Without Faces, `getLastMessage()` returns the message for the reason, which is the `@SecurityConfig(loginFailedMessage)` for a link which is used or expired.
+Without Faces, `getLastMessage()` returns the message for the reason, which is the `@SecurityMessages(loginFailed)` for a link which is used or expired.
 
 ### Login by a provider
 
@@ -1791,7 +1791,7 @@ Show the provider and the email on that page, because on a shared computer it ma
 <summary><b>Faces</b></summary>
 
 The login page shows by itself why a login by a provider failed, in `<h:messages>`.
-When the login is linked to no user, it shows `@SecurityConfig(providerNotLinkedMessage)`.
+When the login is linked to no user, it shows `@SecurityMessages(providerNotLinked)`.
 
 ```xml
 <c:if test="#{empty security.providerLink}">
@@ -1950,8 +1950,8 @@ A session which is logged in already stays logged in; to log out every other ses
 <h:messages id="messages" />
 ```
 
-After linking, the page shows `@SecurityConfig(providerLinkedMessage)`, or `@SecurityConfig(providerLinkFailedMessage)` when it failed.
-After unlinking, it shows `@SecurityConfig(providerUnlinkedMessage)`.
+After linking, the page shows `@SecurityMessages(providerLinked)`, or `@SecurityMessages(providerLinkFailed)` when it failed.
+After unlinking, it shows `@SecurityMessages(providerUnlinked)`.
 
 </details>
 
@@ -2134,7 +2134,7 @@ Each response with the `uri`, the `secret` or the recovery codes gets `Cache-Con
 <summary><b>Faces</b></summary>
 
 Do not draw the QR code by `<p:barcode type="qr">` of PrimeFaces: it keeps the `uri` in the session until the session ends.
-Turning MFA off shows `@SecurityConfig(mfaDisabledMessage)`.
+Turning MFA off shows `@SecurityMessages(mfaDisabled)`.
 
 ```xml
 <h:panelGroup id="mfa" layout="block">
@@ -2306,7 +2306,7 @@ Whoever knows the password can keep the user out by using up the limit; a passwo
 <summary><b>Faces</b></summary>
 
 Let the page ask for the code when `#{security.mfaPending}`.
-A refused code shows `@SecurityConfig(mfaFailedMessage)`, or `@SecurityConfig(tooManyAttemptsMessage)` when there are too many attempts.
+A refused code shows `@SecurityMessages(mfaFailed)`, or `@SecurityMessages(tooManyAttempts)` when there are too many attempts.
 
 ```xml
 <c:if test="#{security.mfaPending}">
@@ -2438,7 +2438,7 @@ public boolean isMfaRequired() {
 ```
 
 A user who must have MFA, but has none, sets it up during the next login, after the password, the link or the provider.
-That login fails with `@SecurityConfig(emailNotVerifiedMessage)` when the email is not verified.
+That login fails with `@SecurityMessages(emailNotVerified)` when the email is not verified.
 It cannot be finished when a part of 1 to 4 of [MFA](#mfa) is missing.
 
 Let the page of `@SecurityConfig(mfaPage)` show the setup when `#{security.mfaSetupPending}`, and finish it by `#{security.enableMfa(code)}`, without password.
@@ -2582,7 +2582,7 @@ This is what a login by password, link or provider then does for a user who must
 | no app, but a passkey | `false` | fails, with a hint to use the passkey |
 
 The hint shows only when the password, magic link or login by a provider is valid, so it tells nothing to whoever does not know the password.
-`login` and `loginByMagicLink` of the `#{security}` managed bean show `@SecurityConfig(mfaSetupRefusedMessage)`, by default "You cannot log in this way. Use your other way to log in, such as a passkey."
+`login` and `loginByMagicLink` of the `#{security}` managed bean show `@SecurityMessages(mfaSetupRefused)`, by default "You cannot log in this way. Use your other way to log in, such as a passkey."
 Without Faces, `login` and `loginByMagicLink` return `SEND_FAILURE`, `isMfaSetupRefused()` of `SecurityAuthenticator` then returns `true`, and `getLastMessage()` returns the same message.
 After a login by a provider, a Faces page shows the same message, and without Faces, `consumeProviderStatus()` returns `MFA_SETUP_REFUSED`.
 With `@SecurityConfig(magicLinkAutoLogin = "true")`, the page of the link must show the hint itself, see also [Magic link](#magic-link).
@@ -2624,7 +2624,7 @@ A `+tag` in the local part of an email does not count, so that `john+shop@exampl
 A limit per email counts by the email as given, and also by the email of the user which your `SecurityUserStore` implementation finds, so that every spelling which finds one user counts together, also when its database ignores accents.
 A refusal by the latter looks like a wrong password, and for a link nothing is sent, so that it tells nothing about whether an email is registered either.
 
-When a limit refuses an attempt, the `#{security}` managed bean shows `@SecurityConfig(tooManyAttemptsMessage)`.
+When a limit refuses an attempt, the `#{security}` managed bean shows `@SecurityMessages(tooManyAttempts)`.
 Without Faces, `login` and `loginByCode` return `SEND_FAILURE` as for a wrong password or code, `changePassword` and `disableMfa` return `false`, `enableMfa` and `replaceRecoveryCodes` return an empty list, and `signUp` and the `send...` methods return `false`.
 The methods which use a link then fail as for a used or expired link, but the link stays usable: `loginByMagicLink` returns `SEND_FAILURE`, and `verifyEmail`, `resetPassword`, `changeEmail` and `undoEmailChange` return `false`.
 `isRateLimited()` of `SecurityAuthenticator` then returns `true`, e.g. to answer a REST client with status 429, and `getLastMessage()` returns the same message.
