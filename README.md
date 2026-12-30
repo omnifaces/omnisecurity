@@ -599,6 +599,10 @@ OmniSecurity then sets a cookie with a random token, and stores the hash of the 
 When the session expired, the cookie logs in again.
 Each such login replaces the token by a new one.
 
+When the user leaves a page with a `@ViewScoped` bean of [OmniFaces](https://omnifaces.org), the request which destroys that bean does not log in by the cookie, because the browser may close before it stores the new token.
+This needs OmniFaces 5.5.5, 4.7.15 or 3.14.26, or newer.
+When the application saves the view state at the client, or the browser is an old one without `fetch` with `keepalive`, it needs 5.5.9, 4.7.20 or 3.14.30, or newer.
+
 The old token logs in for one more minute, for requests which were sent with it at the same time.
 When it is used after that, it is taken as stolen, and all remember me tokens of the user are deleted.
 That also happens when the response with the new token did not reach the browser, e.g. because the user navigated away: the user then logs in again by password.

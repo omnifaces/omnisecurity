@@ -18,6 +18,7 @@ import static java.util.logging.Level.WARNING;
 import java.io.Serializable;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.logging.Logger;
@@ -43,8 +44,8 @@ import org.omnifaces.security.SecurityUserStore;
  * reason does not apply to a user whom the application itself verified. A request which is excluded by {@link SecurityConfig#refreshLoginExcludedPaths()} takes
  * over the outcome of the last time, when that is at most {@link #CHECK_MAX_AGE} ago, because one page asks for many of them. It never registers the session
  * with the container, so that the groups come from the user and not from the memory of the container, and a refresh never makes the container change the
- * session ID of requests which are underway. It runs before {@code RememberMe}, so that a request of a logged-in session does not use the remember me cookie. A
- * logout ends the login of the session.
+ * session ID of requests which are underway. It runs before {@code RememberMe}, so that a request of a logged-in session does not use the remember me cookie,
+ * nor does one which {@link #isUnload(HttpServletRequest)}. A logout ends the login of the session.
  */
 @Interceptor
 @SessionLogin
@@ -68,6 +69,9 @@ class SessionLoginInterceptor implements Serializable {
     private static final Duration CHECK_KEPT_AGE = CHECK_MAX_AGE.dividedBy(2);
     private static final String STAMP_FORMAT = "%s\n%s";
     private static final String NONE = "";
+    private static final String UNLOAD_HEADER = "OmniFaces-Event";
+    private static final String UNLOAD = "unload";
+    private static final String UNLOAD_PARAMETER = "omnifaces.event=" + UNLOAD;
     static final String CALLER_UNIQUE_ID_HINT = "SecurityUserStore#findByCallerUniqueId must find the user by what SecurityUser#getCallerUniqueId returns.";
     private static final String USER_NOT_FOUND = "No user by caller unique ID %s after login, so the login is not kept in the session. "
         + CALLER_UNIQUE_ID_HINT;
@@ -154,6 +158,10 @@ class SessionLoginInterceptor implements Serializable {
                     markBySession(request);
                     return context.notifyContainerAboutLogin(new CallerPrincipal(login.callerUniqueId()), groups);
                 }
+            }
+
+            if (context.getAuthParameters().getCredential() == null && isUnload(request)) {
+                return context.isProtected() ? context.responseUnauthorized() : context.doNothing();
             }
         }
 
@@ -342,6 +350,20 @@ class SessionLoginInterceptor implements Serializable {
         return RememberMeStore.takeSessionEnd(request)
             .filter(end -> !SecuritySettings.of(request.getServletContext()).isRememberMeSliding())
             .orElse(null);
+    }
+
+    /**
+     * Returns whether OmniFaces sent the given request to destroy the view scope of a page which the user leaves. Without session there is nothing to destroy,
+     * and the browser may close before it stores the cookie of a rotated remember me token: the next use of the old token would then revoke all of the user.
+     * The header is absent when the view state is too long for one, e.g. when it is saved at the client.
+     */
+    private static boolean isUnload(HttpServletRequest request) {
+        if (UNLOAD.equals(request.getHeader(UNLOAD_HEADER))) {
+            return true;
+        }
+
+        var query = request.getQueryString();
+        return query != null && List.of(query.split("&")).contains(UNLOAD_PARAMETER);
     }
 
     private static boolean isExcluded(HttpServletRequest request, SecuritySettings settings) {

@@ -57,6 +57,7 @@ public class RememberMeIT extends OmniSecurityIT {
     private static final String WHOAMI = "user/whoami";
     private static final String ALICE_IN_ROLE = ALICE + " true";
     private static final String TOKENS = "tokens";
+    private static final String UNLOAD = "?omnifaces.event=unload";
     private static final String DEVICES_PAGE = "devices.xhtml";
     private static final long MAX_AGE_TOLERANCE_SECONDS = 60;
     private static final String PAST_GRACE = "PT1H";
@@ -234,6 +235,22 @@ public class RememberMeIT extends OmniSecurityIT {
         responses.forEach(response -> assertEquals(ALICE_IN_ROLE, response.body()));
         assertEquals(1, responses.stream().filter(response -> setsCookie(response, REMEMBER_ME_COOKIE)).count());
         assertEquals(tokens + 1, tokens());
+    }
+
+    @Test
+    void unloadOfOmniFacesViewLogsInBySessionButNotByCookie() {
+        login(true);
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI + UNLOAD).body());
+        var token = cookies().get(REMEMBER_ME_COOKIE);
+        expireSession();
+        var restricted = post(WHOAMI + UNLOAD, Map.of());
+        assertEquals(401, restricted.statusCode());
+        assertNoRememberMeCookie(restricted);
+        assertNoRememberMeCookie(get(TOKENS + UNLOAD));
+        assertNoRememberMeCookie(get(TOKENS, "OmniFaces-Event", "unload"));
+        assertEquals(token, cookies().get(REMEMBER_ME_COOKIE));
+        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+        assertNotEquals(token, cookies().get(REMEMBER_ME_COOKIE));
     }
 
     @Test
