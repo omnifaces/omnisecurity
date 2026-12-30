@@ -243,8 +243,9 @@ public class SecurityAuthenticator {
     }
 
     /**
-     * Logs out, and invalidates the session. It also deletes the remember me token of a login in the same request, so its cookie no longer logs in. When
-     * another request replaced the token of the cookie already, a thief may have the new one, so it then deletes all remember me tokens of the user.
+     * Logs out, and invalidates the session. It also deletes the remember me token of the request: the one of its cookie, and the one of a login in the same
+     * request, so neither logs in any more. When another request replaced the token of the cookie already, a thief may have the new one, so it then deletes all
+     * remember me tokens of the user.
      *
      * @throws IllegalStateException When the current thread handles no request.
      */

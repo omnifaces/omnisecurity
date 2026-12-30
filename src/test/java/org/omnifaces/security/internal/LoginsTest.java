@@ -59,6 +59,14 @@ class LoginsTest {
     void setUp() {
         Stubs.inject(logins, "securityContext", stub(SecurityContext.class, (method, args) -> reported));
         Stubs.inject(logins, "mfa", new Mfa());
+        Stubs.inject(logins, "rememberMeStore", new RememberMeStore() {
+
+            @Override
+            void removeOwnLoginTokens() {
+                // There are none.
+            }
+
+        });
     }
 
     @Test

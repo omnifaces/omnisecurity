@@ -69,28 +69,25 @@ class SessionsTest {
     }
 
     @Test
-    void logoutWhoseSessionIsGoneMeanwhileIsRepeatedWithoutSession() {
-        assertDoesNotThrow(() -> Sessions.logout(requestWhichFailsOnce(true)));
-        assertEquals(List.of("logout", "logout"), calls);
-    }
-
-    @Test
-    void wrappedFailureOfLogoutWhoseSessionIsGoneMeanwhileIsAcceptedToo() {
-        var session = new AtomicReference<>(stub(HttpSession.class));
+    void logoutInvalidatesSessionFirst() {
+        var session = stub(HttpSession.class, (method, args) -> calls.add(method));
         var request = stub(HttpServletRequest.class, (method, args) -> {
-            if ("logout".equals(method) && session.getAndSet(null) != null) {
-                throw new RuntimeException(new IllegalStateException(method));
+            if ("logout".equals(method)) {
+                calls.add(method);
             }
 
-            return session.get();
+            return "getSession".equals(method) ? session : null;
         });
         assertDoesNotThrow(() -> Sessions.logout(request));
+        assertEquals(List.of("invalidate", "logout"), calls);
     }
 
     @Test
-    void failedLogoutOfSessionWhichIsStillThereFails() {
-        assertThrows(IllegalStateException.class, () -> Sessions.logout(requestWhichFailsOnce(false)));
-        assertEquals(List.of("logout"), calls);
+    void logoutWhoseSessionIsInvalidatedByParallelRequestSucceeds() {
+        var request = request(stub(HttpSession.class, (method, args) -> {
+            throw new IllegalStateException(method);
+        }));
+        assertDoesNotThrow(() -> Sessions.logout(request));
     }
 
     @Test
@@ -279,7 +276,7 @@ class SessionsTest {
         Sessions.rememberEpoch(request);
         refused.set(true);
         assertDoesNotThrow(() -> Sessions.logout(request));
-        assertEquals(List.of("logout", "invalidate", "logout"), calls);
+        assertEquals(List.of("invalidate", "logout"), calls);
     }
 
     @Test

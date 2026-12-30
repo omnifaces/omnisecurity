@@ -119,7 +119,7 @@ public class Logins {
     }
 
     /**
-     * Logs out, invalidates the session, and deletes the remember me token of a login in the same request.
+     * Logs out, invalidates the session, and deletes the remember me token of the request, before it invokes {@link HttpServletRequest#logout()}.
      *
      * @throws IllegalStateException When the current thread handles no request.
      */
@@ -127,15 +127,12 @@ public class Logins {
         var request = CurrentExchange.request();
 
         try {
-            Sessions.logout(request);
+            SessionLoginInterceptor.dropPagesWhenLoggedIn(request, CurrentExchange.response());
+            rememberMeStore.removeOwnLoginTokens();
         }
-        catch (ServletException e) {
-            throw new IllegalStateException(e);
+        finally {
+            endSession(request); // Last: a parallel request without this login would rotate the remember me token.
         }
-
-        Sessions.invalidateIfAny(request);
-
-        rememberMeStore.removeGeneratedLoginToken();
     }
 
     /**
@@ -218,6 +215,15 @@ public class Logins {
      */
     public static void redirect(String url) throws IOException {
         Redirects.redirect(CurrentExchange.request(), CurrentExchange.response(), url);
+    }
+
+    private static void endSession(HttpServletRequest request) {
+        try {
+            Sessions.logout(request);
+        }
+        catch (ServletException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
 }

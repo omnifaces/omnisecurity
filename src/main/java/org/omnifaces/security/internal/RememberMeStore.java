@@ -150,7 +150,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
      * which logs in with remember me and logs out again carries none. The cookie which its response sets then holds a deleted token: {@code RememberMe} removes
      * that cookie on its next use.
      */
-    public void removeGeneratedLoginToken() {
+    private void removeGeneratedLoginToken() {
         if (request.getAttribute(GENERATED_KEY) instanceof String generated) {
             request.removeAttribute(GENERATED_KEY);
             tokenStores.find().ifPresent(tokenStore -> tokenStore.delete(generated));
@@ -164,7 +164,26 @@ public class RememberMeStore implements RememberMeIdentityStore {
      */
     @Override
     public void removeLoginToken(String token) {
-        tokenStores.find().ifPresent(tokenStore -> end(tokenStore, Tokens.hash(token)));
+        removeLoginTokenByHash(Tokens.hash(token));
+    }
+
+    /**
+     * Deletes the token of the cookie of the current request, if any, and the token which it generated, if any, as {@link #removeLoginToken(String)} does. The
+     * cookie then holds a deleted token: {@code RememberMe} removes it on logout or on its next use.
+     */
+    void removeOwnLoginTokens() {
+        var hash = cookieHash();
+
+        if (hash == null) {
+            removeGeneratedLoginToken();
+        }
+        else {
+            removeLoginTokenByHash(hash);
+        }
+    }
+
+    private void removeLoginTokenByHash(String hash) {
+        tokenStores.find().ifPresent(tokenStore -> end(tokenStore, hash));
         removeGeneratedLoginToken();
     }
 

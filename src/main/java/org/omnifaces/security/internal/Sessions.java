@@ -227,30 +227,15 @@ public final class Sessions {
     }
 
     /**
-     * Logs out the caller of the given request by {@link HttpServletRequest#logout()}. Open Liberty also invalidates the session in there, and Payara changes
-     * its ID, and they stop halfway when a parallel request invalidated it first: without session, they log out entirely. A session which the server refuses to
-     * the request is invalidated first.
+     * Invalidates the session of the given request, if any, also when the server refuses it to the request, and logs out its caller by
+     * {@link HttpServletRequest#logout()}. In this order: servers use the session in there, and stop halfway when a parallel request invalidates it meanwhile.
      *
      * @param request The request.
      * @throws ServletException When the logout fails.
-     * @throws RuntimeException When the logout fails while there is a session.
      */
     static void logout(HttpServletRequest request) throws ServletException {
-        try {
-            request.logout();
-        }
-        catch (RuntimeException e) { // Payara wraps the IllegalStateException.
-            var found = lookUp(request);
-
-            if (found.refused()) {
-                invalidateIfAny(request, found);
-            }
-            else {
-                requireGone(found, e);
-            }
-
-            request.logout();
-        }
+        invalidateIfAny(request);
+        request.logout();
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

@@ -32,6 +32,7 @@ import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.security.enterprise.CallerPrincipal;
 import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageContext;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityUser;
@@ -137,7 +138,7 @@ class SessionLoginInterceptor implements Serializable {
             var context = contextOf(invocation);
 
             try {
-                dropPagesWhenLoggedIn(context);
+                dropPagesWhenLoggedIn(context.getRequest(), context.getResponse());
                 return invocation.proceed();
             }
             finally {
@@ -329,6 +330,15 @@ class SessionLoginInterceptor implements Serializable {
     }
 
     /**
+     * Lets the browser drop its private pages when the session of the given request is logged in, on logout, see {@link Caching#dropPages}.
+     */
+    static void dropPagesWhenLoggedIn(HttpServletRequest request, HttpServletResponse response) {
+        if (find(request) != null && SecuritySettings.of(request.getServletContext()).isPreventPrivatePageCaching()) {
+            Caching.dropPages(request, response);
+        }
+    }
+
+    /**
      * Forgets the login of the session of the given request, on logout.
      */
     private static void forget(HttpServletRequest request) {
@@ -353,14 +363,6 @@ class SessionLoginInterceptor implements Serializable {
 
         if (settings.isPreventPrivatePageCaching() && !isStaticResource(request, settings)) {
             Caching.forbidPrivate(context.getResponse());
-        }
-    }
-
-    private static void dropPagesWhenLoggedIn(HttpMessageContext context) {
-        var request = context.getRequest();
-
-        if (find(request) != null && SecuritySettings.of(request.getServletContext()).isPreventPrivatePageCaching()) {
-            Caching.dropPages(request, context.getResponse());
         }
     }
 

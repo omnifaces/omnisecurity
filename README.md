@@ -298,6 +298,7 @@ public class LogoutServlet extends HttpServlet {
 A REST endpoint answers by status code and not by redirect.
 So it uses `login` of the injected [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java), which returns the `AuthenticationStatus`.
 Its `logout` logs out without redirect.
+Use it instead of `HttpServletRequest#logout`: it also invalidates the session.
 
 ```java
 @Path("")

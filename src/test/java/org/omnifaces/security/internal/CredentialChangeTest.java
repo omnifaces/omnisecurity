@@ -27,6 +27,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -47,6 +48,7 @@ import jakarta.security.enterprise.identitystore.CredentialValidationResult;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
 import org.junit.jupiter.api.AfterEach;
@@ -142,7 +144,9 @@ class CredentialChangeTest {
             case "getRequestedSessionId", "getPathInfo" -> null;
             case "getServletPath" -> servletPath;
             case "getCookies" -> rememberMeCookie == null ? null : new Cookie[] { rememberMeCookie };
-            case "changeSessionId", "getRemoteUser" -> null;
+            case "changeSessionId", "getRemoteUser", "logout" -> null;
+            case "getContextPath" -> "/app";
+            case "isSecure" -> true;
             case "getAttribute" -> attributes.get(args[0]);
             case "setAttribute" -> attributes.put((String) args[0], args[1]);
             case "removeAttribute" -> attributes.remove(args[0]);
@@ -879,6 +883,51 @@ class CredentialChangeTest {
         tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
         rememberMeStore.removeLoginToken(OWN_TOKEN);
         assertEquals(Set.of(Tokens.hash(TOKEN)), tokens.byHash.keySet());
+    }
+
+    @Test
+    void logoutEndsLoginByItself() throws Exception {
+        useOwnRememberMeCookie();
+        logInSession();
+        tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
+        var cookies = logout();
+        assertEquals(Set.of(Tokens.hash(TOKEN)), tokens.byHash.keySet());
+        assertEquals(List.of("OmniSecurity-Logout"), cookies);
+        assertEquals(Map.of(), sessionAttributes);
+    }
+
+    @Test
+    void sessionStaysLoggedInUntilRememberMeTokenIsDeletedByLogout() throws Exception {
+        useOwnRememberMeCookie();
+        logInSession();
+        var loggedIn = new ArrayList<Boolean>();
+        tokens.beforeDelete = () -> loggedIn.add(loginOfSession() != null);
+        logout();
+        assertEquals(List.of(true), loggedIn);
+        assertEquals(Map.of(), sessionAttributes);
+    }
+
+    @Test
+    void logoutEndsSessionWhenTokenStoreFails() {
+        useOwnRememberMeCookie();
+        logInSession();
+        tokens.beforeDelete = () -> {
+            throw new IllegalStateException();
+        };
+        assertThrows(IllegalStateException.class, this::logout);
+        assertEquals(Map.of(), sessionAttributes);
+    }
+
+    /**
+     * Logs out by a request whose own logout does nothing, and returns the names of the cookies which the response sets.
+     */
+    private List<String> logout() throws Exception {
+        var logins = new Logins();
+        Stubs.inject(logins, "rememberMeStore", rememberMeStore);
+        var cookies = new ArrayList<String>();
+        var response = stub(HttpServletResponse.class, (method, args) -> cookies.add(((Cookie) args[0]).getName()));
+        new CurrentExchange(true).doFilter(request, response, (current, answer) -> logins.logout());
+        return cookies;
     }
 
     @Test
