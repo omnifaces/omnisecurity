@@ -1045,7 +1045,7 @@ class SecuritySettingsTest {
     void emailVerificationLinkStartsWithItsOwnPage() {
         var settings = register(servletContext(), OwnEmailVerificationPage.class.getAnnotation(SecurityConfig.class));
         assertEquals("https://example.com/app/verify.xhtml?token=", settings.getLinkPrefix(LinkKind.EMAIL_VERIFICATION));
-        assertEquals("https://example.com/app/login.xhtml?token=", settings.getLinkPrefix(LinkKind.MAGIC_LINK));
+        assertEquals("https://example.com/app/login?token=", settings.getLinkPrefix(LinkKind.MAGIC_LINK));
     }
 
     @Test
@@ -1314,7 +1314,7 @@ class SecuritySettingsTest {
     @Test
     void tokenParameterNamesTokenInLink() {
         var settings = register(servletContext(), CustomTokenParameter.class.getAnnotation(SecurityConfig.class));
-        assertEquals("https://example.com/app/login.xhtml?code=", settings.getLinkPrefix(LinkKind.MAGIC_LINK));
+        assertEquals("https://example.com/app/login?code=", settings.getLinkPrefix(LinkKind.MAGIC_LINK));
     }
 
     @Test

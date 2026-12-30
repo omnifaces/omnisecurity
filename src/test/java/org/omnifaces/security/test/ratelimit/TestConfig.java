@@ -19,7 +19,7 @@ import org.omnifaces.security.test.OmniSecurityIT;
 import org.omnifaces.security.test.ProviderMock;
 
 @SecurityConfig(
-    baseURL = TestConfig.BASE_URL, clientRateLimit = "#{limits.client}", loginRateLimit = TestConfig.LOGIN_RATE_LIMIT, linkRateLimit = TestConfig.LINK_RATE_LIMIT, totpSecretKey = OmniSecurityIT.TOTP_SECRET_KEY, oauthProviders = @SecurityOAuthProvider(
+    loginPage = "/login.xhtml", baseURL = TestConfig.BASE_URL, clientRateLimit = "#{limits.client}", loginRateLimit = TestConfig.LOGIN_RATE_LIMIT, linkRateLimit = TestConfig.LINK_RATE_LIMIT, totpSecretKey = OmniSecurityIT.TOTP_SECRET_KEY, oauthProviders = @SecurityOAuthProvider(
         type = SecurityOAuthProviderType.CUSTOM, name = "custom", clientId = ProviderMock.CLIENT_ID, clientSecret = ProviderMock.CLIENT_SECRET, authorizationURL = ProviderMock.AUTHORIZATION_URL, tokenURL = ProviderMock.TOKEN_URL, userInfoURL = ProviderMock.USER_INFO_URL
     )
 )

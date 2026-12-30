@@ -66,14 +66,17 @@ public @interface SecurityConfig {
     String beanName() default "security";
 
     /**
-     * Returns the path of the login page, relative to the context root. The default is {@code /login.xhtml}. OmniSecurity redirects to it when a browser
-     * navigates without login to a resource which needs login: by {@code Sec-Fetch-Mode: navigate}, else by {@code Accept: text/html}. Any other such request,
-     * such as a script, a subresource, a Jakarta REST client or {@code curl}, gets status 401 instead. When the navigation was a GET request for a page, so not
-     * for a frame, the {@code security} bean and {@link SecurityAuthenticator#loginAndRedirect} redirect back to it after login; elsewhere,
+     * Returns the path of the login page, relative to the context root. The default is {@code /login}. OmniSecurity redirects to it when a browser navigates
+     * without login to a resource which needs login: by {@code Sec-Fetch-Mode: navigate}, else by {@code Accept: text/html}. Any other such request, such as a
+     * script, a subresource, a Jakarta REST client or {@code curl}, gets status 401 instead. When the navigation was a GET request for a page, so not for a
+     * frame, the {@code security} bean and {@link SecurityAuthenticator#loginAndRedirect} redirect back to it after login; elsewhere,
      * {@link SecurityAuthenticator#consumeContinueURL()} returns it. After the POST of a form of the application, that is the page of the form, by
      * {@code Referer}, without what the user typed there; its URL must also answer a GET request. A Faces ajax request gets a partial response which redirects
      * to the login page, and returns to its page in the same way. {@link HttpServletRequest#authenticate} without login asks for login the same way; when it
      * returns {@code false}, the response is written already, so a Faces action must then call {@code FacesContext#responseComplete()}.
+     * <p>
+     * The default also reaches a Faces page {@code /login.xhtml} when the application has extensionless URLs, by the context parameter
+     * {@code jakarta.faces.AUTOMATIC_EXTENSIONLESS_MAPPING} or by OmniFaces. Else a Faces application must set e.g. {@code /login.xhtml}.
      * <p>
      * It must start with one slash.
      * <p>
@@ -82,7 +85,7 @@ public @interface SecurityConfig {
      *
      * @return The path of the login page.
      */
-    String loginPage() default "/login.xhtml";
+    String loginPage() default "/login";
 
     /**
      * Returns the path to redirect to after login, relative to the context root, when no page which needs login was requested before. The default is {@code /}.

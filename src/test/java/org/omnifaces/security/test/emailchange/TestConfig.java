@@ -16,7 +16,7 @@ import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 @SecurityConfig(
-    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, totpSecretKey = OmniSecurityIT.TOTP_SECRET_KEY, baseURL = TestConfig.BASE_URL, emailChangePage = TestConfig.EMAIL_CHANGE_PAGE, emailChangeUndoPage = TestConfig.EMAIL_CHANGE_UNDO_PAGE, landingPage = TestConfig.LANDING_PAGE
+    loginPage = "/login.xhtml", clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, totpSecretKey = OmniSecurityIT.TOTP_SECRET_KEY, baseURL = TestConfig.BASE_URL, emailChangePage = TestConfig.EMAIL_CHANGE_PAGE, emailChangeUndoPage = TestConfig.EMAIL_CHANGE_UNDO_PAGE, landingPage = TestConfig.LANDING_PAGE
         + "#{security.user.email}"
 )
 public class TestConfig {

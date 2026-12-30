@@ -16,7 +16,7 @@ import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 @SecurityConfig(
-    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, linkRateLimit = OmniSecurityIT.NO_RATE_LIMIT, baseURL = TestConfig.BASE_URL, passwordResetPage = TestConfig.PASSWORD_RESET_PAGE, emailVerificationPage = TestConfig.EMAIL_VERIFICATION_PAGE, landingPage = TestConfig.LANDING_PAGE, passwordResetAutoLogin = "#{linkLogin.passwordReset}", emailVerificationAutoLogin = "#{linkLogin.emailVerification}"
+    loginPage = "/login.xhtml", clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, linkRateLimit = OmniSecurityIT.NO_RATE_LIMIT, baseURL = TestConfig.BASE_URL, passwordResetPage = TestConfig.PASSWORD_RESET_PAGE, emailVerificationPage = TestConfig.EMAIL_VERIFICATION_PAGE, landingPage = TestConfig.LANDING_PAGE, passwordResetAutoLogin = "#{linkLogin.passwordReset}", emailVerificationAutoLogin = "#{linkLogin.emailVerification}"
 )
 public class TestConfig {
 

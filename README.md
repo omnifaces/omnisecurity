@@ -90,6 +90,9 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 Configure OmniSecurity by [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) on one class of your application.
 A second class with it fails the deployment.
 Every attribute has a default, see its javadoc.
+The default `loginPage` is `/login`.
+In a Faces application, that reaches `/login.xhtml` only with extensionless URLs: by the context parameter `jakarta.faces.AUTOMATIC_EXTENSIONLESS_MAPPING`, or by [OmniFaces](https://omnifaces.org).
+Else configure it, as here:
 
 ```java
 @SecurityConfig(
@@ -241,7 +244,7 @@ Without Faces, e.g. in a servlet, inject [`SecurityAuthenticator`](src/main/java
 It finds the current request and response by itself, so you can call it from a filter, a servlet, a Jakarta REST resource, or any code which they call on the request thread.
 It does **not** work in a request listener, an authentication mechanism which the container calls before the filter chain, a `#{...}` value of `@SecurityConfig` which is evaluated before the login of the request, such as `refreshLoginOnUserChange`, or another thread.
 `loginAndRedirect` of `SecurityAuthenticator` redirects after login, as the `#{security}` managed bean does, and returns `false` when the login failed.
-The example servlet below is configured as the login page by `@SecurityConfig(loginPage = "/login")`.
+The example servlet below is at `/login`, the default `@SecurityConfig(loginPage)`.
 
 ```java
 @WebServlet("/login")

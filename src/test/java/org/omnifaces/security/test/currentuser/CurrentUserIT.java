@@ -37,11 +37,21 @@ import org.omnifaces.security.test.nofaces.ChangePasswordServlet;
  */
 public class CurrentUserIT extends OmniSecurityIT {
 
-    private static final String LOGIN = "login.xhtml";
+    private static final String LOGIN = "login";
+    private static final String EXTENSIONLESS_MAPPING = "<context-param><param-name>jakarta.faces.AUTOMATIC_EXTENSIONLESS_MAPPING</param-name>"
+        + "<param-value>true</param-value></context-param>";
 
     @Deployment(testable = false)
     public static WebArchive createDeployment() {
-        return createWebArchiveWithApp(CurrentUserIT.class).addClass(ChangePasswordServlet.class);
+        var archive = createWebArchiveWithApp(CurrentUserIT.class).addClass(ChangePasswordServlet.class);
+        return replaceInWebXml(archive, "<servlet>", EXTENSIONLESS_MAPPING + "<servlet>");
+    }
+
+    @Test
+    void defaultLoginPageIsFacesPageByExtensionlessMapping() {
+        assertEquals("/" + LOGIN, redirectPath(get("user/")));
+        var body = get(LOGIN).body();
+        assertTrue(body.contains("jakarta.faces.ViewState"), body);
     }
 
     @Test

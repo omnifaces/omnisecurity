@@ -379,32 +379,32 @@ class TokenLinksTest {
     @Test
     void magicLinkIsGetOfPageWithToken() {
         withSettings(context -> {
-            assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login.xhtml", "mode=link&token=x", "x")));
-            assertFalse(kindOf(request(context, "POST", "/login.xhtml", "mode=link&token=x", "x")).isPresent());
+            assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login", "mode=link&token=x", "x")));
+            assertFalse(kindOf(request(context, "POST", "/login", "mode=link&token=x", "x")).isPresent());
             assertFalse(kindOf(request(context, "GET", "/other.xhtml", "token=x", "x")).isPresent());
-            assertFalse(kindOf(request(context, "GET", "/login.xhtml", "mode=link", null)).isPresent());
-            assertFalse(kindOf(request(context, "GET", "/login.xhtml", null, null)).isPresent());
+            assertFalse(kindOf(request(context, "GET", "/login", "mode=link", null)).isPresent());
+            assertFalse(kindOf(request(context, "GET", "/login", null, null)).isPresent());
         });
     }
 
     @Test
     void encodedParameterNameIsMagicLink() {
         withSettings(
-            context -> assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login.xhtml", "mode=link&%74oken=x", "x")))
+            context -> assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login", "mode=link&%74oken=x", "x")))
         );
     }
 
     @Test
     void ownParameterNameOpensLink() {
         withSettings(OwnTokenParameter.class, context -> {
-            assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login.xhtml", "code=x", "x")));
-            assertFalse(kindOf(request(context, "GET", "/login.xhtml", "token=x", "x")).isPresent());
+            assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login", "code=x", "x")));
+            assertFalse(kindOf(request(context, "GET", "/login", "token=x", "x")).isPresent());
         });
     }
 
     @Test
     void noMagicLinkWithoutBaseURL() {
-        withSettings(NoBaseURL.class, context -> assertFalse(kindOf(request(context, "GET", "/login.xhtml", "mode=link&token=x", "x")).isPresent()));
+        withSettings(NoBaseURL.class, context -> assertFalse(kindOf(request(context, "GET", "/login", "mode=link&token=x", "x")).isPresent()));
     }
 
     @Test
@@ -438,7 +438,7 @@ class TokenLinksTest {
     void linkOfPageOfAllKindsIsMagicLink() {
         withSettings(
             context -> assertEquals(
-                Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login.xhtml", "token=x", "x"))
+                Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login", "token=x", "x"))
             )
         );
     }
@@ -447,7 +447,7 @@ class TokenLinksTest {
     void emailVerificationLinkIsGetOfItsPageWithToken() {
         withSettings(OwnEmailVerificationPage.class, context -> {
             assertEquals(Optional.of(LinkKind.EMAIL_VERIFICATION), kindOf(request(context, "GET", "/verify.xhtml", "token=x", "x")));
-            assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login.xhtml", "token=x", "x")));
+            assertEquals(Optional.of(LinkKind.MAGIC_LINK), kindOf(request(context, "GET", "/login", "token=x", "x")));
             assertFalse(kindOf(request(context, "POST", "/verify.xhtml", "token=x", "x")).isPresent());
         });
     }
@@ -489,7 +489,7 @@ class TokenLinksTest {
 
         withSettings(context -> {
             try {
-                assertFalse(LinkOpener.open(request(context, "GET", "/login.xhtml", "mode=link&token=x", "x"), response));
+                assertFalse(LinkOpener.open(request(context, "GET", "/login", "mode=link&token=x", "x"), response));
             }
             catch (IOException e) {
                 throw new UncheckedIOException(e);
@@ -681,7 +681,7 @@ class TokenLinksTest {
     private static final class OwnTokenParameter {
     }
 
-    @SecurityConfig(baseURL = "https://example.com/app", magicLinkPage = "/login.xhtml?mode=link")
+    @SecurityConfig(baseURL = "https://example.com/app", magicLinkPage = "/login?mode=link")
     private static final class PageWithQuery {
     }
 
@@ -689,7 +689,7 @@ class TokenLinksTest {
     private static final class OwnEmailVerificationPage {
     }
 
-    @SecurityConfig(magicLinkPage = "/login.xhtml?mode=link")
+    @SecurityConfig(magicLinkPage = "/login?mode=link")
     private static final class NoBaseURL {
     }
 

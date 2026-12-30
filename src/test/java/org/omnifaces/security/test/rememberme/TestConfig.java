@@ -18,7 +18,7 @@ import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 @SecurityConfig(
-    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, rememberMeMaxAge = TestConfig.MAX_AGE
+    loginPage = "/login.xhtml", clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, rememberMeMaxAge = TestConfig.MAX_AGE
 )
 public class TestConfig {
 

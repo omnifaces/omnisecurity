@@ -39,7 +39,7 @@ public class MetadataCompleteIT extends OmniSecurityIT {
     void protectedPageRedirectsToLogin() {
         var response = get("user/page");
         assertEquals(302, response.statusCode());
-        assertEquals("/login.xhtml", redirectPath(response));
+        assertEquals("/login", redirectPath(response));
     }
 
     @Test

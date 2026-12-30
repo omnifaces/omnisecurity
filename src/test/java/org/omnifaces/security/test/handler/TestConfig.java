@@ -14,6 +14,6 @@ package org.omnifaces.security.test.handler;
 
 import org.omnifaces.security.SecurityConfig;
 
-@SecurityConfig(baseURL = "https://example.com/app", passwordResetAutoLogin = "true")
+@SecurityConfig(loginPage = "/login.xhtml", baseURL = "https://example.com/app", passwordResetAutoLogin = "true")
 public class TestConfig {
 }
