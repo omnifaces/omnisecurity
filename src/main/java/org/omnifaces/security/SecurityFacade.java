@@ -663,13 +663,13 @@ public class SecurityFacade {
 
     /**
      * Returns what the user needs to add the application to an authenticator app, see {@link SecurityAuthenticator#getTotpSetup()}. It looks the user up once
-     * per request. The response gets {@code Cache-Control: no-store}. On a long page, which is sent partly already, that is too late: set that header before
-     * the page renders, e.g. by the {@code CacheControlFilter} of OmniFaces.
+     * per request. The response gets {@code Cache-Control: no-store}. Without {@link SecurityConfig#preventPrivatePageCaching()}, that is too late on a long
+     * page, which is sent partly already: set that header before the page renders, e.g. by the {@code CacheControlFilter} of OmniFaces.
      *
      * @return The setup, or {@code null} when nobody can set up MFA in the current request, also because the user has it already.
      * @throws IllegalStateException When a user can set up MFA but the application has no {@link SecurityTokenStore}, or {@link SecurityConfig#totpSecretKey()}
      * is missing or invalid, when {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid, or when the
-     * response is committed already without that header in the Faces project stage {@code Development}; in any other stage, the latter logs a warning.
+     * response is committed already without that header during development, see {@link SecurityConfig#baseURL()}; else, the latter logs a warning.
      */
     public SecurityTotpSetup getTotpSetup() {
         var current = caller();

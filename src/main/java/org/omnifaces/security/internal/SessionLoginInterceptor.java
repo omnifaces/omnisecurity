@@ -41,11 +41,12 @@ import org.omnifaces.security.SecurityUserStore;
  * Keeps the login of the intercepted mechanism in the session, and logs in by it on every request of that session. With
  * {@link SecuritySettings#isRefreshLoginOnUserChange()}, it finds the user again: it logs in with the current groups, or logs out when the user is gone, has
  * another password hash or TOTP secret, has an email which is no longer verified while verification is required, or must have MFA and has none; that last
- * reason does not apply to a user whom the application itself verified. A request which is excluded by {@link SecurityConfig#refreshLoginExcludedPaths()} takes
- * over the outcome of the last time, when that is at most {@link #CHECK_MAX_AGE} ago, because one page asks for many of them. It never registers the session
- * with the container, so that the groups come from the user and not from the memory of the container, and a refresh never makes the container change the
- * session ID of requests which are underway. It runs before {@code RememberMe}, so that a request of a logged-in session does not use the remember me cookie,
- * nor does one which {@link #isUnload(HttpServletRequest)}. A logout ends the login of the session.
+ * reason does not apply to a user whom the application itself verified. A request for one of the {@link SecurityConfig#staticResourcePaths()} takes over the
+ * outcome of the last time, when that is at most {@link #CHECK_MAX_AGE} ago, because one page asks for many of them. It never registers the session with the
+ * container, so that the groups come from the user and not from the memory of the container, and a refresh never makes the container change the session ID of
+ * requests which are underway. It runs before {@code RememberMe}, so that a request of a logged-in session does not use the remember me cookie, nor does one
+ * which {@link #isUnload(HttpServletRequest)}. A logout ends the login of the session. With {@link SecuritySettings#isPreventPrivatePageCaching()}, it keeps
+ * the responses of a logged-in session out of the cache of the browser, see {@link Caching}.
  */
 @Interceptor
 @SessionLogin
@@ -65,6 +66,7 @@ class SessionLoginInterceptor implements Serializable {
     private static final String DECISION_KEY = KEY + ".DECISION";
     private static final String BY_SESSION_KEY = KEY + ".BY_SESSION";
     private static final String CHECK_KEY = KEY + ".CHECK";
+    private static final String CACHING_KEY = KEY + ".CACHING";
     private static final Duration CHECK_MAX_AGE = Duration.ofMinutes(1);
     private static final Duration CHECK_KEPT_AGE = CHECK_MAX_AGE.dividedBy(2);
     private static final String STAMP_FORMAT = "%s\n%s";
@@ -104,7 +106,7 @@ class SessionLoginInterceptor implements Serializable {
     }
 
     /**
-     * The last time that the user of the session was found again, kept for the requests which {@link SecurityConfig#refreshLoginExcludedPaths()} names.
+     * The last time that the user of the session was found again, kept for the requests which {@link SecurityConfig#staticResourcePaths()} names.
      *
      * @param callerUniqueId The caller unique ID of the user.
      * @param groups The groups of the user at that time.
@@ -132,11 +134,14 @@ class SessionLoginInterceptor implements Serializable {
         var method = invocation.getMethod().getName();
 
         if (CLEAN_SUBJECT.equals(method)) {
+            var context = contextOf(invocation);
+
             try {
+                dropPagesWhenLoggedIn(context);
                 return invocation.proceed();
             }
             finally {
-                forget(contextOf(invocation).getRequest()); // Last: a parallel request without this login would rotate the remember me token.
+                forget(context.getRequest()); // Last: a parallel request without this login would rotate the remember me token.
             }
         }
 
@@ -150,6 +155,10 @@ class SessionLoginInterceptor implements Serializable {
         if (!context.getAuthParameters().isNewAuthentication()) {
             Sessions.rememberEpoch(request);
             var login = find(request);
+
+            if (login != null || PendingLogin.find(request).isPresent()) {
+                forbidCaching(context);
+            }
 
             if (login != null && Sessions.isOwn(request)) { // In this order: a login by another request changes the epoch before it is kept.
                 var groups = restore(request, login);
@@ -168,6 +177,7 @@ class SessionLoginInterceptor implements Serializable {
         var status = invocation.proceed();
 
         if (status == AuthenticationStatus.SUCCESS && context.getCallerPrincipal() != null) {
+            forbidCaching(context);
             keep(request, context.getCallerPrincipal().getName());
         }
 
@@ -231,8 +241,8 @@ class SessionLoginInterceptor implements Serializable {
      * Returns the groups to log in with by the given login of the session of the given request: those of the login, or with
      * {@link SecuritySettings#isRefreshLoginOnUserChange()} the current ones of its user. Returns {@code null} when it logs out, because it
      * {@link #isExpired(HttpServletRequest, Login)}, or because its user is gone, has another password hash or TOTP secret, has an email which is no longer
-     * verified, or must have MFA and has none unless the application itself verified the user. An excluded request gets the groups of the last {@link Check}
-     * when that is recent.
+     * verified, or must have MFA and has none unless the application itself verified the user. A request for a static file gets the groups of the last
+     * {@link Check} when that is recent.
      */
     Set<String> restore(HttpServletRequest request, Login login) {
         if (isExpired(request, login)) {
@@ -249,7 +259,7 @@ class SessionLoginInterceptor implements Serializable {
         var now = Instant.now(); // Before the lookup, so that the check is never taken as more recent than what it found.
         var check = Sessions.find(request, CHECK_KEY, Check.class).orElse(null);
 
-        if (check != null && isExcluded(request, settings) && check.isWithin(CHECK_MAX_AGE, login.callerUniqueId(), now)) {
+        if (check != null && isStaticResource(request, settings) && check.isWithin(CHECK_MAX_AGE, login.callerUniqueId(), now)) {
             return check.groups();
         }
 
@@ -262,7 +272,7 @@ class SessionLoginInterceptor implements Serializable {
 
         var groups = Set.copyOf(user.getCallerGroups());
 
-        if (!settings.hasRefreshLoginExcludedPaths()) {
+        if (!settings.hasStaticResourcePaths()) {
             return groups;
         }
 
@@ -327,6 +337,33 @@ class SessionLoginInterceptor implements Serializable {
 
     // Helpers ---------------------------------------------------------------------------------------------------------
 
+    /**
+     * Forbids to store the response, once per request: {@link HttpServletRequest#authenticate} calls the mechanism again, after the application may have set
+     * another header.
+     */
+    private static void forbidCaching(HttpMessageContext context) {
+        var request = context.getRequest();
+
+        if (request.getAttribute(CACHING_KEY) != null) {
+            return;
+        }
+
+        request.setAttribute(CACHING_KEY, Boolean.TRUE);
+        var settings = SecuritySettings.of(request.getServletContext());
+
+        if (settings.isPreventPrivatePageCaching() && !isStaticResource(request, settings)) {
+            Caching.forbidPrivate(context.getResponse());
+        }
+    }
+
+    private static void dropPagesWhenLoggedIn(HttpMessageContext context) {
+        var request = context.getRequest();
+
+        if (find(request) != null && SecuritySettings.of(request.getServletContext()).isPreventPrivatePageCaching()) {
+            Caching.dropPages(request, context.getResponse());
+        }
+    }
+
     private static HttpMessageContext contextOf(InvocationContext invocation) {
         return (HttpMessageContext) invocation.getParameters()[CONTEXT_PARAMETER];
     }
@@ -366,8 +403,8 @@ class SessionLoginInterceptor implements Serializable {
         return query != null && List.of(query.split("&")).contains(UNLOAD_PARAMETER);
     }
 
-    private static boolean isExcluded(HttpServletRequest request, SecuritySettings settings) {
-        return settings.isRefreshLoginExcluded(request.getServletPath(), request.getPathInfo());
+    private static boolean isStaticResource(HttpServletRequest request, SecuritySettings settings) {
+        return settings.isStaticResource(request.getServletPath(), request.getPathInfo());
     }
 
     /**

@@ -258,6 +258,34 @@ public class RefreshLoginOnUserChangeIT extends OmniSecurityIT {
     }
 
     @Test
+    void expressionsOfCachingSettingsApplyFromNextRequest() {
+        login(newUser(), PASSWORD);
+        assertEquals(Set.of(WHOAMI), notStored());
+
+        try {
+            setCaching(true, "/" + WHOAMI + "/*");
+            assertEquals(Set.of(RESOURCE), notStored());
+            setCaching(false, Caching.FACES_RESOURCES);
+            assertEquals(Set.of(), notStored());
+        }
+        finally {
+            setCaching(true, Caching.FACES_RESOURCES);
+        }
+    }
+
+    private void setCaching(boolean prevented, String staticPath) {
+        post("caching", Map.of("prevented", String.valueOf(prevented), "staticPath", staticPath));
+    }
+
+    /**
+     * Returns which of the page and the resource the browser may not store.
+     */
+    private Set<String> notStored() {
+        return Stream.of(WHOAMI, RESOURCE).filter(path -> get(path).headers().allValues("Cache-Control").toString().contains("no-store"))
+            .collect(Collectors.toSet());
+    }
+
+    @Test
     void facesPasswordChangeShowsMessages() {
         var email = newUser();
         login(email, PASSWORD);

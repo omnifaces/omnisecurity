@@ -38,8 +38,8 @@ import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * A call within a Jakarta transaction fails in the project stage Development, else it logs a warning. A call after its commit or rollback, or without Jakarta
- * Transactions, is fine.
+ * A call within a Jakarta transaction fails during development, else it logs a warning. A call after its commit or rollback, or without Jakarta Transactions,
+ * is fine.
  */
 class TransactionsTest {
 
@@ -73,6 +73,7 @@ class TransactionsTest {
         System.setProperty(Context.INITIAL_CONTEXT_FACTORY, ContextFactory.class.getName());
         settings = SecuritySettings.register(Stubs.stub(ServletContext.class, (method, args) -> switch (method) {
             case "setAttribute" -> null;
+            case "getAttribute" -> settings;
             case "getInitParameter" -> "jakarta.faces.PROJECT_STAGE".equals(args[0]) ? projectStage : null;
             default -> throw new UnsupportedOperationException(method);
         }), null);

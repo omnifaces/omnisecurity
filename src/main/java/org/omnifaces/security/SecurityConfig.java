@@ -70,13 +70,15 @@ public @interface SecurityConfig {
      * navigates without login to a resource which needs login: by {@code Sec-Fetch-Mode: navigate}, else by {@code Accept: text/html}. Any other such request,
      * such as a script, a subresource, a Jakarta REST client or {@code curl}, gets status 401 instead. When the navigation was a GET request for a page, so not
      * for a frame, the {@code security} bean and {@link SecurityAuthenticator#loginAndRedirect} redirect back to it after login; elsewhere,
-     * {@link SecurityAuthenticator#consumeContinueURL()} returns it. A Faces ajax request gets a partial response which redirects to the login page, and
-     * returns to its page, by {@code Referer}, after login. {@link HttpServletRequest#authenticate} without login asks for login the same way; when it returns
-     * {@code false}, the response is written already, so a Faces action must then call {@code FacesContext#responseComplete()}.
+     * {@link SecurityAuthenticator#consumeContinueURL()} returns it. After the POST of a form of the application, that is the page of the form, by
+     * {@code Referer}, without what the user typed there; its URL must also answer a GET request. A Faces ajax request gets a partial response which redirects
+     * to the login page, and returns to its page in the same way. {@link HttpServletRequest#authenticate} without login asks for login the same way; when it
+     * returns {@code false}, the response is written already, so a Faces action must then call {@code FacesContext#responseComplete()}.
      * <p>
      * It must start with one slash.
      * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts. That can be before the login of the request, so its
+     * bean may not use OmniSecurity, such as {@code #{security.user}}: that throws {@link IllegalStateException}.
      *
      * @return The path of the login page.
      */
@@ -139,15 +141,17 @@ public @interface SecurityConfig {
      * {@link #emailVerificationRequired()}, or must have MFA and has none; that last reason does not apply to a login by
      * {@link SecurityAuthenticator#loginVerifiedUser(SecurityUser, boolean)}. So a password change or reset logs out the other sessions of the user. That costs
      * one lookup per request of a logged-in session, also for a static file such as an image, so keep the column of the caller unique ID indexed. The
-     * {@link #refreshLoginExcludedPaths()} do without most of the time. When the application caches the lookup, use a cache which every node sees changed, else
-     * a session on another node sees a change only once its cache entry expires, and a login there fails after a password change until then. The password hash
+     * {@link #staticResourcePaths()} do without most of the time. When the application caches the lookup, use a cache which every node sees changed, else a
+     * session on another node sees a change only once its cache entry expires, and a login there fails after a password change until then. The password hash
      * changes also when a login replaces an outdated one, see {@link #passwordHashIterations()}: the other sessions of the user are then logged out as well. A
      * change of the caller unique ID logs out every session of the user, its own included, see {@link SecurityUser#getCallerUniqueId()}.
      * <p>
      * When {@code false}, a session keeps the groups of its login until it is logged out or expires, and checks none of these. That is discouraged: a thief who
      * is logged in then stays so after a password change, a password reset or a block of the user.
      * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts. That is on each request of a logged-in session, so
+     * keep it cheap, and before the login of the request, so its bean may not use OmniSecurity, such as {@code #{security.user}}: that throws
+     * {@link IllegalStateException}.
      *
      * @return Whether every request of a logged-in session finds the user again.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
@@ -155,23 +159,50 @@ public @interface SecurityConfig {
     String refreshLoginOnUserChange() default "true";
 
     /**
-     * Returns the URL patterns of the requests which do not find the user again, see {@link #refreshLoginOnUserChange()}, when another request of the session
-     * did so less than a minute ago. They get the groups which the user had then. So the images, scripts and stylesheets of a page cost no lookup of their own,
-     * and a change of the user, such as another password or group, applies to them within a minute. The login itself is not skipped: such a request still has
-     * the logged-in user, and a protected one still needs it.
+     * Returns the URL patterns of the static files, such as images, scripts and stylesheets. A request for one does not find the user again, see
+     * {@link #refreshLoginOnUserChange()}, when another request of the session did so less than a minute ago. They get the groups which the user had then. So
+     * the images, scripts and stylesheets of a page cost no lookup of their own, and a change of the user, such as another password or group, applies to them
+     * within a minute. The login itself is not skipped: such a request still has the logged-in user, and a protected one still needs it.
      * <p>
      * The default is {@code /jakarta.faces.resource/*}, the resources of Faces. A value replaces the default, so repeat it to keep it, e.g. {@code {
-     * "/jakarta.faces.resource/*", "/static/*" }}. {@code {}} excludes nothing. Name only paths of static files: a page or a servlet would show the earlier
-     * groups for up to a minute.
+     * "/jakarta.faces.resource/*", "/static/*" }}. {@code {}} names none. Name only paths of static files: a page or a servlet would show the earlier groups
+     * for up to a minute. The browser may store these, see {@link #preventPrivatePageCaching()}.
      * <p>
      * Each must be a path which starts with a slash and ends with {@code /*}, or an extension such as {@code *.png}. It is compared with the path after the
      * context path, and also with the path after the prefix of a servlet which is mapped by prefix, such as {@code /faces/*}.
      * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts. That is on each request of a logged-in session, so
+     * keep it cheap, and before the login of the request, so its bean may not use OmniSecurity, such as {@code #{security.user}}: that throws
+     * {@link IllegalStateException}.
      *
-     * @return The URL patterns of the requests which do not find the user again within a minute.
+     * @return The URL patterns of the static files.
      */
-    String[] refreshLoginExcludedPaths() default "/jakarta.faces.resource/*";
+    String[] staticResourcePaths() default "/jakarta.faces.resource/*";
+
+    /**
+     * Returns whether the browser may not store the responses of a logged-in session, so that its back button does not show private pages after the logout,
+     * e.g. on a shared computer. It must be {@code true} or {@code false}.
+     * <p>
+     * When {@code true}, the default, each response of a logged-in session, and of a login which waits for its second step, gets
+     * {@code Cache-Control: no-store}, except those of the {@link #staticResourcePaths()}: name your own static files there, else the browser loads them again
+     * for each page. It is set before the filters and servlets run, so these can still set another one. A logout also sets a cookie which expires at once:
+     * Chrome else keeps the pages in memory for its back button in spite of that header.
+     * <p>
+     * In some browsers, the back button within the application then also loads the page again, and what the user typed there is lost.
+     * <p>
+     * When {@code false}, the application must do this by itself, e.g. by the {@code CacheControlFilter} of OmniFaces on its private pages.
+     * <p>
+     * It does nothing about a page which is still open when the session expires, or is logged out from elsewhere: Chrome may then still show the pages before
+     * it for some minutes. That filter prevents this as well, as it sets such a cookie on each page.
+     * <p>
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts. That is on each request of a logged-in session, so
+     * keep it cheap, and before the login of the request, so its bean may not use OmniSecurity, such as {@code #{security.user}}: that throws
+     * {@link IllegalStateException}.
+     *
+     * @return Whether the browser may not store the responses of a logged-in session.
+     * @implNote This is a string instead of a boolean, so that it can hold an expression.
+     */
+    String preventPrivatePageCaching() default "true";
 
     /**
      * Returns how long a session stays logged in at most, also when it stays in use, as {@link Duration#parse(CharSequence)} takes it, or {@code 0} for no
@@ -184,7 +215,9 @@ public @interface SecurityConfig {
      * the cookie logged in ends no later than that, see {@link #rememberMeSliding()}. A session which is not in use ends earlier, by the session timeout of the
      * application.
      * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts. That is on each request of a logged-in session, so
+     * keep it cheap, and before the login of the request, so its bean may not use OmniSecurity, such as {@code #{security.user}}: that throws
+     * {@link IllegalStateException}.
      *
      * @return How long a session stays logged in at most.
      */
@@ -284,7 +317,8 @@ public @interface SecurityConfig {
      * {@code SameSite} for it, so the default of the browser applies. OmniSecurity provides the {@code RememberMeIdentityStore} for it: an application with its
      * own fails to start.
      * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts. That can be before the login of the request, so its
+     * bean may not use OmniSecurity, such as {@code #{security.user}}: that throws {@link IllegalStateException}.
      *
      * @return How long a login with remember me lasts.
      */
@@ -301,7 +335,8 @@ public @interface SecurityConfig {
      * When {@code true}, whoever comes back within that time stays logged in, without an absolute maximum. That also holds for a thief of the cookie, until the
      * user comes back with the replaced one, logs out, or changes the password.
      * <p>
-     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
+     * A {@code #{...}} value is evaluated on every use, any other only once when the application starts. That can be before the login of the request, so its
+     * bean may not use OmniSecurity, such as {@code #{security.user}}: that throws {@link IllegalStateException}.
      *
      * @return Whether each login by the remember me cookie starts the {@link #rememberMeMaxAge()} again.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
@@ -319,6 +354,11 @@ public @interface SecurityConfig {
      * which is checked when the application starts, unless it has {@link #oauthProviders()} and no {@link SecurityMailer}. Use {@code https} in production: a
      * magic link logs in, so it must not travel in clear text. An {@code http} URL on a host which is not local, such as {@code localhost} or a private network
      * address, logs a warning.
+     * <p>
+     * With a host of the machine itself, such as {@code http://localhost:8080/app}, OmniSecurity takes it that the application is under development: a mistake
+     * in how the application calls it then throws {@link IllegalStateException}, and else only logs a warning. The context parameter
+     * {@code jakarta.faces.PROJECT_STAGE} in {@code web.xml} goes first when it is set: only {@code Development} is development then. A value with
+     * {@code #{...}} does not count for this.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
@@ -430,7 +470,8 @@ public @interface SecurityConfig {
      * {@link SecurityAuthenticator#enableMfa(String, String)}.
      * <p>
      * A {@code #{...}} value is evaluated on every use, on the thread which logs in, and on the thread which calls
-     * {@link SecurityAuthenticator#sendMagicLink(String)}; any other only once when the application starts.
+     * {@link SecurityAuthenticator#sendMagicLink(String)}; any other only once when the application starts. That can be before the login of the request, so its
+     * bean may not use OmniSecurity, such as {@code #{security.user}}: that throws {@link IllegalStateException}.
      *
      * @return Whether a login needs a verified email.
      * @implNote This is a string instead of a boolean, so that it can hold an expression.
@@ -578,6 +619,9 @@ public @interface SecurityConfig {
      * <p>
      * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendEmailChange(String, String)}, on
      * the thread which calls it; any other only once when the application starts.
+     * <p>
+     * When the {@link SecurityUserStore}, {@link SecurityTokenStore} or {@link SecurityMailer} lacks a method which an email change needs, the application does
+     * not start, unless a CDI producer creates it, there is no {@link #baseURL()}, or this is a {@code #{...}} value.
      * <p>
      * It may be a folder with a welcome file, e.g. {@code /user/email/}.
      *

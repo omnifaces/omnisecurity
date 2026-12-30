@@ -148,7 +148,7 @@ public class ProviderClient {
      * @param redirectURI The redirect URI which the authorization request had.
      * @param code The code of the callback.
      * @param verifier The PKCE verifier whose challenge the authorization request had.
-     * @return The user, with a subject, and with an email unless the provider gave no well-formed one.
+     * @return The user, with a subject, and with an email unless the provider gave no mailable one, see {@link RateLimits#isMailable(String)}.
      * @throws ProviderException When the provider refuses it, cannot be reached, or does not answer as expected.
      */
     SecurityOAuthUser findUser(Provider provider, String redirectURI, String code, String verifier) throws ProviderException {
@@ -282,8 +282,8 @@ public class ProviderClient {
     }
 
     /**
-     * Returns the given user with a normalized email, without an email which is not well-formed, or which has a {@link #KELVIN_SIGN}: the lower case of that is
-     * an ASCII {@code k}, so normalizing gives another email, which the provider did not verify.
+     * Returns the given user with a normalized email, without an email which is not mailable, see {@link RateLimits#isMailable(String)}, or which has a
+     * {@link #KELVIN_SIGN}: the lower case of that is an ASCII {@code k}, so normalizing gives another email, which the provider did not verify.
      *
      * @throws ProviderException When the subject is missing or too long.
      */
@@ -293,7 +293,7 @@ public class ProviderClient {
         }
 
         var email = Optional.ofNullable(user.email()).filter(found -> found.indexOf(KELVIN_SIGN) < 0).map(SecurityUserStore::normalizeEmail)
-            .filter(RateLimits::isEmail);
+            .filter(RateLimits::isMailable);
         return new SecurityOAuthUser(user.subject(), email.orElse(null), email.isPresent() && user.emailVerified());
     }
 

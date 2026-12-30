@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -78,6 +79,13 @@ class ProviderClientTest {
     void emailWhoseLowerCaseIsAnotherEmailIsDropped() throws ProviderException {
         assertEquals(new SecurityOAuthUser("1", "mike@example.com", true), ProviderClient.normalize(new SecurityOAuthUser("1", "Mike@example.com", true)));
         assertEquals(new SecurityOAuthUser("1", null, false), ProviderClient.normalize(new SecurityOAuthUser("1", "mi\u212Ae@example.com", true)));
+    }
+
+    @Test
+    void emailWhichMailerMayReadAsAnotherIsDropped() throws ProviderException {
+        for (var email : List.of("<alice@example.com>", "you<alice@example.com>", "(you)alice@example.com", "you,alice@example.com")) {
+            assertEquals(new SecurityOAuthUser("1", null, false), ProviderClient.normalize(new SecurityOAuthUser("1", email, true)), email);
+        }
     }
 
     @Test

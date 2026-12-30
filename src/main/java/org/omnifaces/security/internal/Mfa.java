@@ -221,19 +221,26 @@ public class Mfa {
         }
 
         return findUser(request, pending.get())
-            .filter(user -> verify(request, user, code))
+            .filter(user -> verify(request, user, code, pending.get().byPassword()))
             .map(user -> new PendingLoginCredential(user, pending.get().rememberMe()));
     }
 
     /**
-     * Returns whether the given code of the given user, who has MFA, is valid, and uses it up. It counts for {@link LoginFailures}.
+     * Returns whether the given code of the given user, who has MFA, is valid, and uses it up. It counts for {@link LoginFailures}. When these block the
+     * password by now, a valid code is refused as well when it is blockable: codes which are sent at the same time could else go past the maximum. A code is
+     * blockable when the login waits for it after the password, or the user is logged in already, and not after a link or a provider.
      */
-    private boolean verify(HttpServletRequest request, SecurityUser user, String code) {
+    private boolean verify(HttpServletRequest request, SecurityUser user, String code, boolean blockable) {
         if (code == null || !rateLimits.allowsMfa(request, user.getCallerUniqueId())) {
             return false;
         }
 
         var right = useUp(request, user, MfaCodes.normalize(code));
+
+        if (right && LoginFailures.isBlockedNow(userStores.get(), settingsOf(request), user)) {
+            return !blockable;
+        }
+
         LoginFailures.count(userStores.get(), settingsOf(request), user, right);
         return right;
     }
@@ -497,7 +504,7 @@ public class Mfa {
      * one than the secret was stored with.
      */
     public boolean isConfirmed(HttpServletRequest request, SecurityUser user, String code) {
-        if (user.getTotpSecret() == null || verify(request, user, code)) {
+        if (user.getTotpSecret() == null || verify(request, user, code, true)) {
             return true;
         }
 
@@ -513,7 +520,7 @@ public class Mfa {
     private boolean verifyLoggedIn(HttpServletRequest request, SecurityUser user, String code) {
         return user.getTotpSecret() != null && SessionLoginInterceptor.isCurrent(userStores.get(), request, user)
             && !LoginFailures.isBlocked(settingsOf(request), user)
-            && rateLimits.allowsClient(request) && verify(request, user, code);
+            && rateLimits.allowsClient(request) && verify(request, user, code, true);
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

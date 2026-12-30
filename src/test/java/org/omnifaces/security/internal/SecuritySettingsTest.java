@@ -35,6 +35,7 @@ import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
+import java.util.stream.Stream;
 
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
@@ -198,6 +199,30 @@ class SecuritySettingsTest {
 
     @SecurityConfig(refreshLoginOnUserChange = "false")
     private static final class NoRefreshLoginOnUserChange {
+    }
+
+    @SecurityConfig(preventPrivatePageCaching = "yes")
+    private static class InvalidPreventPrivatePageCaching {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/email", emailChangeUndoPage = "/undo")
+    private static class FixedEmailChangePages {
+    }
+
+    @SecurityConfig(emailChangePage = "/email", emailChangeUndoPage = "/undo")
+    private static class EmailChangePagesWithoutBaseURL {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "#{pages.email}", emailChangeUndoPage = "/undo")
+    private static class EmailChangePageByEL {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/email", emailChangeUndoPage = "#{pages.undo}")
+    private static class EmailChangeUndoPageByEL {
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/email", emailChangeUndoGracePeriod = "0")
+    private static class NoUndoOfEmailChange {
     }
 
     @SecurityConfig(refreshLoginOnUserChange = "yes")
@@ -692,6 +717,31 @@ class SecuritySettingsTest {
     }
 
     @Test
+    void invalidPreventPrivatePageCachingFailsAtStartup() {
+        assertFailsAtStartup(InvalidPreventPrivatePageCaching.class, "preventPrivatePageCaching");
+    }
+
+    @Test
+    void linkPageIsFixedUnlessItNeedsEvaluationOrBaseURL() {
+        assertEquals(List.of(LinkKind.EMAIL_CHANGE, LinkKind.EMAIL_CHANGE_UNDO), fixedEmailChangePages(FixedEmailChangePages.class));
+        assertEquals(List.of(), fixedEmailChangePages(EmailChangePagesWithoutBaseURL.class));
+        assertEquals(List.of(LinkKind.EMAIL_CHANGE_UNDO), fixedEmailChangePages(EmailChangePageByEL.class));
+        assertEquals(List.of(LinkKind.EMAIL_CHANGE), fixedEmailChangePages(EmailChangeUndoPageByEL.class));
+        assertEquals(List.of(LinkKind.EMAIL_CHANGE), fixedEmailChangePages(NoUndoOfEmailChange.class));
+    }
+
+    private List<LinkKind> fixedEmailChangePages(Class<?> config) {
+        var settings = register(servletContext(), config.getAnnotation(SecurityConfig.class));
+
+        try {
+            return Stream.of(LinkKind.EMAIL_CHANGE, LinkKind.EMAIL_CHANGE_UNDO).filter(settings::hasFixedLinkPage).toList();
+        }
+        finally {
+            settings.unregister();
+        }
+    }
+
+    @Test
     void passwordChangeMessagesHaveDefaults() {
         var settings = register(servletContext(), null);
         assertEquals("Your password is changed.", settings.getMessage(SecurityMessages::passwordChanged));
@@ -1171,52 +1221,52 @@ class SecuritySettingsTest {
         assertTrue(warnings.get(0).contains("Sec-Fetch-Site"), warnings.get(0));
     }
 
-    @SecurityConfig(refreshLoginExcludedPaths = { "/static/*", "*.png" })
-    private static class RefreshLoginExcludedPaths {
+    @SecurityConfig(staticResourcePaths = { "/static/*", "*.png" })
+    private static class StaticResourcePaths {
     }
 
-    @SecurityConfig(refreshLoginExcludedPaths = "static/*")
-    private static class ExcludeWithoutSlash {
+    @SecurityConfig(staticResourcePaths = "static/*")
+    private static class StaticPathWithoutSlash {
     }
 
-    @SecurityConfig(refreshLoginExcludedPaths = "/static")
-    private static class ExcludeOfOnePath {
+    @SecurityConfig(staticResourcePaths = "/static")
+    private static class StaticPathOfOneFile {
     }
 
-    @SecurityConfig(refreshLoginExcludedPaths = "/static/*.png")
-    private static class ExcludeOfExtensionInFolder {
+    @SecurityConfig(staticResourcePaths = "/static/*.png")
+    private static class StaticPathOfExtensionInFolder {
     }
 
-    @SecurityConfig(refreshLoginExcludedPaths = "")
-    private static class EmptyExclude {
+    @SecurityConfig(staticResourcePaths = "")
+    private static class EmptyStaticPath {
     }
 
     @Test
-    void facesResourcesAreExcludedByDefault() {
+    void facesResourcesAreStaticByDefault() {
         var settings = register(servletContext(), null);
-        assertTrue(settings.isRefreshLoginExcluded("/jakarta.faces.resource/style.css.xhtml", null));
-        assertTrue(settings.isRefreshLoginExcluded("/faces", "/jakarta.faces.resource/style.css"));
-        assertFalse(settings.isRefreshLoginExcluded("/page.xhtml", null));
-        assertFalse(settings.isRefreshLoginExcluded("/style.css", null));
+        assertTrue(settings.isStaticResource("/jakarta.faces.resource/style.css.xhtml", null));
+        assertTrue(settings.isStaticResource("/faces", "/jakarta.faces.resource/style.css"));
+        assertFalse(settings.isStaticResource("/page.xhtml", null));
+        assertFalse(settings.isStaticResource("/style.css", null));
     }
 
     @Test
-    void excludesMatchFolderAndExtension() {
-        var settings = resolve(RefreshLoginExcludedPaths.class);
-        assertTrue(settings.isRefreshLoginExcluded("/static/a/b.css", null));
-        assertTrue(settings.isRefreshLoginExcluded("/static", "/a.css"));
-        assertTrue(settings.isRefreshLoginExcluded("/static", null));
-        assertTrue(settings.isRefreshLoginExcluded("/images/a.png", null));
-        assertFalse(settings.isRefreshLoginExcluded("/statics/a.css", null));
-        assertFalse(settings.isRefreshLoginExcluded("/stati", null));
-        assertFalse(settings.isRefreshLoginExcluded("/a.pngx", null));
-        assertFalse(settings.isRefreshLoginExcluded("/jakarta.faces.resource/style.css.xhtml", null));
+    void staticResourcePathsMatchFolderAndExtension() {
+        var settings = resolve(StaticResourcePaths.class);
+        assertTrue(settings.isStaticResource("/static/a/b.css", null));
+        assertTrue(settings.isStaticResource("/static", "/a.css"));
+        assertTrue(settings.isStaticResource("/static", null));
+        assertTrue(settings.isStaticResource("/images/a.png", null));
+        assertFalse(settings.isStaticResource("/statics/a.css", null));
+        assertFalse(settings.isStaticResource("/stati", null));
+        assertFalse(settings.isStaticResource("/a.pngx", null));
+        assertFalse(settings.isStaticResource("/jakarta.faces.resource/style.css.xhtml", null));
     }
 
     @Test
-    void invalidExcludeFailsAtStartup() {
-        for (var type : List.of(ExcludeWithoutSlash.class, ExcludeOfOnePath.class, ExcludeOfExtensionInFolder.class, EmptyExclude.class)) {
-            assertFailsAtStartup(type, "refreshLoginExcludedPaths");
+    void invalidStaticResourcePathFailsAtStartup() {
+        for (var type : List.of(StaticPathWithoutSlash.class, StaticPathOfOneFile.class, StaticPathOfExtensionInFolder.class, EmptyStaticPath.class)) {
+            assertFailsAtStartup(type, "staticResourcePaths");
         }
     }
 

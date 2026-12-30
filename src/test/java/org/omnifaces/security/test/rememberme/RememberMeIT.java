@@ -122,7 +122,9 @@ public class RememberMeIT extends OmniSecurityIT {
     void rememberMeLogsInAgainWithGroupsWhenSessionExpired() {
         login(true);
         expireSession();
-        assertEquals(ALICE_IN_ROLE, get(WHOAMI).body());
+        var response = get(WHOAMI);
+        assertEquals(ALICE_IN_ROLE, response.body());
+        assertTrue(response.headers().allValues("Cache-Control").toString().contains("no-store"), response.headers()::toString);
     }
 
     @Test

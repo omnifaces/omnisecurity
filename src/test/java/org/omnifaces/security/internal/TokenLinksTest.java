@@ -157,6 +157,24 @@ class TokenLinksTest {
     }
 
     @Test
+    void newUserWhoIsNotFoundIsLoggedWithoutEmail() {
+        var warnings = warningsOf(this::userStore, Runnable::run, links -> links.sendToNewUser(EMAIL));
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertTrue(warnings.get(0).contains("SecurityUserCreator") && !warnings.get(0).contains(EMAIL), warnings::toString);
+    }
+
+    @Test
+    void newUserWhomFindByEmailHidesIsNotLogged() {
+        emailInUse = true;
+        assertEquals(List.of(), warningsOf(this::userStore, Runnable::run, links -> links.sendToNewUser(EMAIL)));
+    }
+
+    @Test
+    void linkToUnknownEmailIsNotLogged() {
+        assertEquals(List.of(), warningsOf(this::userStore, Runnable::run, links -> links.send(LinkKind.PASSWORD_RESET, EMAIL)));
+    }
+
+    @Test
     void linkToNoEmailIsNotSent() {
         assertEquals(List.of(), warningsOfSend(null, Runnable::run));
         assertEquals(List.of(), calls);
@@ -476,11 +494,16 @@ class TokenLinksTest {
     }
 
     private List<String> warningsOfSend(String email, Executor executor) {
+        return warningsOf(UncommittableUserStore::new, executor, links -> assertTrue(links.send(LinkKind.PASSWORD_RESET, email)));
+    }
+
+    private List<String> warningsOf(Supplier<SecurityUserStore<SecurityUser>> userStore, Executor executor, Consumer<TokenLinks> action) {
         var links = new TokenLinks();
         var tokenStores = new TokenStores();
         var userStores = new UserStores();
         Stubs.inject(tokenStores, "tokenStore", new FirstUse<>(() -> Optional.of(store(true))));
-        Stubs.inject(userStores, "userStore", new FirstUse<>(UncommittableUserStore::new));
+        Stubs.inject(userStores, "userStore", new FirstUse<>(userStore));
+        Stubs.inject(userStores, "tokenStores", tokenStores);
         Stubs.inject(links, "tokenStores", tokenStores);
         Stubs.inject(links, "userStores", userStores);
         Stubs.inject(links, "mailers", mailers());
@@ -505,7 +528,7 @@ class TokenLinksTest {
             }
 
         });
-        return RecordedLog.of(TokenLinks.class, () -> withSettings(context -> assertTrue(links.send(LinkKind.PASSWORD_RESET, email))));
+        return RecordedLog.of(TokenLinks.class, () -> withSettings(context -> action.accept(links)));
     }
 
     private Instance<SecurityMailer<?>> mailers() {
@@ -538,6 +561,7 @@ class TokenLinksTest {
                 calls.add(method);
                 yield marksEmailVerified;
             }
+            case "findByEmail" -> Optional.empty();
             case "isEmailInUse" -> emailInUse;
             case "updateEmail" -> {
                 calls.add(method + " " + args[1]);

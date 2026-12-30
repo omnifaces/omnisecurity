@@ -38,8 +38,8 @@ public final class Transactions {
      * Reports a call within a Jakarta transaction. After the commit or rollback, e.g. in an observer with {@code TransactionPhase.AFTER_SUCCESS}, the call is
      * fine. So it is on a server without Jakarta Transactions.
      *
-     * @throws IllegalStateException When the current thread is within a Jakarta transaction, in the Faces project stage {@code Development}, by its context
-     * parameter in {@code web.xml}. In any other stage, and without that parameter, it logs a warning instead.
+     * @throws IllegalStateException When the current thread is within a Jakarta transaction, during development, see {@link SecurityConfig#baseURL()}. Else, it
+     * logs a warning instead.
      */
     public static void refuse() {
         if (Jndi.find(REGISTRY).filter(Transactions::isRunning).isPresent()) {

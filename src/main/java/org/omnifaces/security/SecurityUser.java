@@ -302,7 +302,8 @@ public interface SecurityUser {
      * of the application logs the user in. Once logged in, the user can still turn MFA on by {@link SecurityAuthenticator#enableMfa(String, String)}.
      * <p>
      * OmniSecurity calls it outside the transaction of the {@link SecurityUserStore}, so what it reads must be loaded already: with Jakarta Persistence, make
-     * such a collection eager.
+     * such a collection eager. It must also be up to date when the persistence provider caches the user across requests: whoever adds or removes a passkey must
+     * do so in this collection too.
      *
      * @return Whether this user may set up MFA while logging in.
      */

@@ -34,8 +34,7 @@ import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * A response with a secret gets {@code no-store}, unless it has it already. When it is too late for that, it fails in the project stage Development, else it
- * warns.
+ * A response with a secret gets {@code no-store}, unless it has it already. When it is too late for that, it fails during development, else it warns.
  */
 class CachingTest {
 
@@ -43,6 +42,7 @@ class CachingTest {
     private static final Logger LOGGER = Logger.getLogger(Caching.class.getName());
 
     private String projectStage;
+    private SecuritySettings settings;
     private final List<String> cacheControl = new ArrayList<>();
     private final List<String> logged = new ArrayList<>();
     private final Handler handler = new Handler() {
@@ -113,7 +113,14 @@ class CachingTest {
     }
 
     private void forbid(boolean committed) {
-        var context = Stubs.stub(ServletContext.class, (method, args) -> "jakarta.faces.PROJECT_STAGE".equals(args[0]) ? projectStage : null);
+        var context = Stubs.stub(ServletContext.class, (method, args) -> switch (method) {
+            case "getInitParameter" -> "jakarta.faces.PROJECT_STAGE".equals(args[0]) ? projectStage : null;
+            case "getAttribute" -> settings;
+            case "setAttribute" -> null;
+            default -> throw new UnsupportedOperationException(method);
+        });
+        settings = SecuritySettings.register(context, null);
+        settings.unregister();
         var request = Stubs.stub(HttpServletRequest.class, (method, args) -> "getServletPath".equals(method) ? PATH : context);
         Caching.forbid(request, Stubs.stub(HttpServletResponse.class, (method, args) -> switch (method) {
             case "isCommitted" -> committed;

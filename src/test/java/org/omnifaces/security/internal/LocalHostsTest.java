@@ -32,6 +32,20 @@ class LocalHostsTest {
     }
 
     @Test
+    void onlyHostsOfMachineItselfAreLoopback() {
+        for (var host : List.of("localhost", "LOCALHOST", "localhost.", "app.localhost", "127.0.0.1", "127.1.2.3", "[::1]", "::1", "0:0:0:0:0:0:0:1")) {
+            assertTrue(LocalHosts.isLoopback(host), host);
+        }
+
+        for (var host : List.of(
+            "machine.local", "10.0.0.1", "192.168.1.10", "169.254.1.1", "[fe80::1]", "[fd12::1]", "example.com", "localhost.example.com",
+            "127.0.0.1.example.com", "127.0.0.256"
+        )) {
+            assertFalse(LocalHosts.isLoopback(host), host);
+        }
+    }
+
+    @Test
     void publicHostsAreNotLocal() {
         for (var host : List.of(
             "example.com", "10.0.0.1.example.com", "10.example.com", "010.0.0.1", "8.8.8.8", "172.15.0.1", "172.32.0.1", "100.63.0.1", "100.128.0.1",

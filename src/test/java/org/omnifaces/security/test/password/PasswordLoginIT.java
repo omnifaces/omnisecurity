@@ -13,6 +13,7 @@
 package org.omnifaces.security.test.password;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.password.TestUsers.ACCENTED;
@@ -206,9 +207,51 @@ public class PasswordLoginIT extends OmniSecurityIT {
     }
 
     @Test
-    void protectedPostIsNotRemembered() {
+    void protectedPostWithoutRefererIsNotRemembered() {
         assertEquals(TestConfig.LOGIN_PAGE, redirectPath(post(WHOAMI, Map.of())));
         assertEquals(TestConfig.LANDING_PAGE, redirectPath(login(ALICE, PASSWORD)));
+    }
+
+    @Test
+    void protectedPostReturnsToPageOfItsFormAfterLogin() {
+        assertEquals(TestConfig.LOGIN_PAGE, redirectPath(post(WHOAMI, Map.of(), REFERER, baseURL + PROFILE + "?tab=1")));
+        assertEquals(PROFILE_PATH + "?tab=1", redirectPath(login(ALICE, PASSWORD)));
+    }
+
+    @Test
+    void pageOfLoggedInUserIsNotStored() {
+        login(ALICE, PASSWORD);
+        assertTrue(cacheControl(get(WHOAMI)).contains("no-store"), () -> cacheControl(get(WHOAMI)));
+        assertTrue(cacheControl(get(PROFILE)).contains("no-store"), () -> cacheControl(get(PROFILE)));
+    }
+
+    @Test
+    void publicPageIsStored() {
+        assertFalse(cacheControl(get("goodbye")).contains("no-store"), () -> cacheControl(get("goodbye")));
+    }
+
+    @Test
+    void filterOfApplicationCanLetPageOfLoggedInUserBeStored() {
+        login(ALICE, PASSWORD);
+        assertEquals("[max-age=60]", cacheControl(get(WHOAMI + "?" + CachingFilter.PARAMETER + "=max-age%3D60")));
+    }
+
+    @Test
+    void onlyLogoutOfLoggedInUserSetsLogoutCookie() {
+        assertFalse(setsLogoutCookie(post(LOGOUT_AND_REDIRECT, Map.of())));
+        login(ALICE, PASSWORD);
+        assertFalse(setsLogoutCookie(get(WHOAMI)));
+        assertTrue(setsLogoutCookie(post(LOGOUT_AND_REDIRECT, Map.of())));
+        login(ALICE, PASSWORD);
+        assertTrue(setsLogoutCookie(submitAjax(AJAX_LOGOUT, Map.of(), "logout", "@none")));
+    }
+
+    private static String cacheControl(HttpResponse<String> response) {
+        return response.headers().allValues("Cache-Control").toString();
+    }
+
+    private static boolean setsLogoutCookie(HttpResponse<String> response) {
+        return response.headers().allValues("Set-Cookie").stream().anyMatch(cookie -> cookie.startsWith("OmniSecurity-Logout="));
     }
 
     @Test

@@ -40,7 +40,7 @@ class SignUpsTest {
     private static final String COUNT = "count EMAIL_VERIFICATION " + EMAIL;
     private static final String CHECK_IN_USE = "isEmailInUse " + EMAIL;
     private static final String CREATE = "create " + EMAIL + " " + HASH;
-    private static final String SEND_VERIFICATION = "send " + LinkKind.EMAIL_VERIFICATION + " " + EMAIL;
+    private static final String SEND_VERIFICATION = "send to new user " + EMAIL;
     private static final String SEND_RESET = "send " + LinkKind.PASSWORD_RESET + " " + EMAIL;
 
     private final List<String> calls = new ArrayList<>();
@@ -97,6 +97,11 @@ class SignUpsTest {
             @Override
             void sendCounted(LinkKind kind, String email) {
                 calls.add("send " + kind + " " + email);
+            }
+
+            @Override
+            void sendToNewUser(String email) {
+                calls.add("send to new user " + email);
             }
 
         });

@@ -16,11 +16,9 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
-import java.util.Arrays;
 import java.util.Set;
 
 import jakarta.enterprise.inject.spi.BeanManager;
-import jakarta.enterprise.util.TypeLiteral;
 
 import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityUser;
@@ -31,7 +29,7 @@ import org.omnifaces.security.SecurityUserStore;
  */
 final class LoginFailures {
 
-    private static final String MISSING_METHOD = "@SecurityConfig(maxLoginFailures) needs %s#%s: please implement it in %s, or set maxLoginFailures to 0.";
+    private static final RequiredMethods METHODS = new RequiredMethods("maxLoginFailures", "set maxLoginFailures to 0");
 
     private LoginFailures() {
         throw new AssertionError();
@@ -44,15 +42,7 @@ final class LoginFailures {
      * @throws IllegalStateException When one is missing.
      */
     static void require(BeanManager beanManager) {
-        var bean = beanManager.resolve(beanManager.getBeans(new TypeLiteral<SecurityUserStore<?>>() {
-
-            private static final long serialVersionUID = 1L;
-
-        }.getType()));
-
-        if (bean != null) {
-            requireMethods(bean.getBeanClass(), bean.getTypes());
-        }
+        RequiredMethods.findBean(beanManager, RequiredMethods.USER_STORE).ifPresent(bean -> requireMethods(bean.getBeanClass(), bean.getTypes()));
     }
 
     /**
@@ -65,15 +55,15 @@ final class LoginFailures {
      * @throws IllegalStateException When a method is missing.
      */
     static void requireMethods(Class<?> beanClass, Set<Type> types) {
-        requireMethod(SecurityUserStore.class, "addLoginFailure", beanClass);
-        requireMethod(SecurityUserStore.class, "resetLoginFailures", beanClass);
+        METHODS.require(SecurityUserStore.class, "addLoginFailure", beanClass);
+        METHODS.require(SecurityUserStore.class, "resetLoginFailures", beanClass);
 
         for (var type : types) {
             if (
                 type instanceof ParameterizedType store && store.getRawType() == SecurityUserStore.class
                     && classOf(store.getActualTypeArguments()[0]) instanceof Class<?> user && !Modifier.isAbstract(user.getModifiers())
             ) {
-                requireMethod(SecurityUser.class, "getLoginFailures", user);
+                METHODS.require(SecurityUser.class, "getLoginFailures", user);
             }
         }
     }
@@ -84,18 +74,6 @@ final class LoginFailures {
     private static Type classOf(Type type) {
         var bound = type instanceof TypeVariable<?> variable ? variable.getBounds()[0] : type;
         return bound instanceof ParameterizedType generic ? generic.getRawType() : bound;
-    }
-
-    /**
-     * Checks that the given type has its own implementation of the given default method of the given contract, when it is a class of that contract.
-     */
-    static void requireMethod(Class<?> contract, String name, Class<?> type) {
-        if (
-            contract.isAssignableFrom(type)
-                && Arrays.stream(type.getMethods()).noneMatch(method -> method.getName().equals(name) && method.getDeclaringClass() != contract)
-        ) {
-            throw new IllegalStateException(String.format(MISSING_METHOD, contract.getSimpleName(), name, type.getName()));
-        }
     }
 
     /**

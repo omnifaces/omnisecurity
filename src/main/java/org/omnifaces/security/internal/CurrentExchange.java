@@ -39,8 +39,8 @@ public final class CurrentExchange extends HttpFilter {
     private static final ThreadLocal<Exchange> CURRENT = new ThreadLocal<>();
     private static final Set<DispatcherType> KEPT_BY = EnumSet.of(DispatcherType.FORWARD, DispatcherType.INCLUDE);
     static final String NO_REQUEST = "OmniSecurity finds no current request: call it in the thread of a request, from a filter, a servlet, a Jakarta REST"
-        + " resource or a Faces action; not from a request listener, an authentication mechanism which the container calls before the filter chain, or"
-        + " another thread."
+        + " resource or a Faces action; not from a request listener, an authentication mechanism which the container calls before the filter chain, a"
+        + " #{...} value of @SecurityConfig which is evaluated before the login of the request, or another thread."
         + SecuritySettings.ABSOLUTE_ORDERING_HINT;
 
     static final String URL_TRACKING = "OmniSecurity needs the session ID by cookie only, because a URL leaks it."

@@ -236,17 +236,24 @@ public class RateLimits {
     }
 
     /**
-     * Returns the given email, normalized, when it is well-formed, see {@link #isEmail(String)}, and has no character by which a mailer may read another
-     * address or more than one, such as {@code a<b@example.com>}.
+     * Returns whether the given normalized email is well-formed, see {@link #isEmail(String)}, and has no character by which a mailer may read another address
+     * or more than one, such as {@code a<b@example.com>}.
+     */
+    static boolean isMailable(String normalized) {
+        return isEmail(normalized) && !ADDRESS_SYNTAX.matcher(normalized).find();
+    }
+
+    /**
+     * Returns the given email, normalized, when it is mailable, see {@link #isMailable(String)}.
      *
      * @param email The email, in any case and with any surrounding whitespace.
      * @return The normalized email.
-     * @throws IllegalArgumentException When the email is {@code null} or not well-formed.
+     * @throws IllegalArgumentException When the email is {@code null} or not mailable.
      */
     public static String requireEmail(String email) {
         var normalized = email == null ? "" : SecurityUserStore.normalizeEmail(email);
 
-        if (!isEmail(normalized) || ADDRESS_SYNTAX.matcher(normalized).find()) {
+        if (!isMailable(normalized)) {
             throw new IllegalArgumentException(INVALID_EMAIL);
         }
 

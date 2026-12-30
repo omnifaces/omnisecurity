@@ -29,17 +29,22 @@ final class Mistakes {
     }
 
     /**
-     * Throws in the Faces project stage {@code Development}, by its context parameter in {@code web.xml}. In any other stage, and without that parameter, it
-     * logs a warning.
+     * Throws during development, and else logs a warning. It is development when the context parameter {@code jakarta.faces.PROJECT_STAGE} is
+     * {@code Development}, or, without that parameter, when {@link SecuritySettings#isBaseURLOnLoopback()}.
      *
-     * @throws IllegalStateException With the given message, in the Faces project stage {@code Development}.
+     * @throws IllegalStateException With the given message, during development.
      */
     static void report(ServletContext servletContext, Logger logger, String message) {
-        if (DEVELOPMENT.equals(servletContext.getInitParameter(PROJECT_STAGE))) {
+        if (isDevelopment(servletContext)) {
             throw new IllegalStateException(message);
         }
 
         logger.warning(message);
+    }
+
+    private static boolean isDevelopment(ServletContext servletContext) {
+        var stage = servletContext.getInitParameter(PROJECT_STAGE);
+        return stage == null ? SecuritySettings.of(servletContext).isBaseURLOnLoopback() : DEVELOPMENT.equals(stage);
     }
 
 }

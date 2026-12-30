@@ -14,7 +14,6 @@ package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Set;
 
@@ -25,30 +24,6 @@ import org.omnifaces.security.SecurityUserStore;
 class LoginFailuresTest {
 
     private interface PlainUser extends SecurityUser {
-    }
-
-    private interface CountingUser extends SecurityUser {
-
-        @Override
-        default int getLoginFailures() {
-            return 0;
-        }
-
-    }
-
-    private interface InheritingUser extends CountingUser {
-    }
-
-    private interface HalfUserStore extends SecurityUserStore<PlainUser> {
-
-        @Override
-        default void addLoginFailure(PlainUser user) {
-            throw new AssertionError();
-        }
-
-    }
-
-    private static final class Producer {
     }
 
     private static class ConcretePlainUser implements PlainUser {
@@ -113,24 +88,6 @@ class LoginFailuresTest {
     }
 
     @Test
-    void missingMethodIsNamed() {
-        assertMissing("SecurityUser#getLoginFailures", SecurityUser.class, "getLoginFailures", PlainUser.class);
-        assertMissing("SecurityUserStore#resetLoginFailures", SecurityUserStore.class, "resetLoginFailures", HalfUserStore.class);
-    }
-
-    @Test
-    void ownOrInheritedMethodIsFound() {
-        assertDoesNotThrow(() -> LoginFailures.requireMethod(SecurityUser.class, "getLoginFailures", CountingUser.class));
-        assertDoesNotThrow(() -> LoginFailures.requireMethod(SecurityUser.class, "getLoginFailures", InheritingUser.class));
-        assertDoesNotThrow(() -> LoginFailures.requireMethod(SecurityUserStore.class, "addLoginFailure", HalfUserStore.class));
-    }
-
-    @Test
-    void classOfProducerIsNotChecked() {
-        assertDoesNotThrow(() -> LoginFailures.requireMethod(SecurityUserStore.class, "addLoginFailure", Producer.class));
-    }
-
-    @Test
     void userTypeOfStoreIsCheckedUnlessAbstract() {
         assertThrows(IllegalStateException.class, () -> requireMethods(StoreOfPlainUser.class));
         assertThrows(IllegalStateException.class, () -> requireMethods(StoreOfPlainSubclass.class));
@@ -140,11 +97,6 @@ class LoginFailuresTest {
 
     private static void requireMethods(Class<?> store) {
         LoginFailures.requireMethods(store, Set.of(store.getGenericInterfaces()));
-    }
-
-    private static void assertMissing(String expected, Class<?> contract, String name, Class<?> type) {
-        var message = assertThrows(IllegalStateException.class, () -> LoginFailures.requireMethod(contract, name, type)).getMessage();
-        assertTrue(message.contains(expected) && message.contains(type.getName()), message);
     }
 
 }

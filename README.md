@@ -37,6 +37,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
   - [Password change](#password-change)
   - [Password strength](#password-strength)
   - [Logged-in sessions](#logged-in-sessions)
+  - [Private pages and the back button](#private-pages-and-the-back-button)
   - [Blocked users](#blocked-users)
   - [Remember me](#remember-me)
   - [Links by mail](#links-by-mail)
@@ -50,6 +51,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
   - [Login by your own check](#login-by-your-own-check)
   - [Rate limits](#rate-limits)
   - [Cross-site requests](#cross-site-requests)
+  - [Development stage](#development-stage)
 - [Server configuration](#server-configuration)
 - [License](#license)
 
@@ -192,15 +194,22 @@ For brevity, the Faces examples show all messages by one `<h:messages>`.
 Next to `h` and `f`, they use the namespaces `c` for `jakarta.tags.core`, `ui` for `jakarta.faces.facelets`, and `o` for `omnifaces` of [OmniFaces](https://omnifaces.org).
 
 ```xml
-<h:form>
-    <h:inputText value="#{yourLoginBacking.email}" />
-    <h:inputSecret value="#{yourLoginBacking.password}" />
-    <h:commandButton value="Login" action="#{security.login(yourLoginBacking.email, yourLoginBacking.password)}">
-        <f:ajax execute="@form" render=":messages" />
-    </h:commandButton>
-</h:form>
-<h:messages id="messages" />
+<f:view transient="true">
+    <h:form>
+        <h:inputText value="#{yourLoginBacking.email}" />
+        <h:inputSecret value="#{yourLoginBacking.password}" />
+        <h:commandButton value="Login" action="#{security.login(yourLoginBacking.email, yourLoginBacking.password)}">
+            <f:ajax execute="@form" render=":messages" />
+        </h:commandButton>
+    </h:form>
+    <h:messages id="messages" />
+</f:view>
 ```
+
+It's recommended to use `<f:view transient="true">` to make the login page stateless, so that the login still works when the page stays open longer than the session.
+Without it, Faces throws a `ViewExpiredException`, and the button seems to do nothing.
+Note that a stateless view cannot use a `@ViewScoped` bean, so `yourLoginBacking` must stay `@RequestScoped`.
+For your other pages, the [`FullAjaxExceptionHandler`](https://showcase.omnifaces.org/exceptionhandlers/FullAjaxExceptionHandler) of OmniFaces shows an error page for such an exception.
 
 ```xml
 <p>Logout #{security.user.email}</p>
@@ -229,7 +238,7 @@ Then use `#{sec.…}` instead of `#{security.…}`, e.g. `#{sec.user.email}`.
 
 Without Faces, e.g. in a servlet, inject [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java).
 It finds the current request and response by itself, so you can call it from a filter, a servlet, a Jakarta REST resource, or any code which they call on the request thread.
-It does **not** work in a request listener, an authentication mechanism which the container calls before the filter chain, or another thread.
+It does **not** work in a request listener, an authentication mechanism which the container calls before the filter chain, a `#{...}` value of `@SecurityConfig` which is evaluated before the login of the request, such as `refreshLoginOnUserChange`, or another thread.
 `loginAndRedirect` of `SecurityAuthenticator` redirects after login, as the `#{security}` managed bean does, and returns `false` when the login failed.
 The example servlet below is configured as the login page by `@SecurityConfig(loginPage = "/login")`.
 
@@ -325,7 +334,7 @@ A REST endpoint only gets `SUCCESS` or `SEND_FAILURE`, unless your application a
 
 Do **not** call within a transaction a method of `SecurityAuthenticator` which signs up, logs in, sends a link or changes a user: your `Security*Store` implementations must commit by themselves.
 Methods which only read, such as `getUser()`, are fine to be called within a transaction.
-Within a transaction of Jakarta Transactions (JTA), such as in a `@Transactional` or `@Stateless` bean, each method which may not be called there throws an `IllegalStateException` when the context parameter `jakarta.faces.PROJECT_STAGE` in `web.xml` is `Development`, and else logs a warning.
+Within a transaction of Jakarta Transactions (JTA), such as in a `@Transactional` or `@Stateless` bean, each method which may not be called there throws an `IllegalStateException` [during development](#development-stage), and else logs a warning.
 This check only works for Jakarta Transactions: a transaction of a `RESOURCE_LOCAL` persistence unit goes unnoticed.
 
 To know who the caller is in a service, call `getUser()` of the injected `SecurityAuthenticator`: it returns the logged-in user, or empty when nobody is logged in.
@@ -529,10 +538,10 @@ That is discouraged: a thief who is logged in then stays so after a password cha
 Finding the user costs one lookup per request of a logged-in session; the primary key has an index already, any other column needs one.
 Faces resources cost none when the user was found less than a minute ago, so the images, scripts and stylesheets of a page do not add up.
 A change of the user, such as another password, applies to those within a minute, and to everything else at once.
-Configure your other static files by `@SecurityConfig(refreshLoginExcludedPaths)`, and repeat the default, which it replaces:
+Configure your other static files by `@SecurityConfig(staticResourcePaths)`, and repeat the default, which it replaces:
 
 ```java
-@SecurityConfig(…, refreshLoginExcludedPaths = { "/jakarta.faces.resource/*", "/static/*", "*.png" })
+@SecurityConfig(…, staticResourcePaths = { "/jakarta.faces.resource/*", "/static/*", "*.png" })
 public class ApplicationConfig {
 }
 ```
@@ -551,6 +560,23 @@ A session which the cookie logged in ends together with the remember me, unless 
 
 A login needs cookies: OmniSecurity automatically turns off session IDs in URLs, such as `;jsessionid=...`, because they leak, and does not start when your application turns them on again.
 Do **not** call `changeSessionId` yourself: OmniSecurity already does.
+
+### Private pages and the back button
+
+After a logout, the back button of the browser must not show the private pages again, e.g. on a shared computer.
+So each response of a logged-in session gets `Cache-Control: no-store`, and a logout sets a cookie which expires at once.
+That cookie is needed for Chrome: it keeps pages in memory for its back button in spite of `no-store`, until a cookie changes.
+
+In some browsers, the back button within your application then also loads the page again, and what the user typed there is lost.
+The browser also loads your static files again for each page.
+By default, Faces resources are excluded; exclude your other static files by `@SecurityConfig(staticResourcePaths)`, see [Logged-in sessions](#logged-in-sessions).
+Your own filter or servlet can still set another `Cache-Control` header, e.g. for a download.
+
+When the session expires, or is logged out from another device, no logout reaches the browser, and Chrome may still show the last pages for some minutes.
+To prevent that too, map the [`CacheControlFilter`](https://showcase.omnifaces.org/filters/CacheControlFilter) of OmniFaces to your private pages: it sets such a cookie on each page, so Chrome never keeps one.
+The back button then always loads the page again, and what the user typed there is lost.
+
+When something else in your application does all of this, turn it off by `@SecurityConfig(preventPrivatePageCaching = "false")`.
 
 ### Blocked users
 
@@ -1348,10 +1374,15 @@ To turn the undo off, set `emailChangeUndoGracePeriod = "0"`, which is discourag
 You need to implement these methods, whose javadoc shows an example:
 
 - `updateEmail` of your [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) implementation, which stores the new email as verified
+- `updatePasswordHash` of your `SecurityUserStore` implementation, which stores the new password of an undo; only with an undo
 - `persist` with an email of your [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) implementation, and `getEmail` of your [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) entity, which keep the new email in the optional `email` column of the token table, so that it is not in the link and your access log
 - `sendEmailChange` of your [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the link to the new email
 - `sendEmailChangeNotice` of your `SecurityMailer` implementation, which mails a notice to the old email, so that the user knows of a change by somebody else; it gets the link which undoes the change, if there is one
 - `sendEmailChangeUndoNotice` of your `SecurityMailer` implementation, which mails a notice to the email which an undo took away; only with an undo
+
+When one of these is missing in a store or mailer, your application does not start.
+It cannot check that for a store or mailer which a CDI producer creates, without a `baseURL`, or when the `emailChangePage` is a `#{...}` expression; with such an `emailChangeUndoPage`, it skips the methods which only an undo needs.
+A missing `getEmail` shows only once the user opens the link.
 
 Asking for the current password makes sure that a stolen session is not enough.
 A user without a password cannot change the email this way: let such a user set a password by a [password reset](#password-reset) first.
@@ -2140,7 +2171,8 @@ Whoever has the `uri` or the `secret` can make valid codes from then on, so keep
 
 Turning MFA on returns the recovery codes.
 They show once, in the response of the request which made them.
-Each response with the `uri`, the `secret` or the recovery codes gets `Cache-Control: no-store`, so a servlet or REST endpoint must call `getTotpSetup()`, `enableMfa` and `replaceRecoveryCodes` before it writes the response.
+Each response with the `uri`, the `secret` or the recovery codes gets `Cache-Control: no-store`.
+When you [turn that off for logged-in sessions](#private-pages-and-the-back-button), a servlet or REST endpoint must call `getTotpSetup()`, `enableMfa` and `replaceRecoveryCodes` before it writes the response.
 
 <details open>
 <summary><b>Faces</b></summary>
@@ -2184,9 +2216,9 @@ Turning MFA off shows `@SecurityMessages(mfaDisabled)`.
 <h:messages id="messages" />
 ```
 
-On a long page, it can be too late for the `Cache-Control` header when the secret shows: the browser may then keep a copy of the secret.
-OmniSecurity throws an exception for that in the Faces project stage `Development`, and logs a warning in any other stage.
-In that case, map a filter to the page which sets it earlier, such as the [`CacheControlFilter`](https://showcase.omnifaces.org/filters/CacheControlFilter) of OmniFaces.
+OmniSecurity sets the `Cache-Control` header before the page renders, unless you [turn that off](#private-pages-and-the-back-button).
+On a long page, it can then be too late for the header when the secret shows: OmniSecurity throws an exception for that [during development](#development-stage), and else logs a warning.
+In that case, map the [`CacheControlFilter`](https://showcase.omnifaces.org/filters/CacheControlFilter) of OmniFaces to the page.
 
 </details>
 
@@ -2585,6 +2617,23 @@ public boolean isMfaSetupAllowedAtLogin() {
 
 OmniSecurity calls it outside the transaction of your `SecurityUserStore` implementation, so what it reads must be loaded already: that is why the collection is eager here.
 
+It must also be up to date.
+A persistence provider with a second-level cache, such as EclipseLink, may keep the user with this collection across requests.
+When you then only `persist` a passkey, the collection stays empty, and whoever has the password can still set up an app.
+So add the passkey to the collection as well:
+
+```java
+@Transactional
+public void addPasskey(User user, Passkey passkey) {
+    var managed = entityManager.find(User.class, user.getId());
+    passkey.setUser(managed);
+    entityManager.persist(passkey);
+    managed.getPasskeys().add(passkey);
+}
+```
+
+When you delete a passkey, remove it from the collection as well: do not delete it by a query alone.
+
 This is what a login by password, link or provider then does for a user who must have MFA:
 
 | The user has | `isMfaSetupAllowedAtLogin()` | Login by password, link or provider |
@@ -2758,6 +2807,17 @@ When a proxy in front changes the `Host` header, only `baseURL` and `additionalA
 Some servers forward a refused `POST` as a `POST` to your own error page for status 403; the response is then empty, without that page.
 On most servers, that also holds for a refused `GET`.
 `SameSite=Lax` on the session cookie is not enough with [remember me](#remember-me), because Jakarta Security offers no `SameSite` for its cookie, which then logs in instead.
+
+### Development stage
+
+Some mistakes in how your application calls OmniSecurity throw an exception during development, so that you notice them, and only log a warning in production, so that your users can go on.
+OmniSecurity takes it that your application is under development in one of these cases:
+
+- the context parameter `jakarta.faces.PROJECT_STAGE` in `web.xml` is `Development`, also when your application does not use Faces
+- that parameter is not set, and the host of `@SecurityConfig(baseURL)` is your own machine, such as `http://localhost:8080/app`
+
+A private network address does not count, and neither does a `baseURL` with a `#{...}` expression.
+OmniSecurity never looks at the host of the request for this: behind a reverse proxy, that may be `localhost` in production too.
 
 ## Server configuration
 

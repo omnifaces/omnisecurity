@@ -31,7 +31,8 @@ import org.omnifaces.security.test.app.UserService;
  * logs out by {@link HttpServletRequest#logout()} alone. Prints the outcome.
  */
 @WebServlet(
-    { "/create", "/login", "/addadmin", "/removeadmin", "/sethash", "/unverify", "/delete", "/changepassword", "/refresh", "/requestlogout", "/logout" }
+    { "/create", "/login", "/addadmin", "/removeadmin", "/sethash", "/unverify", "/delete", "/changepassword", "/refresh", "/caching", "/requestlogout",
+        "/logout" }
 )
 public class AccountServlet extends HttpServlet {
 
@@ -52,6 +53,9 @@ public class AccountServlet extends HttpServlet {
     @Inject
     private Refresh refresh;
 
+    @Inject
+    private Caching caching;
+
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
         var email = request.getParameter("email");
@@ -68,6 +72,10 @@ public class AccountServlet extends HttpServlet {
             case "/delete" -> userService.delete(email);
             case "/changepassword" -> writer.print(changePassword(request.getParameter("current"), request.getParameter("password")));
             case "/refresh" -> refresh.setOn(Boolean.parseBoolean(request.getParameter("on")));
+            case "/caching" -> {
+                caching.setPrevented(Boolean.parseBoolean(request.getParameter("prevented")));
+                caching.setStaticPath(request.getParameter("staticPath"));
+            }
             case "/logout" -> authenticator.logout();
             case "/requestlogout" -> logout(request);
             default -> throw new IllegalArgumentException(request.getServletPath());

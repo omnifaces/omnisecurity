@@ -39,6 +39,8 @@ public final class SavedRequest {
     private static final String GET = "GET";
     private static final String FETCH_DESTINATION = "Sec-Fetch-Dest";
     private static final String DOCUMENT = "document";
+    private static final String FETCH_SITE = "Sec-Fetch-Site";
+    private static final String SAME_ORIGIN = "same-origin";
     private static final String REFERER = "Referer";
     private static final String DOT = ".";
     private static final String DOT_DOT = "..";
@@ -66,25 +68,37 @@ public final class SavedRequest {
 
     /**
      * Remembers the URL of the given request, as the browser requested it also behind a forward, when it is a GET request for a page. A browser which loads
-     * e.g. an image says so by the {@code Sec-Fetch-Dest} header.
+     * e.g. an image says so by the {@code Sec-Fetch-Dest} header. Of any other request, such as the POST of a form, it remembers the page which sent it, see
+     * {@link #saveReferer(HttpServletRequest)}, unless that is a page of another origin.
      *
      * @param request The request which needs login.
      */
     static void save(HttpServletRequest request) {
         var destination = request.getHeader(FETCH_DESTINATION);
 
-        if (GET.equals(request.getMethod()) && (destination == null || DOCUMENT.equals(destination))) {
+        if (destination != null && !DOCUMENT.equals(destination)) {
+            return;
+        }
+
+        if (GET.equals(request.getMethod())) {
             var forwarded = request.getAttribute(FORWARD_REQUEST_URI);
             var path = forwarded == null ? request.getRequestURI() : forwarded.toString();
             var query = forwarded == null ? request.getQueryString() : request.getAttribute(FORWARD_QUERY_STRING);
             save(request, query == null ? path : path + "?" + query);
+            return;
+        }
+
+        var site = request.getHeader(FETCH_SITE);
+
+        if (site == null || SAME_ORIGIN.equals(site)) {
+            saveReferer(request);
         }
     }
 
     /**
-     * Remembers the path and query string of the {@code Referer} of the given request, which is the page of a Faces ajax request.
+     * Remembers the path and query string of the {@code Referer} of the given request, which is the page of a Faces ajax request or a form.
      *
-     * @param request The Faces ajax request which needs login.
+     * @param request The request which needs login.
      */
     static void saveReferer(HttpServletRequest request) {
         refererPath(request.getHeader(REFERER)).ifPresent(url -> save(request, url));

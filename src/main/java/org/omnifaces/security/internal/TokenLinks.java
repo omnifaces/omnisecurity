@@ -56,6 +56,10 @@ public class TokenLinks {
     private static final String MISSING_MAILER = "Sending links needs a CDI bean which implements SecurityMailer.";
     private static final String AMBIGUOUS_MAILER = "Sending links needs one CDI bean which implements SecurityMailer, not more.";
     private static final String SEND_FAILED = "Sending a link failed: ";
+    private static final String NEW_USER_NOT_FOUND = "The SecurityUserCreator returned true, but SecurityUserStore#isEmailInUse does not find the email which it"
+        + " got, so no email verification link is sent. It must store the user with exactly that email, and commit it before it returns.";
+    private static final Runnable NOTHING = () -> {
+    };
     private static final char ENCODED = '%';
     private static final String TOO_SOON_KEY = TokenLinks.class.getName() + ".TOO_SOON";
     private static final String FOLDER_END = "/";
@@ -231,7 +235,7 @@ public class TokenLinks {
             return false;
         }
 
-        sendCounted(kind, settings, tokenStore, email, allowed);
+        sendCounted(kind, settings, tokenStore, email, allowed, NOTHING);
         return true;
     }
 
@@ -239,17 +243,33 @@ public class TokenLinks {
      * Sends a link as {@link #send(LinkKind, String)} does, after {@link #allowsSend(LinkKind, String)} counted it.
      */
     void sendCounted(LinkKind kind, String email) {
-        sendCounted(kind, Settings.of(kind), tokenStores.get(), email, user -> true);
+        sendCounted(kind, email, NOTHING);
+    }
+
+    /**
+     * Sends an email verification link as {@link #sendCounted(LinkKind, String)} does, to the user whom the application just stored with the given normalized
+     * email, and logs a warning when it did not.
+     */
+    void sendToNewUser(String email) {
+        sendCounted(LinkKind.EMAIL_VERIFICATION, email, () -> {
+            if (!userStores.isEmailInUse(email)) {
+                logger.warning(NEW_USER_NOT_FOUND);
+            }
+        });
+    }
+
+    private void sendCounted(LinkKind kind, String email, Runnable onNoLink) {
+        sendCounted(kind, Settings.of(kind), tokenStores.get(), email, user -> true, onNoLink);
     }
 
     private void sendCounted(
-        LinkKind kind, Settings settings, SecurityTokenStore<SecurityUser> tokenStore, String email, Predicate<SecurityUser> allowed
+        LinkKind kind, Settings settings, SecurityTokenStore<SecurityUser> tokenStore, String email, Predicate<SecurityUser> allowed, Runnable onNoLink
     )
     {
         var allowsUser = rateLimits.linkSendOfUser(kind, settings.rateLimit());
         mail(
             mailer -> create(kind, settings, tokenStore, email, allowed.and(user -> allowsUser.test(user.getEmail())))
-                .ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri(), link.email()))
+                .ifPresentOrElse(link -> kind.mail(mailer.get(), link.user(), link.uri(), link.email()), onNoLink)
         );
     }
 

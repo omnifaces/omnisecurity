@@ -116,7 +116,7 @@ public final class SecuritySettings {
     private static final Pattern TOKEN_PARAMETER = Pattern.compile("[A-Za-z0-9._~-]+");
     private static final String ANY = "*";
     private static final Pattern URL_PATTERN = Pattern.compile("(/[^*]*)?/\\*|\\*\\.[^*/]+");
-    private static final String INVALID_URL_PATTERN = "@SecurityConfig(refreshLoginExcludedPaths) must be paths which start with a slash and end with /*, or"
+    private static final String INVALID_URL_PATTERN = "@SecurityConfig(staticResourcePaths) must be paths which start with a slash and end with /*, or"
         + " extensions such as *.png: %s";
     private static final String INVALID_BOOLEAN = "@SecurityConfig(%s) must be true or false: %s";
     private static final int TOTP_SECRET_KEY_BYTES = 32;
@@ -145,7 +145,7 @@ public final class SecuritySettings {
      */
     private record Expressions(
         Expression loginPage, Expression landingPage, Expression logoutPage,
-        Expression refreshLoginOnUserChange, List<Expression> refreshLoginExcludedPaths, Expression sessionMaxAge,
+        Expression refreshLoginOnUserChange, List<Expression> staticResourcePaths, Expression preventPrivatePageCaching, Expression sessionMaxAge,
         Expression clientRateLimit, Expression loginRateLimit,
         Expression rememberMeMaxAge, Expression rememberMeSliding,
         Expression baseURL, Expression refuseCrossSiteRequests, List<Expression> additionalAllowedOrigins, Expression tokenParameter, Expression linkRateLimit,
@@ -255,7 +255,8 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.landingPage(), el),
             ExpressionResolver.parse(config.logoutPage(), el),
             ExpressionResolver.parse(config.refreshLoginOnUserChange(), el),
-            Arrays.stream(config.refreshLoginExcludedPaths()).map(exclude -> ExpressionResolver.parse(exclude, el)).toList(),
+            Arrays.stream(config.staticResourcePaths()).map(path -> ExpressionResolver.parse(path, el)).toList(),
+            ExpressionResolver.parse(config.preventPrivatePageCaching(), el),
             ExpressionResolver.parse(config.sessionMaxAge(), el),
             ExpressionResolver.parse(config.clientRateLimit(), el),
             ExpressionResolver.parse(config.loginRateLimit(), el),
@@ -367,7 +368,11 @@ public final class SecuritySettings {
             isRefreshLoginOnUserChange();
         }
 
-        resolved.refreshLoginExcludedPaths().stream().filter(exclude -> !exclude.hasEL()).forEach(exclude -> requireUrlPattern(exclude.evaluate()));
+        if (!resolved.preventPrivatePageCaching().hasEL()) {
+            isPreventPrivatePageCaching();
+        }
+
+        resolved.staticResourcePaths().stream().filter(path -> !path.hasEL()).forEach(path -> requireUrlPattern(path.evaluate()));
 
         if (!resolved.clientRateLimit().hasEL()) {
             getClientRateLimit();
@@ -421,7 +426,7 @@ public final class SecuritySettings {
             }
 
             for (var kind : LinkKind.values()) {
-                if (!hasLinkPageEL(resolved, kind) && hasLinkPage(kind)) {
+                if (hasFixedLinkPage(kind)) {
                     getLinkPageURI(kind);
                 }
             }
@@ -582,27 +587,36 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns whether {@link SecurityConfig#refreshLoginExcludedPaths()} has any.
+     * Returns whether the browser may not store the responses of a logged-in session, see {@link SecurityConfig#preventPrivatePageCaching()}.
      *
-     * @return Whether {@link SecurityConfig#refreshLoginExcludedPaths()} has any.
+     * @return Whether the browser may not store the responses of a logged-in session.
      */
-    boolean hasRefreshLoginExcludedPaths() {
-        return !expressions().refreshLoginExcludedPaths().isEmpty();
+    boolean isPreventPrivatePageCaching() {
+        return parseBoolean("preventPrivatePageCaching", expressions().preventPrivatePageCaching().evaluate());
     }
 
     /**
-     * Returns whether one of the {@link SecurityConfig#refreshLoginExcludedPaths()} matches the given path.
+     * Returns whether {@link SecurityConfig#staticResourcePaths()} has any.
+     *
+     * @return Whether {@link SecurityConfig#staticResourcePaths()} has any.
+     */
+    boolean hasStaticResourcePaths() {
+        return !expressions().staticResourcePaths().isEmpty();
+    }
+
+    /**
+     * Returns whether one of the {@link SecurityConfig#staticResourcePaths()} matches the given path.
      *
      * @param servletPath The servlet path of the request.
      * @param pathInfo The path info of the request, or {@code null}.
-     * @return Whether one of the {@link SecurityConfig#refreshLoginExcludedPaths()} matches it.
+     * @return Whether one of the {@link SecurityConfig#staticResourcePaths()} matches it.
      * @throws IllegalStateException When one is invalid.
      */
-    boolean isRefreshLoginExcluded(String servletPath, String pathInfo) {
+    boolean isStaticResource(String servletPath, String pathInfo) {
         var path = pathInfo == null ? servletPath : servletPath + pathInfo;
 
-        for (var exclude : expressions().refreshLoginExcludedPaths()) {
-            var pattern = requireUrlPattern(exclude.evaluate());
+        for (var configured : expressions().staticResourcePaths()) {
+            var pattern = requireUrlPattern(configured.evaluate());
 
             if (matches(pattern, path) || pathInfo != null && matches(pattern, pathInfo)) {
                 return true;
@@ -723,6 +737,17 @@ public final class SecuritySettings {
     }
 
     /**
+     * Returns whether the {@link SecurityConfig#baseURL()} is on the machine of the developer, such as {@code http://localhost:8080/app}. One with
+     * {@code #{...}} never is: it can follow the request, whose host may be {@code localhost} behind a reverse proxy.
+     *
+     * @return Whether the {@link SecurityConfig#baseURL()} is on the machine of the developer.
+     */
+    boolean isBaseURLOnLoopback() {
+        var baseURL = expressions().baseURL();
+        return !baseURL.hasEL() && hasLinks() && LocalHosts.isLoopback(URI.create(getBaseURL()).getHost());
+    }
+
+    /**
      * Returns whether to refuse a cross-site request, see {@link SecurityConfig#refuseCrossSiteRequests()}: {@code true} when that is empty.
      *
      * @return Whether to refuse a cross-site request.
@@ -809,6 +834,14 @@ public final class SecuritySettings {
      */
     boolean hasLinkPage(LinkKind kind) {
         return kind.defaultsToLoginPage() || !linkExpressions(expressions(), kind).page().evaluate().isEmpty();
+    }
+
+    /**
+     * Returns whether a link of the given kind has a page to open, as {@link #hasLinkPage(LinkKind)} does, as far as that is known without evaluating a
+     * {@code #{...}} expression, which may need a request.
+     */
+    boolean hasFixedLinkPage(LinkKind kind) {
+        return hasLinks() && !hasLinkPageEL(expressions(), kind) && hasLinkPage(kind);
     }
 
     /**

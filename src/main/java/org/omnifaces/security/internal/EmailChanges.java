@@ -21,7 +21,11 @@ import java.util.Optional;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 
+import jakarta.enterprise.inject.spi.Bean;
+import jakarta.enterprise.inject.spi.BeanManager;
+
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.SecurityMailer;
 import org.omnifaces.security.SecurityToken;
 import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityTokenType;
@@ -44,6 +48,8 @@ record EmailChanges(SecurityUserStore<SecurityUser> userStore, SecurityTokenStor
     private static final String MAILBOX_KEY = "email change from mailbox ";
     private static final String FORGET_FAILED = "The email is changed back, but the limit of the earlier change stays until it expires. The token store failed: ";
 
+    private static final RequiredMethods METHODS = new RequiredMethods("emailChangePage", "leave emailChangePage out");
+
     private static final Logger logger = Logger.getLogger(EmailChanges.class.getName());
 
     /**
@@ -63,6 +69,34 @@ record EmailChanges(SecurityUserStore<SecurityUser> userStore, SecurityTokenStor
          */
         void mail(SecurityUser user, String oldEmail, String undoToken);
 
+    }
+
+    /**
+     * Checks that the stores and the mailer of the application have the methods which change an email: a missing one would else show only once the old email
+     * has the notice.
+     *
+     * @param beanManager The bean manager of the application.
+     * @param undoable Whether the old email can undo a change.
+     * @throws IllegalStateException When one is missing.
+     */
+    static void require(BeanManager beanManager, boolean undoable) {
+        RequiredMethods.findBean(beanManager, RequiredMethods.USER_STORE).map(Bean::getBeanClass).ifPresent(type -> {
+            METHODS.require(SecurityUserStore.class, "updateEmail", type);
+
+            if (undoable) {
+                METHODS.require(SecurityUserStore.class, "updatePasswordHash", type);
+            }
+        });
+        RequiredMethods.findBean(beanManager, RequiredMethods.TOKEN_STORE).map(Bean::getBeanClass)
+            .ifPresent(type -> METHODS.require(SecurityTokenStore.class, "persist", type));
+        RequiredMethods.findBean(beanManager, RequiredMethods.MAILER).map(Bean::getBeanClass).ifPresent(type -> {
+            METHODS.require(SecurityMailer.class, "sendEmailChange", type);
+            METHODS.require(SecurityMailer.class, "sendEmailChangeNotice", type);
+
+            if (undoable) {
+                METHODS.require(SecurityMailer.class, "sendEmailChangeUndoNotice", type);
+            }
+        });
     }
 
     /**

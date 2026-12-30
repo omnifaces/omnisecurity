@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -157,8 +158,8 @@ class CredentialChangeTest {
     private static class ConfigWithoutRefresh {
     }
 
-    @SecurityConfig(refreshLoginExcludedPaths = {})
-    private static class ConfigWithoutExcludes {
+    @SecurityConfig(staticResourcePaths = {})
+    private static class ConfigWithoutStaticResourcePaths {
     }
 
     @SecurityConfig(refreshLoginOnUserChange = "false", sessionMaxAge = "0")
@@ -227,6 +228,8 @@ class CredentialChangeTest {
         private boolean hidden;
         private Runnable afterChange = () -> {
         };
+        private Runnable duringCode = () -> {
+        };
 
         void reset(String passwordHash) {
             user = new User(user.email(), passwordHash, user.emailVerified(), user.totpSecret(), user.loginFailures());
@@ -277,6 +280,7 @@ class CredentialChangeTest {
 
         @Override
         public boolean updateTotpTimeStep(SecurityUser changed, long timeStep) {
+            duringCode.run();
             return true;
         }
 
@@ -791,9 +795,9 @@ class CredentialChangeTest {
     }
 
     @Test
-    void facesResourceFindsUserAgainWithoutExcludes() {
+    void facesResourceFindsUserAgainWithoutStaticResourcePaths() {
         settings.unregister();
-        configure(ConfigWithoutExcludes.class);
+        configure(ConfigWithoutStaticResourcePaths.class);
         assertTrue(isSessionRestoredFor(PAGE));
         assertFalse(sessionAttributes.containsKey(CHECK));
         users.hidden = true;
@@ -1052,6 +1056,30 @@ class CredentialChangeTest {
     }
 
     @Test
+    void rightCodeIsRefusedWhenPasswordGetsBlockedDuringVerification() {
+        reconfigure(ConfigWithMaxLoginFailures.class);
+        logInSession();
+        var secret = enableMfaAndGetSecret(OLD);
+        assertTrue(mfa().holdBack(request, login(OLD), true, false).isEmpty());
+        assertRefusedWhenBlockedMeanwhile(() -> mfa().verifyPending(request, codeOf(secret)).isPresent());
+        assertRefusedWhenBlockedMeanwhile(() -> mfa().isConfirmed(request, users.user, codeOf(secret)));
+        assertRefusedWhenBlockedMeanwhile(() -> mfa().disable(request, users.user, codeOf(secret)));
+        assertNotNull(users.user.totpSecret());
+    }
+
+    @Test
+    void rightCodeOfOtherLoginGoesOnWhenPasswordGetsBlockedDuringVerification() {
+        reconfigure(ConfigWithMaxLoginFailures.class);
+        logInSession();
+        var secret = enableMfaAndGetSecret(OLD);
+        assertTrue(mfa().holdBack(request, Optional.of(users.user), false, false).isEmpty());
+        users.setLoginFailures(1);
+        users.duringCode = () -> users.setLoginFailures(MAX_LOGIN_FAILURES);
+        assertTrue(mfa().verifyPending(request, codeOf(secret)).isPresent());
+        assertEquals(MAX_LOGIN_FAILURES, users.user.loginFailures());
+    }
+
+    @Test
     void otherLoginWhichWaitsForCodeGoesOnWhenPasswordIsBlocked() {
         reconfigure(ConfigWithMaxLoginFailures.class);
         logInSession();
@@ -1101,6 +1129,13 @@ class CredentialChangeTest {
         configure(config);
     }
 
+    private void assertRefusedWhenBlockedMeanwhile(BooleanSupplier attempt) {
+        users.setLoginFailures(0);
+        users.duringCode = () -> users.setLoginFailures(MAX_LOGIN_FAILURES);
+        assertFalse(attempt.getAsBoolean());
+        assertEquals(MAX_LOGIN_FAILURES, users.user.loginFailures());
+    }
+
     private void failCodes(int count) {
         for (var failure = 0; failure < count; failure++) {
             assertTrue(mfa().verifyPending(request, WRONG_CODE).isEmpty());
@@ -1142,9 +1177,21 @@ class CredentialChangeTest {
     }
 
     private List<String> enableMfa(String password) {
-        var user = Optional.<SecurityUser>of(users.user);
-        var secret = mfa().getSetup(request, user).orElseThrow().getSecret();
-        return mfa().enable(request, user, password, codeOf(secret)).orElseThrow().recoveryCodes();
+        return enableMfa(password, offeredSecret());
+    }
+
+    private List<String> enableMfa(String password, String secret) {
+        return mfa().enable(request, Optional.of(users.user), password, codeOf(secret)).orElseThrow().recoveryCodes();
+    }
+
+    private String enableMfaAndGetSecret(String password) {
+        var secret = offeredSecret();
+        enableMfa(password, secret);
+        return secret;
+    }
+
+    private String offeredSecret() {
+        return mfa().getSetup(request, Optional.of(users.user)).orElseThrow().getSecret();
     }
 
     private static String codeOf(String secret) {

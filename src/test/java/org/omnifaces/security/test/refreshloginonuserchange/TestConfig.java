@@ -16,7 +16,7 @@ import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 @SecurityConfig(
-    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, refreshLoginOnUserChange = "#{refresh.on}"
+    clientRateLimit = OmniSecurityIT.NO_RATE_LIMIT, loginRateLimit = OmniSecurityIT.NO_RATE_LIMIT, refreshLoginOnUserChange = "#{refresh.on}", staticResourcePaths = "#{caching.staticPath}", preventPrivatePageCaching = "#{caching.prevented}"
 )
 public class TestConfig {
 }

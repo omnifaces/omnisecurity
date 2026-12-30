@@ -18,15 +18,14 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Tells whether a host is a local one: loopback, {@code *.localhost}, {@code *.local}, or a private, link-local or CGNAT address. It only looks at the name,
- * and never resolves it.
+ * Tells whether a host is this machine itself, or a local one: that, {@code *.local}, or a private, link-local or CGNAT address. It only looks at the name, and
+ * never resolves it.
  */
 final class LocalHosts {
 
     private static final String LOCALHOST = "localhost";
     private static final String LOCALHOST_SUFFIX = ".localhost";
     private static final String MDNS_SUFFIX = ".local";
-    private static final String IPV6_SEPARATOR = ":";
     private static final Set<String> IPV6_LOOPBACK = Set.of("::1", "0:0:0:0:0:0:0:1");
     private static final Pattern TRAILING_DOT = Pattern.compile("\\.$");
     private static final Pattern IPV6_BRACKETS = Pattern.compile("^\\[|\\]$");
@@ -46,14 +45,25 @@ final class LocalHosts {
 
     }
 
-    /** Private (RFC 1918), loopback, CGNAT (RFC 6598) and link-local IPv4 addresses. */
+    private static final List<Range> LOOPBACK_IPV4 = List.of(new Range(127, 0, MAX_OCTET));
+
+    /** Private (RFC 1918), CGNAT (RFC 6598) and link-local IPv4 addresses. */
     private static final List<Range> LOCAL_IPV4 = List.of(
-        new Range(10, 0, MAX_OCTET), new Range(172, 16, 31), new Range(192, 168, 168), new Range(127, 0, MAX_OCTET), new Range(100, 64, 127),
-        new Range(169, 254, 254)
+        new Range(10, 0, MAX_OCTET), new Range(172, 16, 31), new Range(192, 168, 168), new Range(100, 64, 127), new Range(169, 254, 254)
     );
 
     private LocalHosts() {
         throw new AssertionError();
+    }
+
+    /**
+     * Returns whether the given host is this machine itself: {@code localhost}, {@code *.localhost}, or a loopback address.
+     *
+     * @param host The host, e.g. as {@link java.net.URI#getHost()} returns it; an IPv6 address may be in brackets.
+     * @return Whether the given host is this machine itself.
+     */
+    static boolean isLoopback(String host) {
+        return isLoopbackName(normalize(host));
     }
 
     /**
@@ -64,17 +74,28 @@ final class LocalHosts {
      * @return Whether the given host is a local one.
      */
     static boolean isLocal(String host) {
-        var name = TRAILING_DOT.matcher(host.toLowerCase(Locale.ROOT)).replaceFirst("");
+        var name = normalize(host);
+        return isLoopbackName(name) || name.endsWith(MDNS_SUFFIX) || LOCAL_IPV6.matcher(addressOf(name)).find() || isWithin(LOCAL_IPV4, name);
+    }
 
-        if (LOCALHOST.equals(name) || name.endsWith(LOCALHOST_SUFFIX) || name.endsWith(MDNS_SUFFIX)) {
-            return true;
-        }
+    // Helpers ---------------------------------------------------------------------------------------------------------
 
-        if (name.contains(IPV6_SEPARATOR)) {
-            var address = IPV6_BRACKETS.matcher(name).replaceAll("");
-            return IPV6_LOOPBACK.contains(address) || LOCAL_IPV6.matcher(address).find();
-        }
+    private static String normalize(String host) {
+        return TRAILING_DOT.matcher(host.toLowerCase(Locale.ROOT)).replaceFirst("");
+    }
 
+    private static boolean isLoopbackName(String name) {
+        return LOCALHOST.equals(name) || name.endsWith(LOCALHOST_SUFFIX) || IPV6_LOOPBACK.contains(addressOf(name)) || isWithin(LOOPBACK_IPV4, name);
+    }
+
+    private static String addressOf(String name) {
+        return IPV6_BRACKETS.matcher(name).replaceAll("");
+    }
+
+    /**
+     * Returns whether the given name is an IPv4 address within one of the given ranges.
+     */
+    private static boolean isWithin(List<Range> ranges, String name) {
         var octets = name.split("\\.", -1);
 
         if (octets.length != IPV4_OCTETS) {
@@ -89,7 +110,7 @@ final class LocalHosts {
             }
         }
 
-        return LOCAL_IPV4.stream().anyMatch(range -> range.contains(numbers[0], numbers[1]));
+        return ranges.stream().anyMatch(range -> range.contains(numbers[0], numbers[1]));
     }
 
 }

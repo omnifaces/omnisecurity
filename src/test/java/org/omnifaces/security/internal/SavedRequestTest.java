@@ -18,10 +18,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.internal.Stubs.stub;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpSession;
 
 import org.junit.jupiter.api.Test;
 
@@ -82,6 +85,44 @@ class SavedRequestTest {
 
     private static Optional<String> requestedPath(String url) {
         return SavedRequest.requestedPathOf(stub(HttpServletRequest.class, (method, args) -> "getContextPath".equals(method) ? "/app" : url));
+    }
+
+    @Test
+    void postOfFormRemembersItsPage() {
+        assertEquals(Optional.of("/app/form?a=1"), saved(Map.of("Referer", "https://host/app/form?a=1")));
+        assertEquals(
+            Optional.of("/app/form"), saved(Map.of("Referer", "https://host/app/form", "Sec-Fetch-Dest", "document", "Sec-Fetch-Site", "same-origin"))
+        );
+    }
+
+    @Test
+    void postOfOtherOriginOrWithinFrameIsNotRemembered() {
+        for (var site : List.of("cross-site", "same-site", "none")) {
+            assertEquals(Optional.empty(), saved(Map.of("Referer", "https://other/app/form", "Sec-Fetch-Site", site)), site);
+        }
+
+        assertEquals(Optional.empty(), saved(Map.of("Referer", "https://host/app/form", "Sec-Fetch-Dest", "iframe")));
+        assertEquals(Optional.empty(), saved(Map.of()));
+    }
+
+    /**
+     * Returns the URL which a POST with the given headers saves.
+     */
+    private static Optional<String> saved(Map<String, String> headers) {
+        var attributes = new HashMap<String, Object>();
+        var session = stub(HttpSession.class, (method, args) -> switch (method) {
+            case "getAttribute" -> attributes.get(args[0]);
+            case "setAttribute" -> attributes.put((String) args[0], args[1]);
+            default -> throw new UnsupportedOperationException(method);
+        });
+        var request = stub(HttpServletRequest.class, (method, args) -> switch (method) {
+            case "getMethod" -> "POST";
+            case "getHeader" -> headers.get(args[0]);
+            case "getSession" -> session;
+            default -> throw new UnsupportedOperationException(method);
+        });
+        SavedRequest.save(request);
+        return SavedRequest.find(request);
     }
 
     @Test

@@ -65,8 +65,8 @@ import org.omnifaces.security.internal.UserStores;
  * <p>
  * Do not call within a transaction of the application a method which signs up, logs in, sends a link or changes a user: the stores must commit by themselves. A
  * method which only reads, such as {@link #getUser()}, is fine to be called within a transaction. Any of the former, except
- * {@link #forgetRememberMe(SecurityUser)}, throws {@link IllegalStateException} within a Jakarta transaction when the Faces project stage is
- * {@code Development}, by its context parameter in {@code web.xml}, and logs a warning in any other stage.
+ * {@link #forgetRememberMe(SecurityUser)}, throws {@link IllegalStateException} within a Jakarta transaction during development, see
+ * {@link SecurityConfig#baseURL()}, and else logs a warning.
  */
 @ApplicationScoped
 public class SecurityAuthenticator {
@@ -1151,13 +1151,14 @@ public class SecurityAuthenticator {
      * Returns what the user needs to add the application to an authenticator app: the logged-in user, or the one whose login waits for the setup, see
      * {@link #isMfaSetupPending()}. Show its URI as QR code, drawn by the page or the application itself, and its secret as text. The session keeps the same
      * secret until {@link #enableMfa(String, String)} confirms it, or the password changes. The authenticator app shows the {@link SecurityConfig#totpIssuer()}
-     * and the email of the user. The response gets {@code Cache-Control: no-store}, so call it before the response is written, or set that header earlier.
+     * and the email of the user. The response gets {@code Cache-Control: no-store}: without {@link SecurityConfig#preventPrivatePageCaching()}, call it before
+     * the response is written, or set that header earlier.
      *
      * @return The setup; empty when nobody can set up MFA in the current request, see {@link #isMfaSetupAvailable()} and {@link #isMfaSetupPending()}.
      * @throws IllegalStateException When a user can set up MFA but the application has no {@link SecurityTokenStore}, or {@link SecurityConfig#totpSecretKey()}
      * is missing or invalid, when {@link SecurityConfig#totpIssuer()} is empty and a configured {@link SecurityConfig#baseURL()} is invalid, when the current
-     * thread handles no request, or when the response is committed already without that header in the Faces project stage {@code Development}; in any other
-     * stage, the latter logs a warning.
+     * thread handles no request, or when the response is committed already without that header during development, see {@link SecurityConfig#baseURL()}; else,
+     * the latter logs a warning.
      */
     public Optional<SecurityTotpSetup> getTotpSetup() {
         var setup = mfa.getSetup(CurrentExchange.request(), getUser());

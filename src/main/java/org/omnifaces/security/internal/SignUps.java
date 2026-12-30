@@ -96,7 +96,7 @@ public class SignUps {
         }
 
         if (created) {
-            tokenLinks.sendCounted(LinkKind.EMAIL_VERIFICATION, email);
+            tokenLinks.sendToNewUser(email);
         }
     }
 
