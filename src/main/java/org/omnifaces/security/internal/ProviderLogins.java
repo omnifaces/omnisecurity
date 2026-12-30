@@ -19,6 +19,7 @@ import static org.omnifaces.security.internal.ProviderClient.errorCode;
 import java.io.IOException;
 import java.net.URI;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Logger;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -28,6 +29,7 @@ import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.SecurityOAuthUser;
 import org.omnifaces.security.SecurityProviderLink;
 import org.omnifaces.security.SecurityProviderStatus;
@@ -140,19 +142,39 @@ public class ProviderLogins {
 
     /**
      * Links the login with the given subject by the given provider to the given logged-in user, and returns whether it is linked now. A link which it makes
-     * while the password or the MFA of the user changes, e.g. by a reset, is undone.
+     * while the password or the MFA of the user changes, e.g. by a reset, is undone. The user gets a notice of a new link, unless it is known to be undone;
+     * also when a check after it throws.
      */
     boolean linkWhileLoggedIn(HttpServletRequest request, SecurityUser user, String provider, String subject) {
-        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user) || !externalLogins.link(user, provider, subject)) {
+        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user)) {
             return false;
         }
 
-        if (!SessionLoginInterceptor.isCurrent(userStores.get(), request, user) || !isUnchanged(user)) {
-            externalLogins.unlink(user, provider);
-            return false;
+        var outcome = externalLogins.link(user, provider, subject);
+
+        if (outcome != ExternalLogins.Outcome.LINKED) {
+            return outcome == ExternalLogins.Outcome.ALREADY_LINKED && isStillAllowed(request, user);
         }
 
-        return true;
+        var undone = new AtomicBoolean();
+
+        try {
+            if (!isStillAllowed(request, user)) {
+                externalLogins.unlink(user, provider, () -> undone.set(true));
+                undone.set(true); // A reset meanwhile may have unlinked it already.
+            }
+        }
+        finally {
+            if (!undone.get()) {
+                tokenLinks.sendChangeNotice(user, SecurityLoginChange.PROVIDER_LINKED);
+            }
+        }
+
+        return !undone.get();
+    }
+
+    private boolean isStillAllowed(HttpServletRequest request, SecurityUser user) {
+        return SessionLoginInterceptor.isCurrent(userStores.get(), request, user) && isUnchanged(user);
     }
 
     private boolean isUnchanged(SecurityUser user) {

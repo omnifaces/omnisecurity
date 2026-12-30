@@ -28,6 +28,7 @@ import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.internal.PasswordRules;
 import org.omnifaces.security.test.OmniSecurityIT;
@@ -66,6 +67,15 @@ public class PasswordResetIT extends OmniSecurityIT {
     void linksDoNotLogInAndStoreWorks() {
         linkLogin(false, false);
         post("failstore", Map.of("failing", "false"));
+    }
+
+    @Test
+    void userGetsNoticeOfReset() {
+        var email = signUp(true);
+        var token = tokenOf(createLink(LinkKind.PASSWORD_RESET, email));
+        assertEquals("true", reset(token, NEW_PASSWORD));
+        assertEquals("false", reset(token, NEW_PASSWORD));
+        assertEquals(SecurityLoginChange.PASSWORD_RESET.name(), awaitNotices(email));
     }
 
     @Test

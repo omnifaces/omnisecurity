@@ -75,6 +75,11 @@ class OptionalMethodsTest {
             throw new AssertionError();
         }
 
+        @Override
+        public void sendLoginChangeNotice(User user, SecurityLoginChange change) {
+            throw new AssertionError();
+        }
+
     }
 
     private static class UserStore implements SecurityUserStore<User> {

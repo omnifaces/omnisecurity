@@ -35,6 +35,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.SecurityProviderStatus;
 import org.omnifaces.security.test.OmniSecurityIT;
 import org.omnifaces.security.test.ProviderMock;
@@ -88,6 +89,23 @@ public class ProviderIT extends OmniSecurityIT {
     @AfterAll
     void stopMock() {
         mock.close();
+    }
+
+    @Test
+    void userGetsNoticeOfNewAndRemovedLink() {
+        var email = create();
+        var subject = email();
+        login(email);
+        get(mock.logIn(location(link(UNVERIFIED, PASSWORD)), unverifiedClaims(subject, subject)));
+        assertEquals(SecurityLoginChange.PROVIDER_LINKED.name(), awaitNotices(email));
+        get(mock.logIn(location(link(UNVERIFIED, PASSWORD)), unverifiedClaims(subject, subject)));
+        assertEquals(SecurityProviderStatus.LINKED.name(), status());
+        post("unlink", Map.of("provider", UNVERIFIED));
+        assertEquals(SecurityLoginChange.PROVIDER_UNLINKED.name(), awaitNotices(email));
+        post("unlink", Map.of("provider", UNVERIFIED));
+        link(UNVERIFIED, "wrong");
+        get(mock.logIn(location(link(UNVERIFIED, PASSWORD)), unverifiedClaims(subject, subject)));
+        assertEquals(SecurityLoginChange.PROVIDER_LINKED.name(), awaitNotices(email));
     }
 
     @Test

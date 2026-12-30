@@ -13,7 +13,6 @@
 package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -46,13 +45,13 @@ class ExternalLoginsTest {
     @Test
     void sameUserLinkedByOtherRequestIsLinked() {
         linkedByOtherRequest = alice;
-        assertTrue(externalLogins().link(alice, PROVIDER, SUBJECT));
+        assertEquals(ExternalLogins.Outcome.ALREADY_LINKED, externalLogins().link(alice, PROVIDER, SUBJECT));
     }
 
     @Test
     void otherUserLinkedByOtherRequestIsNotLinked() {
         linkedByOtherRequest = bob;
-        assertFalse(externalLogins().link(alice, PROVIDER, SUBJECT));
+        assertEquals(ExternalLogins.Outcome.LINKED_TO_OTHER, externalLogins().link(alice, PROVIDER, SUBJECT));
     }
 
     @Test
@@ -70,7 +69,7 @@ class ExternalLoginsTest {
     @Test
     void loginLinkedByOtherRequestIsUsedWhenStoreThrowsCheckedException() {
         linkedByOtherRequest = alice;
-        assertTrue(externalLogins(new UncommittableStore()).link(alice, PROVIDER, SUBJECT));
+        assertEquals(ExternalLogins.Outcome.ALREADY_LINKED, externalLogins(new UncommittableStore()).link(alice, PROVIDER, SUBJECT));
         linked = false;
         assertSame(alice, externalLogins(new UncommittableStore()).createUser(PROVIDER, LOGIN).orElseThrow());
     }

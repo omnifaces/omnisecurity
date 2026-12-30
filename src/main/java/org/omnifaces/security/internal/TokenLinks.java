@@ -37,6 +37,7 @@ import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.SecurityMailer;
 import org.omnifaces.security.SecurityToken;
 import org.omnifaces.security.SecurityTokenStore;
@@ -53,12 +54,13 @@ public class TokenLinks {
     private static final Logger logger = Logger.getLogger(TokenLinks.class.getName());
 
     private static final String GET = "GET";
-    private static final String MISSING_MAILER = "Sending links needs a CDI bean which implements SecurityMailer.";
-    private static final String AMBIGUOUS_MAILER = "Sending links needs one CDI bean which implements SecurityMailer, not more.";
+    private static final String MISSING_MAILER = "Mailing needs a CDI bean which implements SecurityMailer.";
+    private static final String AMBIGUOUS_MAILER = "Mailing needs one CDI bean which implements SecurityMailer, not more.";
     private static final String SEND_FAILED = "Sending a link failed: ";
+    private static final String NOTICE_FAILED = "Mailing the notice of a changed login failed: ";
     private static final String NEW_USER_NOT_FOUND = "The SecurityUserCreator returned true, but SecurityUserStore#isEmailInUse does not find the email which it"
         + " got, so no email verification link is sent. It must store the user with exactly that email, and commit it before it returns.";
-    private static final Runnable NOTHING = () -> {
+    static final Runnable NOTHING = () -> {
     };
     private static final char ENCODED = '%';
     private static final String TOO_SOON_KEY = TokenLinks.class.getName() + ".TOO_SOON";
@@ -360,6 +362,10 @@ public class TokenLinks {
      * Runs the given task with the {@link SecurityMailer} of the application in the background, and logs a warning when it fails or is rejected.
      */
     private void mail(Consumer<Supplier<SecurityMailer<SecurityUser>>> task) {
+        mail(SEND_FAILED, task);
+    }
+
+    private void mail(String failed, Consumer<Supplier<SecurityMailer<SecurityUser>>> task) {
         var mailer = mailer();
 
         try {
@@ -368,7 +374,7 @@ public class TokenLinks {
                     task.accept(mailer::get);
                 }
                 catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
-                    logSendFailure(e);
+                    logFailure(failed, e);
                 }
                 finally {
                     release(mailer);
@@ -377,11 +383,31 @@ public class TokenLinks {
         }
         catch (RejectedExecutionException e) {
             release(mailer);
-            logSendFailure(e);
+            logFailure(failed, e);
         }
         catch (RuntimeException e) {
             release(mailer);
             throw e;
+        }
+    }
+
+    /**
+     * Mails a notice of the given change, which is stored already, to the given user in the background, when the application has a {@link SecurityMailer}. It
+     * never throws, because the change stays: a failure is only logged as a warning.
+     *
+     * @param user The user.
+     * @param change What changed in how the user logs in.
+     */
+    public void sendChangeNotice(SecurityUser user, SecurityLoginChange change) {
+        if (!canSend()) {
+            return;
+        }
+
+        try {
+            mail(NOTICE_FAILED, mailer -> mailer.get().sendLoginChangeNotice(user, change));
+        }
+        catch (RuntimeException e) {
+            logger.log(WARNING, NOTICE_FAILED + e.getMessage(), e);
         }
     }
 
@@ -462,13 +488,22 @@ public class TokenLinks {
             .flatMap(
                 tokenStore -> verify(
                     new LinkKind.Use(
-                        userStores.get(), tokenStore, () -> passwordHashing.hash(password),
+                        userStores.get(), tokenStore, () -> passwordHashing.hash(password), user -> onPasswordStored(kind, user),
                         user -> LoginFailures.reset(userStores.get(), SecuritySettings.current(), user),
                         externalLogins::unlinkAll, this::notice
                     ), kind, token
                 )
             );
         return kind == LinkKind.PASSWORD_RESET ? verified.map(user -> userStores.get().findByCallerUniqueId(user.getCallerUniqueId()).orElse(user)) : verified;
+    }
+
+    /**
+     * Mails a notice to the given user whose new password is stored by a link of the given kind, unless the undo of an email change, which has its own notice.
+     */
+    private void onPasswordStored(LinkKind kind, SecurityUser user) {
+        if (kind == LinkKind.PASSWORD_RESET) {
+            sendChangeNotice(user, SecurityLoginChange.PASSWORD_RESET);
+        }
     }
 
     /**
@@ -679,9 +714,9 @@ public class TokenLinks {
      * Logs the given failure without its message, which may name an email; only that of an {@link UnsupportedOperationException} is logged, as it tells which
      * method the application has to implement.
      */
-    private static void logSendFailure(Exception e) {
-        logger.log(WARNING, () -> SEND_FAILED + (e instanceof UnsupportedOperationException ? e : e.getClass().getName()));
-        logger.log(FINE, SEND_FAILED, e);
+    private static void logFailure(String failed, Exception e) {
+        logger.log(WARNING, () -> failed + (e instanceof UnsupportedOperationException ? e : e.getClass().getName()));
+        logger.log(FINE, failed, e);
     }
 
 }

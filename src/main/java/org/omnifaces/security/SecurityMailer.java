@@ -19,11 +19,11 @@ import java.util.Optional;
  * Mails a user. Must be a CDI bean, when the application lets OmniSecurity sign up users by
  * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, or send magic links by {@link SecurityAuthenticator#sendMagicLink(String)},
  * verification links by {@link SecurityAuthenticator#sendEmailVerification(String)}, password reset links by
- * {@link SecurityAuthenticator#sendPasswordReset(String)}, or email change links by {@link SecurityAuthenticator#sendEmailChange(String, String)}. OmniSecurity
- * calls it in the background, on the default {@code ManagedExecutorService}, so the response time of the request does not tell whether an email is registered.
- * When it throws, OmniSecurity logs a warning, and the request does not notice. Only {@link #sendEmailChangeNotice(SecurityUser, String, Optional)} is called
- * on the thread of the request, and stops the email change when it throws. The rest runs without request scope, so it must not need a {@code @RequestScoped}
- * bean; make it e.g. {@code @ApplicationScoped}.
+ * {@link SecurityAuthenticator#sendPasswordReset(String)}, or email change links by {@link SecurityAuthenticator#sendEmailChange(String, String)}. When there
+ * is one, it also mails a notice of each {@link SecurityLoginChange}. OmniSecurity calls it in the background, on the default {@code ManagedExecutorService},
+ * so the response time of the request does not tell whether an email is registered. When it throws, OmniSecurity logs a warning, and the request does not
+ * notice. Only {@link #sendEmailChangeNotice(SecurityUser, String, Optional)} is called on the thread of the request, and stops the email change when it
+ * throws. The rest runs without request scope, so it must not need a {@code @RequestScoped} bean; make it e.g. {@code @ApplicationScoped}.
  * <p>
  * An example implementation:
  *
@@ -42,6 +42,19 @@ import java.util.Optional;
  *     &#64;Override
  *     public void sendPasswordReset(User user, URI link) {
  *         mailService.send(user.getEmail(), "Reset your password", link.toString());
+ *     }
+ *
+ *     &#64;Override
+ *     public void sendLoginChangeNotice(User user, SecurityLoginChange change) {
+ *         var what = switch (change) {
+ *             case PASSWORD_CHANGED, PASSWORD_RESET -&gt; "Your password is changed.";
+ *             case MFA_ENABLED -&gt; "Two-factor authentication is turned on.";
+ *             case MFA_DISABLED -&gt; "Two-factor authentication is turned off.";
+ *             case RECOVERY_CODES_REPLACED -&gt; "Your recovery codes are replaced.";
+ *             case PROVIDER_LINKED -&gt; "A login by another website is linked to your account.";
+ *             case PROVIDER_UNLINKED -&gt; "A login by another website is no longer linked to your account.";
+ *         };
+ *         mailService.send(user.getEmail(), "Your login is changed", what + " Was this not you? Contact us.");
  *     }
  *
  *     // Only for sendMagicLink.
@@ -91,6 +104,17 @@ public interface SecurityMailer<U extends SecurityUser> {
      * @param link The absolute password reset link, which lets the user set a new password once, within {@link SecurityConfig#passwordResetMaxAge()}.
      */
     void sendPasswordReset(U user, URI link);
+
+    /**
+     * Mails a notice to the given user that the given change was made in how the user logs in, so that the user knows of a change by somebody else.
+     * OmniSecurity calls it after the change is stored, in the background: when it throws, the change stays. It is not called for a change which the
+     * application itself makes in its {@link SecurityUserStore} or {@link SecurityExternalLoginStore}, nor for a change of the email or the undo of that, which
+     * have a notice of their own. Do not mail a link which logs in or changes anything: whoever made the change may read the mail too.
+     *
+     * @param user The user, whose {@link SecurityUser#getEmail()} the notice is for. Its other properties can be from before the change.
+     * @param change What changed.
+     */
+    void sendLoginChangeNotice(U user, SecurityLoginChange change);
 
     /**
      * Mails the given magic link to the given user. The default throws {@link UnsupportedOperationException}: an application which uses

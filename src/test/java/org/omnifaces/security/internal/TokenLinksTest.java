@@ -46,6 +46,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.SecurityMailer;
 import org.omnifaces.security.SecurityToken;
 import org.omnifaces.security.SecurityTokenStore;
@@ -189,6 +190,38 @@ class TokenLinksTest {
     }
 
     @Test
+    void noticeOfChangedLoginIsMailedInBackground() {
+        var tasks = new ArrayList<Runnable>();
+        assertEquals(List.of(), warningsOfNotice(mailers(), tasks::add));
+        assertEquals(List.of(), calls);
+        tasks.forEach(Runnable::run);
+        assertEquals(List.of("sendLoginChangeNotice MFA_ENABLED"), calls);
+        assertEquals(1, destroyedMailers);
+    }
+
+    @Test
+    void noticeOfChangedLoginNeedsNoMailer() {
+        assertEquals(List.of(), warningsOfNotice(mailers(true, false), Runnable::run));
+        assertEquals(List.of(), calls);
+    }
+
+    @Test
+    void noticeOfChangedLoginWhichCannotBeMailedIsOnlyLoggedWithCause() {
+        var ambiguous = warningsOfNotice(mailers(false, true), Runnable::run);
+        assertEquals(1, ambiguous.size(), ambiguous::toString);
+        assertTrue(ambiguous.get(0).contains("one CDI bean which implements SecurityMailer"), ambiguous::toString);
+        var missing = warningsOfNotice(mailers(), task -> {
+            throw new IllegalStateException("no executor");
+        });
+        assertEquals(List.of("Mailing the notice of a changed login failed: no executor"), missing);
+        var rejected = warningsOfNotice(mailers(), task -> {
+            throw new RejectedExecutionException();
+        });
+        assertEquals(List.of("Mailing the notice of a changed login failed: " + RejectedExecutionException.class.getName()), rejected);
+        assertEquals(List.of(), calls);
+    }
+
+    @Test
     void missingExecutorFailsAndDestroysMailer() {
         assertThrows(IllegalStateException.class, () -> warningsOfSend(EMAIL, task -> {
             throw new IllegalStateException();
@@ -233,7 +266,7 @@ class TokenLinksTest {
             calls.clear();
             failingUnblock = false;
             TokenLinks.verify(use(store(true), userStore()), kind, TOKEN);
-            assertEquals(calls.indexOf("updatePasswordHash " + HASH) + 1, calls.indexOf("unblockPassword"), calls::toString);
+            assertEquals(calls.indexOf("onPasswordStored") + 1, calls.indexOf("unblockPassword"), calls::toString);
             failingUnblock = true;
             assertThrows(IllegalStateException.class, () -> TokenLinks.verify(use(store(true), userStore()), kind, TOKEN));
             assertTrue(calls.get(calls.size() - 1).startsWith("persist " + Tokens.hash(TOKEN) + " " + kind.tokenType()), calls::toString);
@@ -265,7 +298,8 @@ class TokenLinksTest {
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
                 "deleteStale " + SecurityTokenType.PASSWORD_RESET,
                 "deleteStale " + SecurityTokenType.EMAIL_CHANGE,
-                "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION, "markEmailVerified", "updatePasswordHash " + HASH, "unblockPassword", "unlinkProviders",
+                "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION, "markEmailVerified", "updatePasswordHash " + HASH, "onPasswordStored", "unblockPassword",
+                "unlinkProviders",
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
                 "deleteStale " + SecurityTokenType.PASSWORD_RESET,
@@ -497,6 +531,13 @@ class TokenLinksTest {
         return warningsOf(UncommittableUserStore::new, executor, links -> assertTrue(links.send(LinkKind.PASSWORD_RESET, email)));
     }
 
+    private List<String> warningsOfNotice(Instance<SecurityMailer<?>> mailers, Executor executor) {
+        return warningsOf(this::userStore, executor, links -> {
+            Stubs.inject(links, "mailers", mailers);
+            links.sendChangeNotice(user, SecurityLoginChange.MFA_ENABLED);
+        });
+    }
+
     private List<String> warningsOf(Supplier<SecurityUserStore<SecurityUser>> userStore, Executor executor, Consumer<TokenLinks> action) {
         var links = new TokenLinks();
         var tokenStores = new TokenStores();
@@ -541,8 +582,10 @@ class TokenLinksTest {
             case "getScope" -> Dependent.class;
             default -> throw new UnsupportedOperationException(method);
         });
+        SecurityMailer<SecurityUser> mailer = stub(SecurityMailer.class, (method, args) -> calls.add(method + " " + args[1]));
         Instance.Handle<SecurityMailer<?>> handle = stub(Instance.Handle.class, (method, args) -> switch (method) {
             case "getBean" -> bean;
+            case "get" -> mailer;
             case "destroy" -> destroyedMailers++;
             default -> throw new UnsupportedOperationException(method);
         });
@@ -579,7 +622,7 @@ class TokenLinksTest {
         return new LinkKind.Use(userStore, tokenStore, () -> {
             calls.add("hash");
             return HASH;
-        }, unblocked -> {
+        }, changed -> calls.add("onPasswordStored"), unblocked -> {
             calls.add("unblockPassword");
 
             if (failingUnblock) {

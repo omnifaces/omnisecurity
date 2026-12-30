@@ -18,7 +18,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.enterprise.context.ApplicationScoped;
 
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.SecurityMailer;
+import org.omnifaces.security.test.app.NoticesServlet;
 import org.omnifaces.security.test.app.User;
 
 @ApplicationScoped
@@ -34,6 +36,11 @@ public class TestMailer implements SecurityMailer<User> {
     @Override
     public void sendPasswordReset(User user, URI link) {
         links.put(user.getEmail(), link);
+    }
+
+    @Override
+    public void sendLoginChangeNotice(User user, SecurityLoginChange change) {
+        NoticesServlet.mail(user, change);
     }
 
     @Override

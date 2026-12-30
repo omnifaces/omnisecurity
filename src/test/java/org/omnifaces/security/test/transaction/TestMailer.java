@@ -16,6 +16,7 @@ import java.net.URI;
 
 import jakarta.enterprise.context.ApplicationScoped;
 
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.SecurityMailer;
 import org.omnifaces.security.test.app.User;
 
@@ -33,6 +34,11 @@ public class TestMailer implements SecurityMailer<User> {
     @Override
     public void sendPasswordReset(User user, URI link) {
         // Nothing to mail.
+    }
+
+    @Override
+    public void sendLoginChangeNotice(User user, SecurityLoginChange change) {
+        // Not under test here.
     }
 
     @Override

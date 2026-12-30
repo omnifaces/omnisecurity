@@ -37,7 +37,7 @@ class MfaTest {
 
     @Test
     void recoveryCodesDoNotShowAsString() {
-        var enabled = new Mfa.Enabled(List.of(RECOVERY_CODE), Optional.empty());
+        var enabled = new Mfa.Enabled(null, List.of(RECOVERY_CODE), Optional.empty());
         assertFalse(enabled.toString().contains(RECOVERY_CODE), enabled.toString());
     }
 

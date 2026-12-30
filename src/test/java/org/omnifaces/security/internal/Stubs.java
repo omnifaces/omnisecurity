@@ -66,11 +66,12 @@ final class Stubs {
     }
 
     /**
-     * Sets the given field of the given bean, as CDI does by {@code @Inject}.
+     * Sets the given field of the given bean, or of the bean which it is an anonymous subclass of, as CDI does by {@code @Inject}.
      */
     static void inject(Object bean, String field, Object value) {
         try {
-            var injected = bean.getClass().getDeclaredField(field);
+            var type = bean.getClass().isAnonymousClass() ? bean.getClass().getSuperclass() : bean.getClass();
+            var injected = type.getDeclaredField(field);
             injected.setAccessible(true);
             injected.set(bean, value);
         }

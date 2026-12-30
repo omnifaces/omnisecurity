@@ -57,6 +57,7 @@ import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityAuthenticator;
 import org.omnifaces.security.SecurityConfig;
 import org.omnifaces.security.SecurityExternalLoginStore;
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.SecurityOAuthUser;
 import org.omnifaces.security.SecurityPasswordHasher;
 import org.omnifaces.security.SecurityProviderStatus;
@@ -108,11 +109,17 @@ class CredentialChangeTest {
     private Instant loggedInSince = Instant.now();
     private Instant loginEnd;
     private String servletPath = PAGE;
+    private List<String> linkedProviders = List.of(PROVIDER);
+    private final List<SecurityLoginChange> notices = new ArrayList<>();
     private boolean linked;
     private boolean loggedOut;
     private boolean linkLimited;
     private AuthenticationStatus loginStatus = AuthenticationStatus.SUCCESS;
     private Runnable duringLink = () -> {
+    };
+    private Runnable duringFind = () -> {
+    };
+    private Runnable duringSessionIdChange = () -> {
     };
     private Runnable duringVerification = () -> {
     };
@@ -144,7 +151,11 @@ class CredentialChangeTest {
             case "getRequestedSessionId", "getPathInfo" -> null;
             case "getServletPath" -> servletPath;
             case "getCookies" -> rememberMeCookie == null ? null : new Cookie[] { rememberMeCookie };
-            case "changeSessionId", "getRemoteUser", "logout" -> null;
+            case "getRemoteUser", "logout" -> null;
+            case "changeSessionId" -> {
+                duringSessionIdChange.run();
+                yield null;
+            }
             case "getContextPath" -> "/app";
             case "isSecure" -> true;
             case "getAttribute" -> attributes.get(args[0]);
@@ -230,6 +241,7 @@ class CredentialChangeTest {
 
         private User user;
         private boolean hidden;
+        private boolean failing;
         private Runnable afterChange = () -> {
         };
         private Runnable duringCode = () -> {
@@ -241,6 +253,10 @@ class CredentialChangeTest {
 
         @Override
         public Optional<SecurityUser> findByCallerUniqueId(String callerUniqueId) {
+            if (failing) {
+                throw new IllegalStateException("findByCallerUniqueId");
+            }
+
             return CALLER_UNIQUE_ID.equals(callerUniqueId) && !hidden ? Optional.of(user) : Optional.empty();
         }
 
@@ -322,6 +338,7 @@ class CredentialChangeTest {
         private final Map<String, StoredToken> byHash = new HashMap<>();
         private Supplier<SecurityUser> currentUser;
         private boolean roundsUp;
+        private boolean failing;
         private Runnable afterDeleteOthers = () -> {
         };
         private Runnable afterDeleteRotated = () -> {
@@ -362,6 +379,7 @@ class CredentialChangeTest {
 
         @Override
         public void deleteStale(SecurityUser user, SecurityTokenType type) {
+            failWhenFailing();
             byHash.values().removeIf(token -> token.type() == type);
 
             if (type == SecurityTokenType.REMEMBER_ME_ROTATED) {
@@ -371,11 +389,18 @@ class CredentialChangeTest {
 
         @Override
         public void deleteOthers(SecurityUser user, SecurityTokenType type, String hash) {
+            failWhenFailing();
             byHash.entrySet().removeIf(entry -> entry.getValue().type() == type && !entry.getKey().equals(hash));
             var action = afterDeleteOthers;
             afterDeleteOthers = () -> {
             };
             action.run();
+        }
+
+        private void failWhenFailing() {
+            if (failing) {
+                throw new IllegalStateException("token store");
+            }
         }
 
         Set<SecurityTokenType> types() {
@@ -460,8 +485,9 @@ class CredentialChangeTest {
     @Test
     void passwordChangeDoesNotUndoReset() {
         duringVerification = () -> users.reset(CURRENT + NEW);
-        assertFalse(changer().change(request, users.user, OLD, "thief"));
+        assertFalse(changer().change(request, users.user, OLD, "thief", () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertEquals(CURRENT + NEW, users.user.passwordHash());
+        assertEquals(List.of(), notices);
     }
 
     @Test
@@ -491,7 +517,7 @@ class CredentialChangeTest {
     void rememberMeCookieUsedRightAfterPasswordChangeOrMfaSetupIsUnknown() {
         tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
         users.afterChange = () -> assertTrue(validate(TOKEN).isEmpty());
-        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertTrue(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
         enableMfa(NEW);
     }
@@ -579,6 +605,127 @@ class CredentialChangeTest {
         assertFalse(providerLogins().linkWhileLoggedIn(request, users.user, PROVIDER, SUBJECT));
         assertFalse(linked);
         assertFalse(providerLogins().linkWhileLoggedIn(request, users.user, PROVIDER, SUBJECT));
+        assertEquals(List.of(SecurityLoginChange.PROVIDER_LINKED), notices);
+    }
+
+    @Test
+    void noticeIsOnlyMailedWhenLinkIsNew() {
+        logInSession();
+        assertTrue(providerLogins().linkWhileLoggedIn(request, users.user, PROVIDER, SUBJECT));
+        assertTrue(providerLogins().linkWhileLoggedIn(request, users.user, PROVIDER, SUBJECT));
+        assertEquals(List.of(SecurityLoginChange.PROVIDER_LINKED), notices);
+    }
+
+    @Test
+    void parallelRequestWhichLinksSameLoginFirstLeavesNoticeToThat() {
+        logInSession();
+        duringLink = () -> {
+            throw new IllegalStateException("unique constraint");
+        };
+        assertTrue(providerLogins().linkWhileLoggedIn(request, users.user, PROVIDER, SUBJECT));
+        assertEquals(List.of(), notices);
+    }
+
+    @Test
+    void undoneLinkMailsNoNoticeWhenTokenStoreFailsAfterIt() {
+        logInSession();
+        duringLink = () -> {
+            users.reset(CURRENT + NEW);
+            tokens.failing = true;
+        };
+        assertThrows(IllegalStateException.class, () -> providerLogins().linkWhileLoggedIn(request, users.user, PROVIDER, SUBJECT));
+        assertFalse(linked);
+        assertEquals(List.of(), notices);
+    }
+
+    @Test
+    void linkWhichResetRemovedMeanwhileIsNotLinkedAndMailsNoNotice() {
+        logInSession();
+        duringLink = () -> {
+            users.reset(CURRENT + NEW);
+            linked = false;
+            linkedProviders = List.of();
+        };
+        assertFalse(providerLogins().linkWhileLoggedIn(request, users.user, PROVIDER, SUBJECT));
+        assertEquals(List.of(), notices);
+    }
+
+    @Test
+    void existingLinkStaysWhenSessionEndsDuringLinkingItAgain() {
+        logInSession();
+        linked = true;
+        duringFind = sessionAttributes::clear;
+        assertFalse(providerLogins().linkWhileLoggedIn(request, users.user, PROVIDER, SUBJECT));
+        assertTrue(linked);
+        assertEquals(List.of(), notices);
+    }
+
+    @Test
+    void noticeOfMfaTurnedOffIsMailedWhenSessionKeepsItsId() {
+        logInSession();
+        var recoveryCode = enableMfa(OLD).get(0);
+        duringSessionIdChange = () -> {
+            throw new IllegalStateException("changeSessionId");
+        };
+        assertThrows(
+            IllegalStateException.class,
+            () -> mfa().disable(request, users.user, recoveryCode, () -> notices.add(SecurityLoginChange.MFA_DISABLED))
+        );
+        assertEquals(List.of(SecurityLoginChange.MFA_DISABLED), notices);
+    }
+
+    @Test
+    void noticeOfPasswordChangeIsMailedWhenTokenStoreFailsAfterIt() {
+        logInSession();
+        users.afterChange = () -> tokens.failing = true;
+        assertThrows(
+            IllegalStateException.class,
+            () -> changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED))
+        );
+        assertEquals(CURRENT + NEW, users.user.passwordHash());
+        assertEquals(List.of(SecurityLoginChange.PASSWORD_CHANGED), notices);
+    }
+
+    @Test
+    void noticeOfPasswordResetIsMailedWhenTokenStoreFailsAfterIt() {
+        users.afterChange = () -> tokens.failing = true;
+        assertThrows(IllegalStateException.class, () -> resetByLink(() -> CURRENT + NEW));
+        assertEquals(CURRENT + NEW, users.user.passwordHash());
+        assertEquals(List.of(SecurityLoginChange.PASSWORD_RESET), notices);
+    }
+
+    @Test
+    void noticeOfMfaTurnedOffIsMailedWhenTokenStoreFailsAfterIt() {
+        logInSession();
+        var recoveryCode = enableMfa(OLD).get(0);
+        users.afterChange = () -> tokens.failing = true;
+        assertThrows(
+            IllegalStateException.class,
+            () -> mfa().disable(request, users.user, recoveryCode, () -> notices.add(SecurityLoginChange.MFA_DISABLED))
+        );
+        assertEquals(null, users.user.totpSecret());
+        assertEquals(List.of(SecurityLoginChange.MFA_DISABLED), notices);
+    }
+
+    @Test
+    void noticeOfUnlinkedProviderIsMailedWhenTokenStoreFailsAfterIt() {
+        linked = true;
+        tokens.failing = true;
+        assertThrows(
+            IllegalStateException.class,
+            () -> externalLogins().unlink(users.user, PROVIDER, () -> notices.add(SecurityLoginChange.PROVIDER_UNLINKED))
+        );
+        assertFalse(linked);
+        assertEquals(List.of(SecurityLoginChange.PROVIDER_UNLINKED), notices);
+    }
+
+    @Test
+    void noticeOfLinkedProviderIsMailedWhenUserStoreFailsAfterIt() {
+        logInSession();
+        duringLink = () -> users.failing = true;
+        assertThrows(IllegalStateException.class, () -> providerLogins().linkWhileLoggedIn(request, users.user, PROVIDER, SUBJECT));
+        assertTrue(linked);
+        assertEquals(List.of(SecurityLoginChange.PROVIDER_LINKED), notices);
     }
 
     @Test
@@ -621,7 +768,7 @@ class CredentialChangeTest {
         users.afterChange = () -> assertNotNull(findCurrent(users));
         var recoveryCode = enableMfa(OLD).get(0);
         assertNotNull(findCurrent(users));
-        assertTrue(mfa().disable(request, users.user, recoveryCode));
+        assertTrue(mfa().disable(request, users.user, recoveryCode, () -> notices.add(SecurityLoginChange.MFA_DISABLED)));
         assertNull(users.user.totpSecret());
         assertNotNull(findCurrent(users));
     }
@@ -629,12 +776,12 @@ class CredentialChangeTest {
     @Test
     void passwordChangeDeletesLinksExceptNeededEmailVerification() {
         persistLinks();
-        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertTrue(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertEquals(Set.of(), tokens.types());
 
         users.user = new User(EMAIL, CURRENT + OLD, false, null);
         persistLinks();
-        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertTrue(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertEquals(Set.of(SecurityTokenType.EMAIL_VERIFICATION), tokens.types());
     }
 
@@ -642,7 +789,7 @@ class CredentialChangeTest {
     void parallelRequestOfSessionWhichChangesPasswordStaysLoggedIn() {
         logInSession();
         users.afterChange = () -> assertNotNull(findCurrent(users));
-        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertTrue(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertNotNull(findCurrent(users));
     }
 
@@ -650,7 +797,7 @@ class CredentialChangeTest {
     void parallelRequestWhichFoundUserBeforePasswordChangeStaysLoggedIn() {
         logInSession();
         var found = new ArrayDeque<SecurityUser>(List.of(users.user));
-        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertTrue(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         found.add(users.user);
         assertEquals(users.user, findCurrent(storeOf(found::remove)));
     }
@@ -672,14 +819,14 @@ class CredentialChangeTest {
     @Test
     void ownRememberMeTokenSurvivesUnlinkingOfProvider() {
         logInSessionWithRememberMe();
-        externalLogins().unlink(users.user, PROVIDER);
+        externalLogins().unlink(users.user, PROVIDER, () -> notices.add(SecurityLoginChange.PROVIDER_UNLINKED));
         assertTrue(validate(TOKEN).isPresent());
     }
 
     @Test
     void ownRememberMeTokenEndsWithOwnPasswordChange() {
         logInSessionWithRememberMe();
-        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertTrue(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertEquals(Set.of(), tokens.types());
         assertNotNull(findCurrent(users));
     }
@@ -697,7 +844,7 @@ class CredentialChangeTest {
         logInSession();
         var offered = mfa().getSetup(request, Optional.of(users.user)).orElseThrow().getSecret();
         assertEquals(offered, mfa().getSetup(request, Optional.of(users.user)).orElseThrow().getSecret());
-        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertTrue(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertNotEquals(offered, mfa().getSetup(request, Optional.of(users.user)).orElseThrow().getSecret());
     }
 
@@ -714,7 +861,7 @@ class CredentialChangeTest {
         var recoveryCodes = enableMfa(OLD);
         assertTrue(resetByLink(() -> CURRENT + NEW));
         var hashes = Set.copyOf(tokens.byHash.keySet());
-        assertFalse(mfa().disable(request, users.user, recoveryCodes.get(0)));
+        assertFalse(mfa().disable(request, users.user, recoveryCodes.get(0), () -> notices.add(SecurityLoginChange.MFA_DISABLED)));
         assertEquals(List.of(), mfa().replaceRecoveryCodes(request, users.user, recoveryCodes.get(0)));
         assertNotNull(users.user.totpSecret());
         assertNull(findCurrent(users));
@@ -725,7 +872,7 @@ class CredentialChangeTest {
     void requestWhichStartedBeforeMfaWasTurnedOnElsewhereDoesNotChangePassword() {
         logInSession();
         users.setTotpSecret("secret");
-        assertFalse(changer().change(request, users.user, OLD, "thief"));
+        assertFalse(changer().change(request, users.user, OLD, "thief", () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertEquals(CURRENT + OLD, users.user.passwordHash());
         assertNull(findCurrent(users));
     }
@@ -751,7 +898,7 @@ class CredentialChangeTest {
         assertNull(users.user.totpSecret());
         users.reset(CURRENT + OLD);
         logInSession();
-        assertFalse(changer().change(request, users.user, OLD, NEW));
+        assertFalse(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
     }
 
     @Test
@@ -760,7 +907,7 @@ class CredentialChangeTest {
         configure(ConfigWithoutRefresh.class);
         logInSession();
         sessionAttributes.clear();
-        assertFalse(changer().change(request, users.user, OLD, NEW));
+        assertFalse(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertEquals(CURRENT + OLD, users.user.passwordHash());
     }
 
@@ -821,7 +968,7 @@ class CredentialChangeTest {
     void passwordChangeDoesNotStartMaxAgeOfSessionAgain() {
         loggedInSince = Instant.now().minus(REMAINING);
         logInSession();
-        assertTrue(changer().change(request, users.user, OLD, NEW));
+        assertTrue(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertEquals(loggedInSince, loginOfSession().since());
     }
 
@@ -995,7 +1142,7 @@ class CredentialChangeTest {
         tokens.persist(users.user, "other", SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
         tokens.persist(users.user, "rotated", SecurityTokenType.REMEMBER_ME_ROTATED, Instant.now().plus(MAX_AGE));
         logInSessionWithRememberMe();
-        externalLogins().unlink(users.user, PROVIDER);
+        externalLogins().unlink(users.user, PROVIDER, () -> notices.add(SecurityLoginChange.PROVIDER_UNLINKED));
         assertEquals(Set.of(Tokens.hash(TOKEN)), tokens.byHash.keySet());
     }
 
@@ -1003,7 +1150,7 @@ class CredentialChangeTest {
     void resetWhileUnlinkingDeletesOwnRememberMeToken() {
         logInSessionWithRememberMe();
         tokens.afterDeleteOthers = () -> assertTrue(resetByLink(() -> CURRENT + NEW));
-        externalLogins().unlink(users.user, PROVIDER);
+        externalLogins().unlink(users.user, PROVIDER, () -> notices.add(SecurityLoginChange.PROVIDER_UNLINKED));
         assertEquals(Set.of(), tokens.types());
     }
 
@@ -1015,7 +1162,7 @@ class CredentialChangeTest {
             };
             assertTrue(resetByLink(() -> CURRENT + NEW));
         };
-        assertTrue(changer().change(request, users.user, OLD, "thief"));
+        assertTrue(changer().change(request, users.user, OLD, "thief", () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertEquals(CURRENT + NEW, users.user.passwordHash());
         assertEquals(Set.of(), tokens.types());
     }
@@ -1024,7 +1171,7 @@ class CredentialChangeTest {
     void forgettingAllDevicesWhileUnlinkingDeletesOwnRememberMeToken() {
         logInSessionWithRememberMe();
         tokens.afterDeleteOthers = () -> rememberMeStore.forget(users.user);
-        externalLogins().unlink(users.user, PROVIDER);
+        externalLogins().unlink(users.user, PROVIDER, () -> notices.add(SecurityLoginChange.PROVIDER_UNLINKED));
         assertEquals(Set.of(), tokens.types());
     }
 
@@ -1032,7 +1179,7 @@ class CredentialChangeTest {
     void rememberMeTokenOfOtherDeviceStoredAfterUnlinkingIsDeleted() {
         rotate();
         useOwnRememberMeCookie();
-        externalLogins().unlink(users.user, PROVIDER);
+        externalLogins().unlink(users.user, PROVIDER, () -> notices.add(SecurityLoginChange.PROVIDER_UNLINKED));
         assertTrue(validate(generate()).isEmpty());
         assertTrue(validate(OWN_TOKEN).isPresent());
     }
@@ -1042,7 +1189,7 @@ class CredentialChangeTest {
         rotate();
         useOwnRememberMeCookie();
         tokens.afterDeleteOthers = this::generate;
-        externalLogins().unlink(users.user, PROVIDER);
+        externalLogins().unlink(users.user, PROVIDER, () -> notices.add(SecurityLoginChange.PROVIDER_UNLINKED));
         assertEquals(Set.of(Tokens.hash(OWN_TOKEN)), tokens.byHash.keySet());
     }
 
@@ -1051,7 +1198,7 @@ class CredentialChangeTest {
         tokens.persist(users.user, Tokens.hash(TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
         useOwnRememberMeCookie();
         tokens.afterDeleteRotated = () -> rememberMeStore.validate(new RememberMeCredential(TOKEN));
-        externalLogins().unlink(users.user, PROVIDER);
+        externalLogins().unlink(users.user, PROVIDER, () -> notices.add(SecurityLoginChange.PROVIDER_UNLINKED));
         assertTrue(RememberMeStore.getRotating(request).isEmpty());
         assertEquals(Set.of(Tokens.hash(OWN_TOKEN)), tokens.byHash.keySet());
     }
@@ -1088,7 +1235,7 @@ class CredentialChangeTest {
         users.setLoginFailures(0);
         logInSession();
         duringVerification = () -> users.setLoginFailures(MAX_LOGIN_FAILURES);
-        assertFalse(changer().change(request, users.user, OLD, NEW));
+        assertFalse(changer().change(request, users.user, OLD, NEW, () -> notices.add(SecurityLoginChange.PASSWORD_CHANGED)));
         assertEquals(MAX_LOGIN_FAILURES, users.user.loginFailures());
         assertEquals(CURRENT + OLD, users.user.passwordHash());
     }
@@ -1112,7 +1259,7 @@ class CredentialChangeTest {
         assertTrue(mfa().holdBack(request, login(OLD), true, false).isEmpty());
         assertRefusedWhenBlockedMeanwhile(() -> mfa().verifyPending(request, codeOf(secret)).isPresent());
         assertRefusedWhenBlockedMeanwhile(() -> mfa().isConfirmed(request, users.user, codeOf(secret)));
-        assertRefusedWhenBlockedMeanwhile(() -> mfa().disable(request, users.user, codeOf(secret)));
+        assertRefusedWhenBlockedMeanwhile(() -> mfa().disable(request, users.user, codeOf(secret), () -> notices.add(SecurityLoginChange.MFA_DISABLED)));
         assertNotNull(users.user.totpSecret());
     }
 
@@ -1158,10 +1305,10 @@ class CredentialChangeTest {
         var recoveryCodes = enableMfa(OLD);
 
         for (var failure = 0; failure < MAX_LOGIN_FAILURES; failure++) {
-            assertFalse(mfa().disable(request, users.user, WRONG_CODE));
+            assertFalse(mfa().disable(request, users.user, WRONG_CODE, () -> notices.add(SecurityLoginChange.MFA_DISABLED)));
         }
 
-        assertFalse(mfa().disable(request, users.user, recoveryCodes.get(0)));
+        assertFalse(mfa().disable(request, users.user, recoveryCodes.get(0), () -> notices.add(SecurityLoginChange.MFA_DISABLED)));
         assertEquals(List.of(), mfa().replaceRecoveryCodes(request, users.user, recoveryCodes.get(0)));
         assertNotNull(users.user.totpSecret());
     }
@@ -1250,8 +1397,11 @@ class CredentialChangeTest {
     @SuppressWarnings("unchecked")
     private ExternalLogins externalLogins() {
         SecurityExternalLoginStore<SecurityUser> store = stub(SecurityExternalLoginStore.class, (method, args) -> switch (method) {
-            case "findByExternalLogin" -> linked ? Optional.of(users.user) : Optional.empty();
-            case "findProviders" -> List.of(PROVIDER);
+            case "findByExternalLogin" -> {
+                duringFind.run();
+                yield linked ? Optional.of(users.user) : Optional.empty();
+            }
+            case "findProviders" -> linkedProviders;
             case "linkExternalLogin" -> {
                 linked = true;
                 duringLink.run();
@@ -1263,7 +1413,14 @@ class CredentialChangeTest {
             }
             default -> throw new UnsupportedOperationException(method);
         });
-        var externalLogins = new ExternalLogins();
+        var externalLogins = new ExternalLogins() {
+
+            @Override
+            public void requireProvider(String provider) {
+                // Each provider is configured.
+            }
+
+        };
         Stubs.inject(externalLogins, "store", new FirstUse<>(() -> Optional.of(store)));
         Stubs.inject(externalLogins, "tokenStores", tokenStores);
         Stubs.inject(externalLogins, "rememberMeStore", rememberMeStore);
@@ -1274,6 +1431,14 @@ class CredentialChangeTest {
         var providerLogins = new ProviderLogins();
         Stubs.inject(providerLogins, "externalLogins", externalLogins());
         Stubs.inject(providerLogins, "userStores", userStores);
+        Stubs.inject(providerLogins, "tokenLinks", new TokenLinks() {
+
+            @Override
+            public void sendChangeNotice(SecurityUser user, SecurityLoginChange change) {
+                notices.add(change);
+            }
+
+        });
         return providerLogins;
     }
 
@@ -1315,8 +1480,10 @@ class CredentialChangeTest {
     }
 
     private boolean resetByLink(Supplier<String> passwordHash) {
-        return LinkKind.PASSWORD_RESET.onVerify(new LinkKind.Use(users, tokens, passwordHash, users::resetLoginFailures, user -> {
-        }, () -> null), new StoredToken(users.user, SecurityTokenType.PASSWORD_RESET, Instant.MAX));
+        return LinkKind.PASSWORD_RESET.onVerify(
+            new LinkKind.Use(users, tokens, passwordHash, user -> notices.add(SecurityLoginChange.PASSWORD_RESET), users::resetLoginFailures, user -> {
+            }, () -> null), new StoredToken(users.user, SecurityTokenType.PASSWORD_RESET, Instant.MAX)
+        );
     }
 
     /**

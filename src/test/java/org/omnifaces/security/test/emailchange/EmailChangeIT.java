@@ -312,6 +312,7 @@ public class EmailChangeIT extends OmniSecurityIT {
         assertEquals(email, post("findundo", Map.of("token", undoToken)).body());
         assertEquals(TRUE, undo(undoToken));
         assertEquals(TestMailer.UNDONE, awaitMail("new-" + email));
+        assertEquals("", get("notices?email=new-" + email).body());
         assertEquals(NONE, post("findundo", Map.of("token", undoToken)).body());
         assertEquals(FALSE, undo(undoToken));
         assertEquals(AuthenticationStatus.SEND_FAILURE.name(), login(email));

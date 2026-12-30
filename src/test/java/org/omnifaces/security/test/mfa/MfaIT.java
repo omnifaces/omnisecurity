@@ -44,6 +44,7 @@ import org.jboss.arquillian.container.test.api.Deployment;
 import org.jboss.shrinkwrap.api.ShrinkWrap;
 import org.jboss.shrinkwrap.api.spec.WebArchive;
 import org.junit.jupiter.api.Test;
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.test.OmniSecurityIT;
 import org.omnifaces.security.test.mfa.other.SessionServlet;
@@ -95,6 +96,30 @@ public class MfaIT extends OmniSecurityIT {
     @Deployment(name = OTHER_APPLICATION, testable = false)
     public static WebArchive createOtherDeployment() {
         return ShrinkWrap.create(WebArchive.class, OTHER_APPLICATION + ".war").addClass(SessionServlet.class);
+    }
+
+    @Test
+    void userGetsNoticeOfEachChange() {
+        var user = createMfaUser();
+        assertEquals(SecurityLoginChange.MFA_ENABLED.name(), awaitNotices(user.email()));
+        post("recoverycodes", Map.of("code", WRONG_CODE));
+        var recoveryCodes = findRecoveryCodes(post("recoverycodes", Map.of("code", user.app().nextCode())).body());
+        assertEquals(SecurityLoginChange.RECOVERY_CODES_REPLACED.name(), awaitNotices(user.email()));
+        post("changepassword", Map.of("password", "wrong", "newPassword", NEW_PASSWORD));
+        post("changepassword", Map.of("password", PASSWORD, "newPassword", NEW_PASSWORD));
+        assertEquals(SecurityLoginChange.PASSWORD_CHANGED.name(), awaitNotices(user.email()));
+        post("disable", Map.of("code", WRONG_CODE));
+        post("disable", Map.of("code", recoveryCodes.get(0)));
+        assertEquals(SecurityLoginChange.MFA_DISABLED.name(), awaitNotices(user.email()));
+    }
+
+    @Test
+    void userWhoSetsUpMfaAtLoginGetsNotice() {
+        var email = createUser(PASSWORD);
+        post("require", Map.of("email", email));
+        login(email);
+        enable(email, "");
+        assertEquals(SecurityLoginChange.MFA_ENABLED.name(), awaitNotices(email));
     }
 
     @Test

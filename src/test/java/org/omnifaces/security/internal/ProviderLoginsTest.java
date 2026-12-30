@@ -39,6 +39,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.omnifaces.security.SecurityConfig;
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.SecurityOAuthProvider;
 import org.omnifaces.security.SecurityOAuthUser;
 import org.omnifaces.security.SecurityProviderStatus;
@@ -159,6 +160,14 @@ class ProviderLoginsTest {
             }
 
         });
+        Stubs.inject(providerLogins, "tokenLinks", new TokenLinks() {
+
+            @Override
+            public void sendChangeNotice(SecurityUser user, SecurityLoginChange change) {
+                // Not under test here.
+            }
+
+        });
         Stubs.inject(providerLogins, "externalLogins", new ExternalLogins() {
 
             @Override
@@ -173,8 +182,8 @@ class ProviderLoginsTest {
             }
 
             @Override
-            boolean link(SecurityUser user, String provider, String subject) {
-                return true;
+            Outcome link(SecurityUser user, String provider, String subject) {
+                return Outcome.LINKED;
             }
 
         });

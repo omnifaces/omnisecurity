@@ -320,10 +320,11 @@ public class Mfa {
     /**
      * The outcome of turning MFA on.
      *
+     * @param user The user, who has MFA now.
      * @param recoveryCodes The recovery codes.
      * @param login The credential which finishes the login which waited for the setup, if any.
      */
-    public record Enabled(List<String> recoveryCodes, Optional<PendingLoginCredential> login) {
+    public record Enabled(SecurityUser user, List<String> recoveryCodes, Optional<PendingLoginCredential> login) {
 
         /**
          * Returns the type, without the recovery codes, so that a log of it does not leak them.
@@ -390,14 +391,14 @@ public class Mfa {
             var stored = findStored(userStores.get(), user, encrypted);
 
             if (!Objects.equals(stored.getPasswordHash(), user.getPasswordHash())) {
-                deleteSecret(request, user);
+                deleteSecret(request, user, TokenLinks.NOTHING);
                 return Optional.empty();
             }
 
             var recoveryCodes = storeRecoveryCodes(tokenStore, user);
             RememberMeStore.forget(tokenStore, user);
             Sessions.remove(request, SETUP_KEY);
-            return Optional.of(new Enabled(recoveryCodes, findLogin(request, loggedIn, stored)));
+            return Optional.of(new Enabled(stored, recoveryCodes, findLogin(request, loggedIn, stored)));
         }
         catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
             undoEnable(request, user, e);
@@ -420,7 +421,7 @@ public class Mfa {
      */
     private void undoEnable(HttpServletRequest request, SecurityUser user, Exception failure) {
         try {
-            deleteSecret(request, user);
+            deleteSecret(request, user, TokenLinks.NOTHING);
         }
         catch (Exception e) {
             failure.addSuppressed(e);
@@ -428,11 +429,12 @@ public class Mfa {
     }
 
     /**
-     * Deletes the secret of the given user, and gives the login of the session of the given request the new stamp.
+     * Deletes the secret of the given user, runs the given action once that is stored, and gives the login of the session of the given request the new stamp.
      */
-    private void deleteSecret(HttpServletRequest request, SecurityUser user) {
+    private void deleteSecret(HttpServletRequest request, SecurityUser user, Runnable onStored) {
         SessionLoginInterceptor.prepareStamp(request, user.getPasswordHash(), null);
         userStores.get().deleteTotpSecret(user);
+        onStored.run();
         SessionLoginInterceptor.restamp(request, user.getPasswordHash(), null);
     }
 
@@ -460,17 +462,18 @@ public class Mfa {
      * @param request The request of the logged-in user.
      * @param user The logged-in user.
      * @param code The code, as the user typed it.
+     * @param onStored What to run once MFA is stored as turned off, also when a later step throws.
      * @return Whether MFA is turned off; {@code false} when it was not on, a rate limit refuses it, {@link LoginFailures} blocks the password, the code is not
      * valid, or the session was logged out or got a new ID since the request started.
      * @throws IllegalStateException When a code of an authenticator app is given while {@link SecurityConfig#totpSecretKey()} is missing, invalid or another
      * one than the secret was stored with.
      */
-    public boolean disable(HttpServletRequest request, SecurityUser user, String code) {
+    public boolean disable(HttpServletRequest request, SecurityUser user, String code, Runnable onStored) {
         if (!verifyLoggedIn(request, user, code)) {
             return false;
         }
 
-        deleteSecret(request, user);
+        deleteSecret(request, user, onStored);
         tokenStores.find().ifPresent(tokenStore -> tokenStore.deleteStale(user, SecurityTokenType.RECOVERY_CODE));
         return true;
     }

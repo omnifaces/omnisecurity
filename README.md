@@ -48,6 +48,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
   - [Magic link](#magic-link)
   - [Login by a provider](#login-by-a-provider)
   - [MFA](#mfa)
+  - [Notice of a changed login](#notice-of-a-changed-login)
   - [Login by your own check](#login-by-your-own-check)
   - [Rate limits](#rate-limits)
   - [Cross-site requests](#cross-site-requests)
@@ -75,7 +76,7 @@ Its archived code is on the [`archive`](https://github.com/omnifaces/omnisecurit
 | Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Jakarta Validation of a password, based on [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver); optional |
 | Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token, for `sendEmailChange` also an email; only for remember me, email verification, password reset, email change, magic links and MFA |
 | Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, email change, magic links and MFA |
-| Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset, email change and magic links; only for `signUp`, `sendEmailVerification`, `sendPasswordReset`, `sendEmailChange` and `sendMagicLink` |
+| Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset, email change and magic links, and a [notice of a changed login](#notice-of-a-changed-login); only for `signUp`, `sendEmailVerification`, `sendPasswordReset`, `sendEmailChange` and `sendMagicLink`, and recommended for the notice |
 | External login service | [`SecurityExternalLoginStore`](src/main/java/org/omnifaces/security/SecurityExternalLoginStore.java) | link logins by a provider to users, sign users up by one; only for login by a provider |
 | Provider user finder | [`SecurityOAuthUserFinder`](src/main/java/org/omnifaces/security/SecurityOAuthUserFinder.java) | fully optional: read the user info of a provider which is no plain JSON object |
 | Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | fully optional: count attempts in a store which every node of a cluster shares, else each node counts in memory |
@@ -382,6 +383,7 @@ A password change logs out every other login of the user: each other session on 
 That includes the remember me of the current device, because its cookie may be copied: the user ticks it again at the next login.
 It also deletes any pending magic links, password reset links and email change links of the user, and verification links when the email is verified already.
 The current session stays logged in, with a new session ID.
+The user gets a [notice](#notice-of-a-changed-login) by mail.
 With `@SecurityConfig(refreshLoginOnUserChange = "false")`, the other sessions stay logged in until they expire, which is [discouraged](#logged-in-sessions).
 It counts as a password login for the [rate limits](#rate-limits).
 
@@ -739,7 +741,7 @@ public class ApplicationConfig {
 Sending links needs two CDI beans in your application:
 
 - a [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) implementation, which stores the hash of each token; its javadoc shows the recommended Jakarta Persistence based implementation
-- a [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the links; its javadoc shows an example, and tells which methods you need only for magic links and [email changes](#email-change)
+- a [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the links and the [notices of a changed login](#notice-of-a-changed-login); its javadoc shows an example, and tells which methods you need only for magic links and [email changes](#email-change)
 
 When `baseURL` is set, your application does not start without a `SecurityTokenStore`.
 There is one exception: a [login by a provider](#login-by-a-provider) needs `baseURL` too, but no links.
@@ -1336,6 +1338,7 @@ The link proves that the user controls the email, so a reset takes the account b
 - It unlinks every [login by a provider](#login-by-a-provider), because whoever linked it need not be the one who controls the email.
   The user can link it again.
 - It logs out a caller who is logged in as the user at once, and every other session of the user on its next request, see also [Logged-in sessions](#logged-in-sessions).
+- It mails the user a [notice](#notice-of-a-changed-login).
 
 Your `Security*Store` implementations must commit by themselves, so do **not** call `resetPassword` of `SecurityAuthenticator` within a transaction.
 
@@ -1967,6 +1970,7 @@ public class ProviderResource {
 
 A logged-in user can also link a login by a provider from an account page, with any email.
 It asks for the current password, so that a stolen session cannot add a login of the thief.
+The user gets a [notice](#notice-of-a-changed-login) of a new link, and of a removed one.
 A user without a password, e.g. one who signed up by a provider, cannot link another one this way: let such a user set a password by a [password reset](#password-reset) first.
 That also works after unlinking the last provider.
 The reset unlinks every provider, so the user links them again afterwards, by the new password.
@@ -2148,6 +2152,7 @@ Until then, the password alone is enough, also for an attacker who knows it, so 
 On a page for logged-in users, let the user turn MFA on and off for their own login.
 To turn it on, the user scans a QR code with the authenticator app, and enters the first code of the app together with the current password.
 The password is needed so that a stolen session cannot lock out the user.
+The user gets a [notice](#notice-of-a-changed-login) when MFA is turned on or off, and when the recovery codes are replaced.
 A user without a password cannot turn MFA on this way: let such a user set a password by a [password reset](#password-reset) first.
 When your application has no passwords at all, [require MFA](#require-mfa): the user then sets it up during the login, without password.
 
@@ -2531,6 +2536,29 @@ A user who must have MFA is also logged out by turning it off, e.g. to move to a
 A session which was started by [your own check](#login-by-your-own-check) stays logged in either way.
 
 [Remember me](#remember-me) tells how long a login may last when you require MFA for everyone.
+
+### Notice of a changed login
+
+When your application has a [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, OmniSecurity lets it mail the user a notice of each change in how the user logs in, so that the user knows of a change by somebody else:
+
+```java
+@Override
+public void sendLoginChangeNotice(User user, SecurityLoginChange change) {
+    mailService.send(user.getEmail(), "Your login is changed", "What changed: " + change + ". Was this not you? Contact us.");
+}
+```
+
+[`SecurityLoginChange`](src/main/java/org/omnifaces/security/SecurityLoginChange.java) tells what changed:
+
+- `PASSWORD_CHANGED` and `PASSWORD_RESET`
+- `MFA_ENABLED`, `MFA_DISABLED` and `RECOVERY_CODES_REPLACED`
+- `PROVIDER_LINKED` and `PROVIDER_UNLINKED`
+
+It mails in the background, after the change is stored.
+When mailing fails, it will log a warning, and the change stays.
+Without a `SecurityMailer`, no notice is sent.
+An [email change](#email-change) has its own notice, which goes to the old email.
+A change which your application makes itself in its user service, such as an administrator who turns MFA off, sends no notice.
 
 ### Login by your own check
 

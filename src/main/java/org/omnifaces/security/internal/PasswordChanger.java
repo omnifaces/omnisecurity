@@ -107,10 +107,11 @@ public class PasswordChanger {
      * @param user The logged-in user.
      * @param currentPassword The current password.
      * @param newPassword The new password, not empty.
+     * @param onStored What to run once the new password is stored, also when a later step throws.
      * @return Whether the password is changed; {@code false} when a rate limit refuses it, the current password does not match, another request changed the
      * password at the same time, or the session was logged out or got a new ID since the request started.
      */
-    public boolean change(HttpServletRequest request, SecurityUser user, String currentPassword, String newPassword) {
+    public boolean change(HttpServletRequest request, SecurityUser user, String currentPassword, String newPassword, Runnable onStored) {
         if (!isLoggedIn(request, user) || !isCurrent(request, user, currentPassword)) {
             return false;
         }
@@ -118,7 +119,15 @@ public class PasswordChanger {
         var passwordHash = passwordHashing.hash(newPassword);
         SessionLoginInterceptor.prepareStamp(request, passwordHash, user.getTotpSecret());
         var changed = changeAndForget(
-            () -> userStores.get().replacePasswordHash(user, user.getPasswordHash(), passwordHash),
+            () -> {
+                var replaced = userStores.get().replacePasswordHash(user, user.getPasswordHash(), passwordHash);
+
+                if (replaced) {
+                    onStored.run();
+                }
+
+                return replaced;
+            },
             () -> tokenStores.find().ifPresent(tokenStore -> forgetLogins(tokenStore, user, user.isEmailVerified()))
         );
 

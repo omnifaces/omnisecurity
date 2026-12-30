@@ -18,6 +18,7 @@ import java.util.concurrent.CountDownLatch;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.Dependent;
 
+import org.omnifaces.security.SecurityLoginChange;
 import org.omnifaces.security.SecurityMailer;
 import org.omnifaces.security.test.app.User;
 
@@ -34,6 +35,11 @@ public class DependentMailer implements SecurityMailer<User> {
     @Override
     public void sendPasswordReset(User user, URI link) {
         // Nothing to send: the test is about the lifecycle of the mailer.
+    }
+
+    @Override
+    public void sendLoginChangeNotice(User user, SecurityLoginChange change) {
+        // Not under test here.
     }
 
     @Override

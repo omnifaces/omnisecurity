@@ -187,13 +187,15 @@ public enum LinkKind {
      * @param userStore The user store of the application.
      * @param tokenStore The token store of the application.
      * @param passwordHash The hash of the new password, for {@link LinkKind#PASSWORD_RESET} and {@link LinkKind#EMAIL_CHANGE_UNDO}.
+     * @param onPasswordStored What to run once the new password of a user is stored, also when a later step throws.
      * @param unblockPassword What unblocks the password of a user, see {@link LoginFailures#reset}.
      * @param unlinkProviders What unlinks every login by a provider from a user.
      * @param notice How the old email is told about an email change, for {@link LinkKind#EMAIL_CHANGE}.
      */
     record Use(
         SecurityUserStore<SecurityUser> userStore, SecurityTokenStore<SecurityUser> tokenStore, Supplier<String> passwordHash,
-        Consumer<SecurityUser> unblockPassword, Consumer<SecurityUser> unlinkProviders, Supplier<EmailChanges.Notice> notice
+        Consumer<SecurityUser> onPasswordStored, Consumer<SecurityUser> unblockPassword, Consumer<SecurityUser> unlinkProviders,
+        Supplier<EmailChanges.Notice> notice
     ) {
 
         EmailChanges emailChanges() {
@@ -205,6 +207,7 @@ public enum LinkKind {
          */
         void updatePassword(SecurityUser user, String passwordHash) {
             userStore.updatePasswordHash(user, passwordHash);
+            onPasswordStored.accept(user);
             unblockPassword.accept(user);
         }
 

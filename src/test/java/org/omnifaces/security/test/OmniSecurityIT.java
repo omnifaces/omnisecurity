@@ -439,14 +439,26 @@ public abstract class OmniSecurityIT {
         return pollMail(email, NO_MAIL_WAIT);
     }
 
+    /**
+     * Returns the notices of a changed login which are mailed to the given email since the last call, once there is one, by the servlet {@code notices} of the
+     * test app.
+     */
+    protected String awaitNotices(String email) {
+        return poll("notices?email=" + email, MAIL_TIMEOUT);
+    }
+
     private String pollMail(String email, Duration duration) {
+        return poll(MAILBOX + email, duration);
+    }
+
+    private String poll(String path, Duration duration) {
         var deadline = System.nanoTime() + duration.toNanos();
 
         while (System.nanoTime() < deadline) {
-            var link = get(MAILBOX + email).body();
+            var body = get(path).body();
 
-            if (!link.isEmpty()) {
-                return link;
+            if (!body.isEmpty()) {
+                return body;
             }
 
             pause(MAIL_POLL);

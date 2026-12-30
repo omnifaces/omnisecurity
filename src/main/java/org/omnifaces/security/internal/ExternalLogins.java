@@ -87,20 +87,36 @@ public class ExternalLogins {
     }
 
     /**
+     * The outcome of linking a login to a user.
+     */
+    enum Outcome {
+
+        /** The login is linked to the user by this call. */
+        LINKED,
+
+        /** The login was linked to the user already. */
+        ALREADY_LINKED,
+
+        /** The login is linked to another user. */
+        LINKED_TO_OTHER
+
+    }
+
+    /**
      * Links the login with the given subject by the given provider to the given user, unless it is linked already.
      *
      * @param user The user.
      * @param provider The name of the provider.
      * @param subject What identifies the user at the provider.
-     * @return Whether it is linked to the given user now; {@code false} when it is linked to another user.
+     * @return The outcome.
      */
-    boolean link(SecurityUser user, String provider, String subject) {
+    Outcome link(SecurityUser user, String provider, String subject) {
         var linked = find(provider, subject);
 
         if (linked.isEmpty()) {
             try {
                 get().linkExternalLogin(user, provider, subject);
-                return true;
+                return Outcome.LINKED;
             }
             catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
                 linked = find(provider, subject);
@@ -111,7 +127,7 @@ public class ExternalLogins {
             }
         }
 
-        return linked.get().getCallerUniqueId().equals(user.getCallerUniqueId());
+        return linked.get().getCallerUniqueId().equals(user.getCallerUniqueId()) ? Outcome.ALREADY_LINKED : Outcome.LINKED_TO_OTHER;
     }
 
     /**
@@ -149,15 +165,23 @@ public class ExternalLogins {
      *
      * @param user The user.
      * @param provider The name of the provider.
+     * @param onStored What to run once a linked one is unlinked, also when a later step throws.
      * @throws IllegalArgumentException When no such provider is configured, nor linked to the user.
      * @throws IllegalStateException When the application has no {@link SecurityExternalLoginStore}.
      */
-    public void unlink(SecurityUser user, String provider) {
-        if (provider == null || !findProviders(user).contains(provider)) {
+    public void unlink(SecurityUser user, String provider, Runnable onStored) {
+        var linked = provider != null && findProviders(user).contains(provider);
+
+        if (!linked) {
             requireProvider(provider);
         }
 
         get().unlinkExternalLogin(user, provider);
+
+        if (linked) {
+            onStored.run();
+        }
+
         tokenStores.find().ifPresent(tokenStore -> rememberMeStore.forgetOthers(tokenStore, user));
     }
 

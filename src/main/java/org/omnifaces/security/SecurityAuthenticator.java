@@ -346,6 +346,9 @@ public class SecurityAuthenticator {
      * {@link #sendPasswordReset(String)}. When a store throws, the exception propagates. The store must commit the new password hash by itself, so do not call
      * it within a transaction of the application: the other sessions and the remember me are handled before that transaction commits. It counts as a password
      * login for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#loginRateLimit()}; when one refuses it, the current password is not checked.
+     * <p>
+     * The user gets a notice, by {@link SecurityMailer#sendLoginChangeNotice(SecurityUser, SecurityLoginChange)}, in the background, when the application has a
+     * {@link SecurityMailer}.
      *
      * @param currentPassword The current password as the user typed it, not hashed.
      * @param newPassword The new password as the user typed it, not hashed.
@@ -360,7 +363,10 @@ public class SecurityAuthenticator {
         PasswordRules.requireNew(newPassword);
         var user = requireUser(NOT_LOGGED_IN);
         return ActionMessage.keep(
-            currentPassword != null && passwordChanger.change(CurrentExchange.request(), user, currentPassword, newPassword),
+            currentPassword != null && passwordChanger
+                .change(
+                    CurrentExchange.request(), user, currentPassword, newPassword, () -> tokenLinks.sendChangeNotice(user, SecurityLoginChange.PASSWORD_CHANGED)
+                ),
             SecurityMessages::passwordChanged, SecurityMessages::wrongPassword
         );
     }
@@ -551,6 +557,9 @@ public class SecurityAuthenticator {
      * It checks only that the password is not empty and has at most 1,024 {@code char}s: let the application check its strength, e.g. by {@link SecurePassword}
      * on its form, before calling this. The stores must commit by themselves, so do not call it within a transaction of the application: a login at the same
      * time could else outlive the reset.
+     * <p>
+     * The user gets a notice, by {@link SecurityMailer#sendLoginChangeNotice(SecurityUser, SecurityLoginChange)}, in the background, when the application has a
+     * {@link SecurityMailer}.
      *
      * @param token The token of the password reset link: the request parameter {@link SecurityConfig#tokenParameter()} of the
      * {@link SecurityConfig#passwordResetPage()}.
@@ -883,6 +892,9 @@ public class SecurityAuthenticator {
 
     /**
      * Links the login of {@link #getProviderLink()} to the logged-in user, so that it logs in from now on. Go on by {@link #consumeContinueURL()}.
+     * <p>
+     * The user gets a notice, by {@link SecurityMailer#sendLoginChangeNotice(SecurityUser, SecurityLoginChange)}, in the background, when the application has a
+     * {@link SecurityMailer}.
      *
      * @return Whether it is linked; {@code false} when no login waits, or it is linked to another user meanwhile.
      * @throws IllegalStateException When no user is logged in, or the current thread handles no request.
@@ -960,6 +972,9 @@ public class SecurityAuthenticator {
     /**
      * Links a login by the given provider to the logged-in user: redirects to the URI of {@link #createProviderLinkURI(String, String)}, as
      * {@link #loginByProvider(String, boolean)} does.
+     * <p>
+     * The user gets a notice, by {@link SecurityMailer#sendLoginChangeNotice(SecurityUser, SecurityLoginChange)}, in the background, when the application has a
+     * {@link SecurityMailer}.
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
      * @param currentPassword The current password as the user typed it, not hashed.
@@ -983,6 +998,9 @@ public class SecurityAuthenticator {
      * {@link #forgetRememberMe(SecurityUser)} does, except the one of the current device. A session which is logged in already stays logged in until it is
      * logged out or expires; to end those as well, change the password. A user without a password who has no provider left can still set a password by
      * {@link #sendPasswordReset(String)}, or log in by {@link #sendMagicLink(String)}, when the application offers it.
+     * <p>
+     * The user gets a notice, by {@link SecurityMailer#sendLoginChangeNotice(SecurityUser, SecurityLoginChange)}, in the background, when the application has a
+     * {@link SecurityMailer}.
      *
      * @param provider The {@link SecurityOAuthProvider#name()}. One which is linked to the user does not need to be configured anymore.
      * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider, and none is linked to the user.
@@ -991,7 +1009,8 @@ public class SecurityAuthenticator {
      */
     public void unlinkProvider(String provider) {
         begin();
-        externalLogins.unlink(requireUser(LINK_NOT_LOGGED_IN), provider);
+        var user = requireUser(LINK_NOT_LOGGED_IN);
+        externalLogins.unlink(user, provider, () -> tokenLinks.sendChangeNotice(user, SecurityLoginChange.PROVIDER_UNLINKED));
         ActionMessage.keepSuccess(SecurityMessages::providerUnlinked);
     }
 
@@ -1193,6 +1212,9 @@ public class SecurityAuthenticator {
      * <p>
      * The stores must commit by themselves, so do not call it within a transaction of the application. It counts for {@link SecurityConfig#clientRateLimit()}
      * and {@link SecurityConfig#mfaRateLimit()}, and the password also for {@link SecurityConfig#loginRateLimit()}.
+     * <p>
+     * The user gets a notice, by {@link SecurityMailer#sendLoginChangeNotice(SecurityUser, SecurityLoginChange)}, in the background, when the application has a
+     * {@link SecurityMailer}.
      *
      * @param currentPassword The current password as the user typed it, not hashed, so that a stolen session cannot lock out the user. It is ignored when the
      * login waits for the setup.
@@ -1207,6 +1229,7 @@ public class SecurityAuthenticator {
         begin();
         forbidCaching();
         var enabled = mfa.enable(CurrentExchange.request(), getUser(), currentPassword, code);
+        enabled.ifPresent(outcome -> tokenLinks.sendChangeNotice(outcome.user(), SecurityLoginChange.MFA_ENABLED));
         enabled.flatMap(Mfa.Enabled::login).ifPresent(this::finishAfterSetup);
 
         if (enabled.isEmpty()) {
@@ -1249,6 +1272,9 @@ public class SecurityAuthenticator {
      * the current one when {@link SecurityUser#isMfaRequired()}. The next login then asks for a new setup, when
      * {@link SecurityUser#isMfaSetupAllowedAtLogin()}. A current login by {@link #loginVerifiedUser(SecurityUser, boolean)} stays. It is also how a user moves
      * to another phone: turn MFA off, and on again. It counts for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#mfaRateLimit()}.
+     * <p>
+     * The user gets a notice, by {@link SecurityMailer#sendLoginChangeNotice(SecurityUser, SecurityLoginChange)}, in the background, when the application has a
+     * {@link SecurityMailer}.
      *
      * @param code The code of the authenticator app, or a recovery code, as the user typed it.
      * @return Whether MFA is turned off; {@code false} when it was not on, the code is not valid, a rate limit refuses it, the password is blocked, see
@@ -1258,8 +1284,9 @@ public class SecurityAuthenticator {
      */
     public boolean disableMfa(String code) {
         begin();
+        var user = requireUser(MFA_NOT_LOGGED_IN);
         return ActionMessage.keep(
-            mfa.disable(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code),
+            mfa.disable(CurrentExchange.request(), user, code, () -> tokenLinks.sendChangeNotice(user, SecurityLoginChange.MFA_DISABLED)),
             SecurityMessages::mfaDisabled, SecurityMessages::mfaFailed
         );
     }
@@ -1268,6 +1295,9 @@ public class SecurityAuthenticator {
      * Replaces the recovery codes of the logged-in user by ten new ones, when the given code is valid: the old ones no longer work. It counts for
      * {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#mfaRateLimit()}. The response gets {@code Cache-Control: no-store}, as by
      * {@link #getTotpSetup()}, which tells what happens when it is committed already.
+     * <p>
+     * The user gets a notice, by {@link SecurityMailer#sendLoginChangeNotice(SecurityUser, SecurityLoginChange)}, in the background, when the application has a
+     * {@link SecurityMailer}.
      *
      * @param code The code of the authenticator app, or a recovery code, as the user typed it.
      * @return The new recovery codes; empty when MFA is not on, the code is not valid, a rate limit refuses it, the password is blocked, see
@@ -1279,10 +1309,14 @@ public class SecurityAuthenticator {
     public List<String> replaceRecoveryCodes(String code) {
         begin();
         forbidCaching();
-        var recoveryCodes = mfa.replaceRecoveryCodes(CurrentExchange.request(), requireUser(MFA_NOT_LOGGED_IN), code);
+        var user = requireUser(MFA_NOT_LOGGED_IN);
+        var recoveryCodes = mfa.replaceRecoveryCodes(CurrentExchange.request(), user, code);
 
         if (recoveryCodes.isEmpty()) {
             ActionMessage.keepFailure(SecurityMessages::mfaFailed);
+        }
+        else {
+            tokenLinks.sendChangeNotice(user, SecurityLoginChange.RECOVERY_CODES_REPLACED);
         }
 
         return recoveryCodes;
