@@ -537,6 +537,7 @@ public class SecurityFacade {
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
      * @return Whether the logged-in user can link a login by the given provider.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
      * @throws IllegalStateException When the application has no {@link SecurityExternalLoginStore}.
      */
     public boolean isProviderLinkable(String provider) {
@@ -566,6 +567,7 @@ public class SecurityFacade {
      * {@link SecurityMessages#providerUnlinked()} as a global info message.
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider, and none is linked to the user.
      * @throws IllegalStateException When no user is logged in, or the application has no {@link SecurityExternalLoginStore}.
      */
     public void unlinkProvider(String provider) {

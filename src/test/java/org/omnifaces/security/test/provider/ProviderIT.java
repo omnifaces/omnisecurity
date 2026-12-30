@@ -25,6 +25,7 @@ import static org.omnifaces.security.test.provider.TestConfig.UNVERIFIED;
 
 import java.net.URI;
 import java.net.http.HttpResponse;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -530,6 +531,27 @@ public class ProviderIT extends OmniSecurityIT {
         post("logout", Map.of());
         get(callback);
         assertNotLoggedIn();
+    }
+
+    @Test
+    void unknownProviderIsRefused() {
+        login(create());
+
+        for (var fields : List.of(Map.of("provider", "unknown"), Map.<String, String>of())) {
+            var message = "@SecurityConfig(oauthProviders) has no provider with name " + fields.get("provider");
+            assertTrue(post("linkable", fields).body().startsWith(message));
+            assertTrue(post("unlink", fields).body().startsWith(message));
+        }
+    }
+
+    @Test
+    void linkedProviderWhichIsNoLongerConfiguredCanBeUnlinked() {
+        var email = create();
+        login(email);
+        post("linkdirectly", Map.of("provider", "removed", "email", email));
+        assertEquals("removed", linked());
+        assertEquals(" info: " + UNLINKED, postForMessage("unlink", Map.of("provider", "removed")));
+        assertEquals("", linked());
     }
 
     @Test

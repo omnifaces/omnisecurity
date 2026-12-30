@@ -28,6 +28,9 @@ import org.omnifaces.security.internal.Expression.Part;
 final class ExpressionResolver {
 
     private static final Pattern EXPRESSION = Pattern.compile("\\$\\{(config|env|sys):([^}]*)}|#\\{([^}]+)}|\\$\\{([^}]*)}");
+    private static final Pattern MALFORMED_EXPRESSION = Pattern.compile("[#$]\\{");
+    private static final String MALFORMED = "An attribute of @SecurityConfig has an expression which starts with %s and has no closing brace or is empty. The value"
+        + " is left out here, because it may be a secret.";
     private static final int SOURCE = 1;
     private static final int KEY = 2;
     private static final int EL = 3;
@@ -60,7 +63,7 @@ final class ExpressionResolver {
      * @param value The value.
      * @param el The evaluator of a {@code ${...}} expression, which it gets with its <code>${</code> and <code>}</code>.
      * @return The given value as an expression.
-     * @throws IllegalStateException When a {@code ${...}} expression has no value.
+     * @throws IllegalStateException When a {@code ${...}} expression has no value, or when an expression has no closing brace or is empty.
      */
     static Expression parse(String value, Function<String, Object> el) {
         var parts = new ArrayList<Part>();
@@ -68,12 +71,12 @@ final class ExpressionResolver {
         var end = 0;
 
         while (matcher.find()) {
-            parts.add(new Part(value.substring(end, matcher.start()), false));
+            parts.add(toLiteral(value.substring(end, matcher.start())));
             parts.add(toPart(matcher, el));
             end = matcher.end();
         }
 
-        parts.add(new Part(value.substring(end), false));
+        parts.add(toLiteral(value.substring(end)));
         return new Expression(parts);
     }
 
@@ -108,6 +111,16 @@ final class ExpressionResolver {
 
     private static String evaluateNow(String expression, Function<String, Object> el) {
         return require(expression.length() == EMPTY_EXPRESSION_LENGTH ? null : el.apply(expression), expression);
+    }
+
+    private static Part toLiteral(String text) {
+        var malformed = MALFORMED_EXPRESSION.matcher(text);
+
+        if (malformed.find()) {
+            throw new IllegalStateException(String.format(MALFORMED, malformed.group()));
+        }
+
+        return new Part(text, false);
     }
 
     private static Part toPart(MatchResult match, Function<String, Object> el) {

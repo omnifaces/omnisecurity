@@ -467,7 +467,7 @@ It refuses a password which:
 - is made of repeats, sequences or keyboard walks on QWERTY, AZERTY, QWERTZ, ЙЦУКЕН or the numeric keypad, such as `passwordpassword`, `123456789`, `qwerty123456`, `azerty` or `789456123`, unless switched off by `@SecurePassword(rejectRepeats = false)`, `@SecurePassword(rejectSequences = false)` and `@SecurePassword(rejectKeyboardWalks = false)`;
 - is made of default common words in many languages of Europe, the Middle East, Asia and Africa, such as `password`, `p4ssw0rd`, `Welcome2024!`, `iloveyoudragon` or `woaini520`, unless switched off by `@SecurePassword(rejectCommonWords = false)`;
 - is made of additional common words which you can specify in `@SecurePassword(additionalCommonWords)`;
-- is made of the email of the logged-in user, or of the user of the password reset link or [undo link](#undo-an-email-change) in the request, or the part of that email before the `@`;
+- is made of the email of the logged-in user, or of the user of the password reset link or [undo link](#undo-an-email-change) whose token is in the request, or the part of that email before the `@`;
 - is made of the host of `@SecurityConfig(baseURL)`, or one of its labels but the last.
 
 It checks the entire password, without regard to case, after NFC normalization.
@@ -503,6 +503,7 @@ The constraint runs as any other of Jakarta Validation:
 - In a servlet, run it by the injected `Validator`: `validator.validateValue(YourSignUpForm.class, "password", password)`.
 - Jakarta REST runs it on a parameter: `@FormParam("password") @NotNull @SecurePassword String password`.
   On TomEE, the resource must be a CDI bean, e.g. `@RequestScoped`, else it validates no constraint at all.
+  Take the token of a password reset link or an undo link by `@QueryParam`: with `@FormParam`, some servers do not let `@SecurePassword` see it, and the email of the user is then accepted as password.
 
 [Sign-up](#sign-up) shows an example of an entire form, whose password must not be made of the other values of the form either.
 `@SecurePassword` is fully optional: you are free to use a constraint of your own.
@@ -724,7 +725,8 @@ Each call mails the user and replaces the earlier link of that kind, and counts 
 
 A link opens its page, by default the `@SecurityConfig(loginPage)`, except the links of an [email change](#email-change), whose pages have no default, with the token as request parameter `token`.
 When the page has a request parameter `token` of its own, configure another name by `@SecurityConfig(tokenParameter)`, e.g. `code`, and read `param.code` on the page.
-The page gets `Referrer-Policy: strict-origin` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
+Configure the path on which the browser ends: with the extensionless URLs of [OmniFaces](https://omnifaces.org) that is e.g. `/reset`, not `/reset.xhtml`.
+That page gets `Referrer-Policy: strict-origin` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
 It also forbids any page, also of your application itself, to show it in a frame, so that its button cannot be clicked through a disguise.
 A link works only once, and stops working once the email of the user changes.
 Only the link which [undoes an email change](#undo-an-email-change) works after that change, until the email changes again.
@@ -850,8 +852,10 @@ public class YourSignUpBacking {
     public void signUp() {
         authenticator.signUp(form.getEmail(), form.getPassword(),
             (normalizedEmail, passwordHash) -> yourUserService.create(normalizedEmail, passwordHash, form.getName()));
-        var message = authenticator.getLastMessage().map(SecurityMessage::getText).orElse("Open the link in the mail to finish the sign-up.");
-        FacesContext.getCurrentInstance().addMessage(null, new FacesMessage(message));
+        var message = authenticator.getLastMessage()
+            .orElseGet(() -> new SecurityMessage("Open the link in the mail to finish the sign-up.", false));
+        var severity = message.isError() ? FacesMessage.SEVERITY_ERROR : FacesMessage.SEVERITY_INFO;
+        FacesContext.getCurrentInstance().addMessage(null, new FacesMessage(severity, message.getText(), null));
     }
 
     public YourSignUpForm getForm() {
@@ -1259,7 +1263,8 @@ public class ResetPasswordServlet extends HttpServlet {
 <details>
 <summary><b>REST</b></summary>
 
-A script in the page of the link posts the token to the endpoint.
+A script in the page of the link posts the new password to the endpoint, with the token in the query string: `/api/reset-password?token=…` when `/api` is the `@ApplicationPath`.
+With the token in the form, some servers do not let `@SecurePassword` see it, so that it accepts the email of the user.
 
 ```java
 @Path("")
@@ -1280,7 +1285,7 @@ public class PasswordResetResource {
 
     @POST
     @Path("reset-password")
-    public Response reset(@FormParam("token") String token, @FormParam("password") @NotNull @SecurePassword String password) {
+    public Response reset(@QueryParam("token") String token, @FormParam("password") @NotNull @SecurePassword String password) {
         return authenticator.resetPassword(token, password)
             ? Response.noContent().build()
             : Response.status(Status.BAD_REQUEST).build();
@@ -1333,7 +1338,7 @@ public class ApplicationConfig {
 }
 ```
 
-By default, this also requires `emailChangeUndoPage`: without it, your application does not start.
+By default, this also requires `emailChangeUndoPage`: when `baseURL` is set, your application does not start without it.
 To turn the undo off, set `emailChangeUndoGracePeriod = "0"`, which is discouraged, see also [Undo an email change](#undo-an-email-change).
 
 You need to implement these methods, whose javadoc shows an example:
@@ -1436,7 +1441,7 @@ So the notice to the old email has an undo link, by which the user takes the acc
 When your `SecurityMailer` implementation throws while sending that notice, the user keeps the old email, and can use the link in the mail to the new email again.
 
 Configure the page of the undo link by `@SecurityConfig(emailChangeUndoPage)`.
-It is required when `emailChangePage` is set, and has no default: without it, your application does not start.
+It is required when `emailChangePage` is set, and has no default: when `baseURL` is set, your application does not start without it.
 To turn the undo off, set `emailChangeUndoGracePeriod = "0"` and no `emailChangeUndoPage`: the notice then has no link, and the user can change the email again at once.
 That is discouraged: a user whose email was changed by a thief can then not take the account back without your help.
 
@@ -1509,6 +1514,7 @@ After the undo, the user goes to the `@SecurityConfig(loginPage)`, with the `@Se
 <summary><b>Servlet and REST</b></summary>
 
 Use the same methods of `SecurityAuthenticator`, and call `undoEmailChange` only on a POST request.
+In a REST endpoint, take the token by `@QueryParam`, as in [Password reset](#password-reset).
 
 ```java
 authenticator.getEmailChangeUndo(token); // Returns the old email, or empty when the link does not work.
@@ -1852,16 +1858,18 @@ public class ProviderLinkServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
         request.setAttribute("link", authenticator.getProviderLink().orElse(null));
+        request.setAttribute("message", authenticator.getLastMessage().orElse(null));
         request.getRequestDispatcher("/WEB-INF/link-provider.jsp").forward(request, response);
     }
 
     @Override
-    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        if (request.getParameter("confirm") != null) {
-            authenticator.confirmProviderLink();
-        }
-        else {
+    protected void doPost(HttpServletRequest request, HttpServletResponse response) throws ServletException, IOException {
+        if (request.getParameter("confirm") == null) {
             authenticator.cancelProviderLink();
+        }
+        else if (!authenticator.confirmProviderLink()) {
+            doGet(request, response);
+            return;
         }
 
         response.sendRedirect(authenticator.consumeContinueURL());
@@ -2203,7 +2211,7 @@ public class UserMfaServlet extends HttpServlet {
         var password = request.getParameter("password");
         var code = request.getParameter("code");
 
-        switch (request.getParameter("action")) {
+        switch (String.valueOf(request.getParameter("action"))) {
             case "enable" -> request.setAttribute("recoveryCodes", authenticator.enableMfa(password, code));
             case "disable" -> authenticator.disableMfa(code);
             case "replace" -> request.setAttribute("recoveryCodes", authenticator.replaceRecoveryCodes(code));
@@ -2734,13 +2742,17 @@ Do not send `Referrer-Policy: no-referrer` with your own pages: such a browser t
 `same-origin` and `strict-origin` work.
 A request without both headers comes from another client than a browser, such as `curl` or a native app, and is let through.
 
-It does not protect a `GET`, so never let a `GET` change anything.
+Faces takes a `GET` with the request parameter `jakarta.faces.ViewState` as a submit of the view, so a link could run an action.
+A form of Faces always posts, so OmniSecurity refuses each such `GET` with status 403, also one which comes from your application itself.
+
+It does not protect any other `GET`, so never let a `GET` change anything.
 The one exception is the handshake of a WebSocket: it is a `GET`, but it lets a page read and send messages in the name of the user.
 OmniSecurity refuses it as it does a `POST`, unless its `Origin` header has the same host and port as its `Host` header.
 Over `https`, it also refuses one from the `http` address of the same host; behind a proxy which terminates TLS, that needs a server which takes the forwarded protocol.
 Chrome sends no `Sec-Fetch-Site` header with it, so set `baseURL` when your application has a `@ServerEndpoint`: without it, such a handshake is let through.
 When a proxy in front changes the `Host` header, only `baseURL` and `additionalAllowedOrigins` tell which origins are allowed.
 Some servers forward a refused `POST` as a `POST` to your own error page for status 403; the response is then empty, without that page.
+On most servers, that also holds for a refused `GET`.
 `SameSite=Lax` on the session cookie is not enough with [remember me](#remember-me), because Jakarta Security offers no `SameSite` for its cookie, which then logs in instead.
 
 ## Server configuration
@@ -2769,6 +2781,7 @@ Leave it out during development over `http` on another host than `localhost`: th
 OmniSecurity itself always makes the session cookie `HttpOnly`, so that no script can read it.
 
 GlassFish, Payara and TomEE need no server change.
+TomEE has OpenJPA, for which the samples of the entities and stores need a small change: see the javadoc of [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) and [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java).
 Open Liberty needs the feature `concurrent` for `signUp`, `sendEmailVerification`, `sendPasswordReset`, `sendEmailChange` and `sendMagicLink`, next to the features of your application.
 
 WildFly checks the caller of a Jakarta Security login against its own Elytron security domain as well, which knows nothing about the users of your application.

@@ -58,6 +58,9 @@ import org.omnifaces.security.internal.SecurePasswordValidator;
  * private String newPassword;
  * </pre>
  *
+ * An endpoint of Jakarta REST which takes the token of such a link needs it in the query string, by {@code @QueryParam}: not every server also returns a
+ * {@code @FormParam} by {@code HttpServletRequest#getParameter}, and the email of the user is then not refused.
+ * <p>
  * On sign-up, no user exists yet: name the properties with the other words of the form by {@link Context} on the class.
  * <p>
  * The words of the context need a request of the application and its CDI container; without either, e.g. in a batch job, it checks only the length, the runs

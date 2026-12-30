@@ -346,10 +346,13 @@ public @interface SecurityConfig {
      * <li>It has no {@code Sec-Fetch-Site} header, and there is no {@link #baseURL()} to compare its {@code Origin} header with. So set the {@link #baseURL()}
      * to protect the users of such a browser as well.</li>
      * </ul>
+     * A {@code GET} which has the view state of Faces as request parameter gets status 403 too, wherever it comes from: Faces takes it as a submit of the view,
+     * while its own forms always post, so it is a forged link.
+     * <p>
      * An explicit {@code false} is discouraged: another site can then post to a servlet or a REST endpoint in the name of a logged-in user. When another site
      * has to post to the application via the browser, e.g. the payment page of a provider, add its origin to the {@link #additionalAllowedOrigins()}. It does
      * not protect any other {@code GET}, so never let one change anything. Some servers forward a refused {@code POST} as a {@code POST} to the error page of
-     * the application for status 403; the response is then empty, without that page.
+     * the application for status 403; the response is then empty, without that page. On most servers, that also holds for a refused {@code GET}.
      * <p>
      * A {@code #{...}} value is evaluated on every use, any other only once when the application starts.
      *
@@ -447,8 +450,8 @@ public @interface SecurityConfig {
      * &lt;/h:form&gt;
      * </pre>
      * <p>
-     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
-     * slash, without fragment.
+     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}, when it is the path on which the browser ends, as
+     * described there. It must be a normalized path which starts with one slash, without fragment.
      * <p>
      * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendEmailVerification(String)} and
      * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, on the thread which calls it; any other only once when the application starts.
@@ -508,8 +511,8 @@ public @interface SecurityConfig {
      * &lt;/h:form&gt;
      * </pre>
      * <p>
-     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
-     * slash, without fragment.
+     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}, when it is the path on which the browser ends, as
+     * described there. It must be a normalized path which starts with one slash, without fragment.
      * <p>
      * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendPasswordReset(String)} and
      * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, on the thread which calls it; any other only once when the application starts.
@@ -570,8 +573,8 @@ public @interface SecurityConfig {
      * &lt;/h:form&gt;
      * </pre>
      * <p>
-     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
-     * slash, without fragment.
+     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}, when it is the path on which the browser ends, as
+     * described there. It must be a normalized path which starts with one slash, without fragment.
      * <p>
      * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendEmailChange(String, String)}, on
      * the thread which calls it; any other only once when the application starts.
@@ -633,8 +636,8 @@ public @interface SecurityConfig {
      * &lt;/h:form&gt;
      * </pre>
      * <p>
-     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}. It must be a normalized path which starts with one
-     * slash, without fragment.
+     * Its response to a GET request with a token has the same headers as the {@link #magicLinkPage()}, when it is the path on which the browser ends, as
+     * described there. It must be a normalized path which starts with one slash, without fragment.
      * <p>
      * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendEmailChange(String, String)} and
      * {@link SecurityAuthenticator#changeEmail(String)}, on the thread which calls it; any other only once when the application starts.
@@ -661,7 +664,8 @@ public @interface SecurityConfig {
      * Its response to a GET request with a token has {@code Referrer-Policy: strict-origin}, so the token does not leak to another site by {@code Referer}, and
      * forbids any page, also of the application, to show it in a frame, by {@code Content-Security-Policy: frame-ancestors 'none'} and
      * {@code X-Frame-Options: DENY}, so the button cannot be clicked through a disguise, and has {@code Cache-Control: no-store}, so no cache keeps the token.
-     * It must be a normalized path which starts with one slash, without fragment.
+     * It must be a normalized path which starts with one slash, without fragment. Configure the path on which the browser ends: when the application redirects
+     * {@code /magic.xhtml} to {@code /magic}, as the extensionless URLs of OmniFaces do, it is {@code /magic}, else the page itself lacks these headers.
      * <p>
      * A {@code #{...}} value is evaluated on every use: on every such request, and also by {@link SecurityAuthenticator#sendMagicLink(String)}, on the thread
      * which calls it; any other only once when the application starts.

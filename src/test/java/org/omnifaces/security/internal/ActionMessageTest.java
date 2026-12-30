@@ -43,6 +43,7 @@ class ActionMessageTest {
 
     private static final String FORGOTTEN = "All your devices are forgotten.";
 
+    private final SecurityUser user = stub(SecurityUser.class, (method, args) -> null);
     private final SecurityAuthenticator authenticator = new SecurityAuthenticator();
     private SecuritySettings settings;
     private RuntimeException failure;
@@ -87,7 +88,7 @@ class ActionMessageTest {
     @Test
     void actionWithoutMessageForgetsEarlierOne() throws Exception {
         inRequest(() -> {
-            authenticator.forgetRememberMe(null);
+            authenticator.forgetRememberMe(user);
             assertEquals(Optional.of(FORGOTTEN), text());
             authenticator.signUp(null, null, null);
             assertEquals(Optional.empty(), text());
@@ -97,9 +98,9 @@ class ActionMessageTest {
     @Test
     void actionWhichThrowsForgetsEarlierMessage() throws Exception {
         inRequest(() -> {
-            authenticator.forgetRememberMe(null);
+            authenticator.forgetRememberMe(user);
             failure = new IllegalStateException();
-            assertThrows(IllegalStateException.class, () -> authenticator.forgetRememberMe(null));
+            assertThrows(IllegalStateException.class, () -> authenticator.forgetRememberMe(user));
             assertEquals(Optional.empty(), text());
         });
     }
@@ -107,7 +108,7 @@ class ActionMessageTest {
     @Test
     void logoutKeepsMessage() throws Exception {
         inRequest(() -> {
-            authenticator.forgetRememberMe(null);
+            authenticator.forgetRememberMe(user);
             authenticator.logout();
             assertEquals(Optional.of(FORGOTTEN), text());
         });
@@ -141,7 +142,7 @@ class ActionMessageTest {
 
     @Test
     void nothingIsKeptOutsideRequest() throws Exception {
-        authenticator.forgetRememberMe(null);
+        authenticator.forgetRememberMe(user);
         inRequest(() -> assertFalse(authenticator.getLastMessage().isPresent()));
     }
 

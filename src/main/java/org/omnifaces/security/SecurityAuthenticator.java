@@ -12,6 +12,7 @@
  */
 package org.omnifaces.security;
 
+import static java.util.Objects.requireNonNull;
 import static java.util.logging.Level.WARNING;
 
 import java.io.IOException;
@@ -72,6 +73,7 @@ public class SecurityAuthenticator {
 
     private static final Logger logger = Logger.getLogger(SecurityAuthenticator.class.getName());
 
+    private static final String USER = "user";
     private static final String NOT_LOGGED_IN = "Changing the password needs a logged-in user.";
     private static final String EMAIL_NOT_LOGGED_IN = "Changing the email needs a logged-in user.";
     private static final String LOGIN_AFTER_SETUP_FAILED = "The login after turning MFA on failed; the user can log in again.";
@@ -374,6 +376,7 @@ public class SecurityAuthenticator {
      * @throws IllegalStateException When the application has no {@link SecurityTokenStore}.
      */
     public void forgetRememberMe(SecurityUser user) {
+        requireNonNull(user, USER);
         ActionMessage.forget();
         rememberMeStore.forget(user);
         ActionMessage.keepSuccess(SecurityMessages::rememberMeForgotten);
@@ -394,6 +397,7 @@ public class SecurityAuthenticator {
      * @param user The user.
      */
     public void revokeLogins(SecurityUser user) {
+        requireNonNull(user, USER);
         Transactions.refuse();
         tokenStores.find().ifPresent(tokenStore -> PasswordChanger.forgetLogins(tokenStore, user, true));
     }
@@ -915,9 +919,11 @@ public class SecurityAuthenticator {
      *
      * @param provider The {@link SecurityOAuthProvider#name()}.
      * @return Whether the logged-in user can link a login by the given provider; {@code false} when nobody is logged in.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider.
      * @throws IllegalStateException When the application has no {@link SecurityExternalLoginStore}, or the current thread handles no request.
      */
     public boolean isProviderLinkable(String provider) {
+        externalLogins.requireProvider(provider);
         return getUser().filter(user -> user.getPasswordHash() != null && !externalLogins.findProviders(user).contains(provider)).isPresent();
     }
 
@@ -977,7 +983,8 @@ public class SecurityAuthenticator {
      * logged out or expires; to end those as well, change the password. A user without a password who has no provider left can still set a password by
      * {@link #sendPasswordReset(String)}, or log in by {@link #sendMagicLink(String)}, when the application offers it.
      *
-     * @param provider The {@link SecurityOAuthProvider#name()}.
+     * @param provider The {@link SecurityOAuthProvider#name()}. One which is linked to the user does not need to be configured anymore.
+     * @throws IllegalArgumentException When {@link SecurityConfig#oauthProviders()} has no such provider, and none is linked to the user.
      * @throws IllegalStateException When no user is logged in, the application has no {@link SecurityExternalLoginStore}, or the current thread handles no
      * request.
      */
@@ -1295,7 +1302,7 @@ public class SecurityAuthenticator {
 
     /**
      * Returns the message which tells the user how the last action of this bean in the current request ended, e.g. to show it on the page of a servlet: the one
-     * of {@link SecurityConfig} which the {@code security} bean shows for it on a Faces page. It tells no more than the user may know, e.g. not whether an
+     * of {@link SecurityMessages} which the {@code security} bean shows for it on a Faces page. It tells no more than the user may know, e.g. not whether an
      * email is registered.
      * <p>
      * It is empty before the first action, and after one which needs no message: a login which succeeded or waits for its second step, a sign-up which

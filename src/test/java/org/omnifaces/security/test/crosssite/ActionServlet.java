@@ -20,7 +20,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Prints the method of each request which reaches it. It is also the error page for status 403.
+ * Prints the method of each request which reaches it, and starts a session. It is also the error page for status 403.
  */
 @WebServlet("/action")
 public class ActionServlet extends HttpServlet {
@@ -29,6 +29,7 @@ public class ActionServlet extends HttpServlet {
 
     @Override
     protected void service(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        request.getSession();
         response.setContentType("text/plain");
         response.getWriter().print(request.getMethod());
     }

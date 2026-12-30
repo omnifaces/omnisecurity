@@ -13,6 +13,7 @@
 package org.omnifaces.security.test.provider;
 
 import java.io.IOException;
+import java.util.function.Supplier;
 
 import jakarta.inject.Inject;
 import jakarta.servlet.annotation.WebServlet;
@@ -24,6 +25,7 @@ import org.omnifaces.security.SecurityAuthenticator;
 import org.omnifaces.security.SecurityPasswords;
 import org.omnifaces.security.internal.LinkKind;
 import org.omnifaces.security.internal.TokenLinks;
+import org.omnifaces.security.test.app.ExternalLoginService;
 import org.omnifaces.security.test.app.MessagePrinter;
 import org.omnifaces.security.test.app.User;
 import org.omnifaces.security.test.app.UserService;
@@ -34,7 +36,8 @@ import org.omnifaces.security.test.emailverification.BlockingUserService;
  */
 @WebServlet(
     { "/create", "/createunverified", "/require", "/forbidsetup", "/block", "/delete", "/start", "/starturi", "/status", "/login", "/code",
-        "/setup", "/enable", "/logout", "/pendinglink", "/confirm", "/cancel", "/link", "/linked", "/linkable", "/unlink", "/createreset", "/reset", "/verify" }
+        "/setup", "/enable", "/logout", "/pendinglink", "/confirm", "/cancel", "/link", "/linked", "/linkdirectly", "/linkable", "/unlink", "/createreset",
+        "/reset", "/verify" }
 )
 public class AccountServlet extends HttpServlet {
 
@@ -54,6 +57,9 @@ public class AccountServlet extends HttpServlet {
 
     @Inject
     private TokenLinks tokenLinks;
+
+    @Inject
+    private ExternalLoginService externalLogins;
 
     @Override
     protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -84,8 +90,12 @@ public class AccountServlet extends HttpServlet {
             case "/cancel" -> authenticator.cancelProviderLink();
             case "/link" -> printUnless(authenticator.linkProvider(provider, password), response);
             case "/linked" -> writer.print(String.join(",", authenticator.getLinkedProviders()));
-            case "/linkable" -> writer.print(authenticator.isProviderLinkable(provider));
-            case "/unlink" -> authenticator.unlinkProvider(provider);
+            case "/linkable" -> writer.print(valueOrMessage(() -> authenticator.isProviderLinkable(provider)));
+            case "/linkdirectly" -> externalLogins.linkExternalLogin((User) authenticator.getUser().orElseThrow(), provider, email);
+            case "/unlink" -> writer.print(valueOrMessage(() -> {
+                authenticator.unlinkProvider(provider);
+                return "";
+            }));
             case "/createreset" -> writer.print(tokenLinks.create(LinkKind.PASSWORD_RESET, email).orElseThrow());
             case "/reset" -> writer.print(authenticator.resetPassword(token, password));
             case "/verify" -> writer.print(authenticator.verifyEmail(token));
@@ -93,6 +103,15 @@ public class AccountServlet extends HttpServlet {
         }
 
         MessagePrinter.print(request, response, authenticator);
+    }
+
+    private static Object valueOrMessage(Supplier<Object> action) {
+        try {
+            return action.get();
+        }
+        catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
     }
 
     private static void printUnless(boolean handled, HttpServletResponse response) throws IOException {

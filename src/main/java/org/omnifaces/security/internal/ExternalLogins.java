@@ -133,14 +133,30 @@ public class ExternalLogins {
     }
 
     /**
+     * Checks that a provider with the given name is configured.
+     *
+     * @param provider The name of the provider.
+     * @throws IllegalArgumentException When no such provider is configured.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public void requireProvider(String provider) {
+        SecuritySettings.of(CurrentExchange.request().getServletContext()).requireProvider(provider);
+    }
+
+    /**
      * Unlinks all logins by the given provider from the given user, who is logged in by the current request, and forgets every login with remember me of the
-     * user, except the one of that request: a remember me does not tell by which login it came.
+     * user, except the one of that request: a remember me does not tell by which login it came. A linked provider does not need to be configured anymore.
      *
      * @param user The user.
      * @param provider The name of the provider.
+     * @throws IllegalArgumentException When no such provider is configured, nor linked to the user.
      * @throws IllegalStateException When the application has no {@link SecurityExternalLoginStore}.
      */
     public void unlink(SecurityUser user, String provider) {
+        if (provider == null || !findProviders(user).contains(provider)) {
+            requireProvider(provider);
+        }
+
         get().unlinkExternalLogin(user, provider);
         tokenStores.find().ifPresent(tokenStore -> rememberMeStore.forgetOthers(tokenStore, user));
     }

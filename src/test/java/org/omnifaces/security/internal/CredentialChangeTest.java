@@ -1155,6 +1155,7 @@ class CredentialChangeTest {
     private ExternalLogins externalLogins() {
         SecurityExternalLoginStore<SecurityUser> store = stub(SecurityExternalLoginStore.class, (method, args) -> switch (method) {
             case "findByExternalLogin" -> linked ? Optional.of(users.user) : Optional.empty();
+            case "findProviders" -> List.of(PROVIDER);
             case "linkExternalLogin" -> {
                 linked = true;
                 duringLink.run();

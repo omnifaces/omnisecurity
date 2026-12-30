@@ -13,6 +13,7 @@
 package org.omnifaces.security.internal;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -100,6 +101,16 @@ class ExpressionResolverTest {
     @Test
     void emptyExpressionFails() {
         assertThrows(IllegalStateException.class, () -> resolve("${}"));
+    }
+
+    @Test
+    void malformedExpressionFails() {
+        for (var expression : List.of("#{foo", "${foo", "#{}", "#{foo\n")) {
+            var exception = assertThrows(IllegalStateException.class, () -> resolve("/user/" + expression), expression);
+            assertTrue(exception.getMessage().contains(expression.substring(0, 2)), exception.getMessage());
+            assertFalse(exception.getMessage().contains("foo"), exception.getMessage());
+            assertThrows(IllegalStateException.class, () -> resolve("${sys:java.version}" + expression), expression);
+        }
     }
 
     @Test

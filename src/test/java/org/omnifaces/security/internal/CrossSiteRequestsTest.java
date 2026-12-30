@@ -17,12 +17,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.omnifaces.security.internal.Stubs.stub;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.ServletContext;
@@ -46,6 +52,15 @@ class CrossSiteRequestsTest {
     private static final String ADDITIONAL_ORIGIN = "https://app.example.com:8443";
     private static final String FOREIGN_ORIGIN = "https://evil.example";
 
+    private static final String VIEW_STATE = "jakarta.faces.ViewState";
+    private static final List<byte[]> PRINTABLE_BYTES_AND_PAIRS = IntStream.rangeClosed(' ', '~').boxed()
+        .flatMap(
+            first -> Stream.concat(
+                Stream.of(new byte[] { first.byteValue() }),
+                IntStream.rangeClosed(' ', '~').mapToObj(second -> new byte[] { first.byteValue(), (byte) second })
+            )
+        ).toList();
+
     private final Map<String, Object> application = new HashMap<>();
     private final ServletContext context = stub(ServletContext.class, (method, args) -> switch (method) {
         case "getAttribute" -> application.get(args[0]);
@@ -53,6 +68,8 @@ class CrossSiteRequestsTest {
         default -> throw new UnsupportedOperationException(method);
     });
     private SecuritySettings settings;
+    private String query;
+    private Supplier<Map<String, String[]>> parameters = () -> fail("The server must not parse the parameters.");
     private DispatcherType dispatcherType = DispatcherType.REQUEST;
     private int status;
     private boolean errorPage;
@@ -108,7 +125,9 @@ class CrossSiteRequestsTest {
 
     @AfterEach
     void tearDown() {
-        settings.unregister();
+        if (settings != null) {
+            settings.unregister();
+        }
     }
 
     @Test
@@ -167,6 +186,106 @@ class CrossSiteRequestsTest {
         for (var method : List.of("GET", "HEAD", "OPTIONS", "TRACE")) {
             assertAllowed(method, Map.of(SITE, "cross-site", ORIGIN, FOREIGN_ORIGIN));
         }
+    }
+
+    @Test
+    void submitOfFacesViewByURLIsRefusedWhereverItComesFrom() throws IOException {
+        configure(Refusing.class);
+
+        for (var parameter : List.of("jakarta.faces.ViewState", "container:jakarta.faces.ViewState", "jakarta.faces.%56iewState")) {
+            query = "form=form&%zz=1&" + parameter + "=stateless";
+
+            for (var method : List.of("GET", "HEAD")) {
+                assertRefused(method, Map.of(SITE, "cross-site"));
+                assertRefused(method, Map.of(SITE, "same-origin"));
+                assertRefused(method, Map.of(SITE, "none"));
+                assertRefused(method, Map.of());
+            }
+
+            assertAllowed("POST", Map.of(SITE, "same-origin"));
+        }
+
+        for (var other : List.of("query=jakarta.faces.ViewState", "query=%zz", "%", "", "&&=")) {
+            query = other;
+            assertAllowed("GET", Map.of(SITE, "cross-site"));
+        }
+    }
+
+    @Test
+    void submitOfFacesViewByURLIsRefusedWhenOnlyServerCanReadIt() throws IOException {
+        configure(Refusing.class);
+
+        for (var name : List.of("%91", "a%91", "%00j", "%1B", "%7F", "%81", "%A5", "%c3", "%+0j", "%-0j", "%zz%91", "\u00e9")) {
+            query = "form=form&" + name + "=1";
+            parameters = () -> Map.of("container:jakarta.faces.ViewState", new String[] { "stateless" });
+            assertRefused("GET", Map.of(SITE, "same-site"));
+            parameters = () -> Map.of("query", new String[] { "jakarta.faces.ViewState" });
+            assertAllowed("GET", Map.of(SITE, "same-site"));
+        }
+    }
+
+    @Test
+    void urlWithOtherCharsetWhichServerCannotReadIsRefused() throws IOException {
+        configure(Refusing.class);
+        query = "%91=1&%zz=1";
+
+        for (var exception : List.of(new IllegalArgumentException(), new IllegalStateException())) {
+            parameters = () -> {
+                throw exception;
+            };
+            assertRefused("GET", Map.of(SITE, "same-site"));
+        }
+    }
+
+    @Test
+    void serverDoesNotParseParametersWithPlainNames() throws IOException {
+        configure(Refusing.class);
+
+        for (var plain : List.of("query=%C3%A9", "query=\u00e9", "a%20b%5B%5D=1", "a+b=1", "100%")) {
+            query = plain;
+            assertAllowed("GET", Map.of(SITE, "same-site"));
+        }
+    }
+
+    /**
+     * The server parses the parameters only when a name has a byte outside printable ASCII, so no charset may spell the view state with printable bytes other
+     * than its own.
+     */
+    @Test
+    void noCharsetSpellsViewStateInOtherPrintableASCII() {
+        for (var charset : Charset.availableCharsets().values()) {
+            var spelled = new HashSet<Integer>();
+            var spelledOtherwise = new HashSet<Integer>();
+
+            for (var bytes : PRINTABLE_BYTES_AND_PAIRS) {
+                new String(bytes, charset).chars().filter(character -> VIEW_STATE.indexOf(character) >= 0).forEach(character -> {
+                    spelled.add(character);
+
+                    if (bytes[0] != character && bytes[bytes.length - 1] != character) {
+                        spelledOtherwise.add(character);
+                    }
+                });
+            }
+
+            var complete = VIEW_STATE.chars().allMatch(spelled::contains);
+            assertFalse(complete && !spelledOtherwise.isEmpty(), () -> charset + " spells otherwise: " + spelledOtherwise);
+        }
+    }
+
+    @Test
+    void submitOfFacesViewByURLDoesNotReachErrorPageEither() throws IOException {
+        configure(Refusing.class);
+        query = "jakarta.faces.ViewState=stateless";
+        dispatcherType = DispatcherType.ERROR;
+        assertRefused("GET", Map.of(SITE, "cross-site"));
+        assertFalse(errorPage);
+    }
+
+    @Test
+    void submitOfFacesViewByURLIsAllowedWhenNotRefusing() throws IOException {
+        configure(NotRefusing.class);
+        query = "jakarta.faces.ViewState=stateless";
+        assertAllowed("GET", Map.of(SITE, "cross-site"));
     }
 
     @Test
@@ -312,6 +431,8 @@ class CrossSiteRequestsTest {
         var request = stub(HttpServletRequest.class, (method, args) -> switch (method) {
             case "getMethod" -> httpMethod;
             case "getHeader" -> headers.get(args[0]);
+            case "getQueryString" -> query;
+            case "getParameterMap" -> parameters.get();
             case "getServletContext" -> context;
             case "getDispatcherType" -> dispatcherType;
             case "isSecure" -> secure;

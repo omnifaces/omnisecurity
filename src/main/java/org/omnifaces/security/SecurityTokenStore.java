@@ -29,7 +29,8 @@ import java.util.Optional;
  * Note: when using Jakarta Persistence, do not use {@code merge} to manage the user entity. The user which OmniSecurity passes may be stale, see
  * {@link SecurityUserStore}, and {@code merge} would write its stale state back. Refer to it by its ID instead, e.g. by {@code getReference} as below.
  * <p>
- * The recommended Jakarta Persistence service implementation:
+ * The recommended Jakarta Persistence service implementation is below. OpenJPA, which TomEE has, takes no {@code Instant} as query parameter: there, map
+ * {@code expires} of the entity as {@code LocalDateTime}, and pass {@code LocalDateTime.ofInstant(instant, ZoneOffset.UTC)} wherever it has an {@code Instant}.
  *
  * <pre>
  * &#64;ApplicationScoped

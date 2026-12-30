@@ -960,6 +960,16 @@ public final class SecuritySettings {
     }
 
     /**
+     * Checks that a provider with the given name is configured.
+     *
+     * @param name The name of the provider.
+     * @throws IllegalArgumentException When no such provider is configured.
+     */
+    void requireProvider(String name) {
+        getProviderSettings(name);
+    }
+
+    /**
      * Returns the evaluated provider with the given name.
      *
      * @param name The name of the provider.

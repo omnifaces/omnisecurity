@@ -32,7 +32,7 @@ public final class SecurityMessage {
     }
 
     /**
-     * Returns the text, as configured by {@link SecurityConfig}. Escape it as any other text when it goes into HTML.
+     * Returns the text, as configured by {@link SecurityMessages}. Escape it as any other text when it goes into HTML.
      *
      * @return The text.
      */

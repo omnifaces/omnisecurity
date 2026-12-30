@@ -47,6 +47,7 @@ public class PasswordResetIT extends OmniSecurityIT {
     private static final String SAVED_PAGE = "user/saved";
     private static final String STORE_FAILURE = "IllegalStateException: " + FailingUserService.FAILURE + " (wrapped false)";
     private static final String TOKENS = "tokens";
+    private static final String STRONG_PASSWORD = "correct horse battery staple";
     private static final String VERIFIED = "verified?email=";
     private static final String SENT_MESSAGE = "When the email is registered, a password reset link is on its way.";
     private static final String RESET_MESSAGE = "Your password is reset.";
@@ -98,6 +99,15 @@ public class PasswordResetIT extends OmniSecurityIT {
     @Test
     void unknownEmailGetsNoLink() {
         assertEquals("", createLink(LinkKind.PASSWORD_RESET, "nobody@example.com"));
+    }
+
+    @Test
+    void resetPasswordByRestRefusesEmailOfUser() {
+        var email = signUp(true);
+        var path = "api/reset-password?token=" + tokenOf(createLink(LinkKind.PASSWORD_RESET, email));
+        assertEquals(400, post(path, Map.of("password", email)).statusCode());
+        assertEquals(204, post(path, Map.of("password", STRONG_PASSWORD)).statusCode());
+        assertEquals(SUCCESS, login(email, STRONG_PASSWORD));
     }
 
     @Test

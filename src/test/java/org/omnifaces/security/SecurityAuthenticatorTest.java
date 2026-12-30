@@ -29,6 +29,13 @@ class SecurityAuthenticatorTest {
     }
 
     @Test
+    void userIsRequired() {
+        var authenticator = new SecurityAuthenticator();
+        assertEquals("user", assertThrows(NullPointerException.class, () -> authenticator.forgetRememberMe(null)).getMessage());
+        assertEquals("user", assertThrows(NullPointerException.class, () -> authenticator.revokeLogins(null)).getMessage());
+    }
+
+    @Test
     void lastMessageNeedsRequest() {
         var authenticator = new SecurityAuthenticator();
         assertThrows(IllegalStateException.class, authenticator::getLastMessage);

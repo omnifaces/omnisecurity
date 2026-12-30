@@ -12,11 +12,15 @@
  */
 package org.omnifaces.security.internal;
 
+import static jakarta.faces.render.ResponseStateManager.VIEW_STATE_PARAM;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.logging.Level.FINE;
 
 import java.io.IOException;
+import java.net.URLDecoder;
 import java.util.Set;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,9 +29,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.omnifaces.security.SecurityConfig;
 
 /**
- * Refuses a cross-site request, a WebSocket handshake included, when {@link SecurityConfig#refuseCrossSiteRequests()}. Without
- * {@link SecurityConfig#baseURL()}, only the {@code Sec-Fetch-Site} header tells so, as the own origin is unknown. {@link CurrentExchange} calls it on every
- * request, before the declared filters, and also before an error page: some servers forward a refused POST to it as a POST, with its parameters.
+ * Refuses a cross-site request, a WebSocket handshake included, and each submit of a Faces view by a URL, when
+ * {@link SecurityConfig#refuseCrossSiteRequests()}. Without {@link SecurityConfig#baseURL()}, only the {@code Sec-Fetch-Site} header tells that a request is
+ * cross-site, as the own origin is unknown. {@link CurrentExchange} calls it on every request, before the declared filters, and also before an error page: some
+ * servers forward a refused POST to it as a POST, with its parameters.
  */
 final class CrossSiteRequests {
 
@@ -40,6 +45,8 @@ final class CrossSiteRequests {
     private static final String HOST = "Host";
     private static final String UPGRADE = "Upgrade";
     private static final String WEBSOCKET = "websocket";
+    /** The first digit may be a sign: {@link URLDecoder} decodes {@code %+0} as a null byte. */
+    private static final Pattern OUTSIDE_PRINTABLE_ASCII = Pattern.compile("[^ -~]|%(?:[0189a-fA-F+-][0-9a-fA-F]|7[fF])");
     private static final String HTTPS_PREFIX = "https://";
     private static final String HTTP_PREFIX = "http://";
 
@@ -48,7 +55,8 @@ final class CrossSiteRequests {
     }
 
     /**
-     * Refuses the given request with status 403 when it is a cross-site request, and returns whether it did. In place of an error page, the response is empty.
+     * Refuses the given request with status 403 when it is a cross-site request, or a submit of a Faces view by a URL, and returns whether it did. In place of
+     * an error page, the response is empty.
      *
      * @param request The request.
      * @param response The response.
@@ -56,17 +64,24 @@ final class CrossSiteRequests {
      * @throws IOException When the response cannot be sent.
      */
     static boolean refuse(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        if (SAFE_METHODS.contains(request.getMethod()) && !isHandshake(request)) {
+        var safe = SAFE_METHODS.contains(request.getMethod());
+        var submitByURL = safe && isSubmit(request);
+
+        if (safe && !submitByURL && !isHandshake(request)) {
             return false;
         }
 
         var settings = SecuritySettings.of(request.getServletContext());
 
-        if (!settings.isRefuseCrossSiteRequests() || isAllowed(request, settings)) {
+        if (!settings.isRefuseCrossSiteRequests() || !submitByURL && isAllowed(request, settings)) {
             return false;
         }
 
-        logger.log(FINE, () -> "Refused a cross-site " + request.getMethod() + " from origin " + request.getHeader(ORIGIN));
+        logger.log(
+            FINE,
+            () -> "Refused a " + (submitByURL ? "submit of a Faces view by " : "cross-site ") + request.getMethod() + " from origin "
+                + request.getHeader(ORIGIN)
+        );
 
         if (request.getDispatcherType() == DispatcherType.ERROR) {
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
@@ -98,6 +113,67 @@ final class CrossSiteRequests {
         }
 
         return origin != null && settings.getAllowedOrigins().contains(origin);
+    }
+
+    /**
+     * Returns whether the URL of the given request submits a Faces view: Faces takes each request with the view state as a submit, whatever its method is. In a
+     * naming container, the name of the parameter has a prefix. A form of Faces always posts, so only a forged link has it, also when it comes back after
+     * login. It parses the query string itself, because the first call of {@link HttpServletRequest#getParameter(String)} fixes the character encoding of all
+     * parameters. Only when a name has a byte outside printable ASCII, the server parses them: some servers decode the URL by the request encoding, which Faces
+     * takes from the content type or the session, so that name may be the view state in another charset. What the server parsed once, stays so, whatever
+     * encoding Faces sets afterwards.
+     */
+    private static boolean isSubmit(HttpServletRequest request) {
+        var query = request.getQueryString();
+
+        if (query == null) {
+            return false;
+        }
+
+        var mayHideViewState = false;
+
+        for (var parameter : query.split("&")) {
+            var name = getName(parameter);
+
+            if (isViewState(name)) {
+                return true;
+            }
+
+            mayHideViewState |= hasByteOutsidePrintableASCII(name);
+        }
+
+        return mayHideViewState && hasViewState(request);
+    }
+
+    private static String getName(String parameter) {
+        var end = parameter.indexOf('=');
+        return end < 0 ? parameter : parameter.substring(0, end);
+    }
+
+    private static boolean hasByteOutsidePrintableASCII(String name) {
+        return OUTSIDE_PRINTABLE_ASCII.matcher(name).find();
+    }
+
+    /**
+     * Returns whether the server finds the view state in the parameters of the given request, or cannot parse them: then nothing tells that it is absent.
+     */
+    private static boolean hasViewState(HttpServletRequest request) {
+        try {
+            return request.getParameterMap().keySet().stream().anyMatch(name -> name.contains(VIEW_STATE_PARAM));
+        }
+        catch (IllegalArgumentException | IllegalStateException e) {
+            logger.log(FINE, "The server cannot parse the parameters", e);
+            return true;
+        }
+    }
+
+    private static boolean isViewState(String name) {
+        try {
+            return URLDecoder.decode(name, UTF_8).contains(VIEW_STATE_PARAM);
+        }
+        catch (IllegalArgumentException e) { // A malformed name is not the one which Faces looks for.
+            return false;
+        }
     }
 
     /**
