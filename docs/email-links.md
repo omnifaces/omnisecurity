@@ -643,7 +643,7 @@ authenticator.getLastMessage(); // Returns the message which tells the user that
 A magic link logs in without password.
 Send it by `sendMagicLink(email)`.
 It sends nothing for an unknown email, nor for one which is not verified, unless `@SecurityConfig(emailVerificationRequired)` is `false`, see also [Email verification](#email-verification).
-The link works for 15 minutes by default: configure it by `@SecurityConfig(magicLinkMaxAge)`, from one minute to one day.
+The link works for 10 minutes by default: configure it by `@SecurityConfig(magicLinkMaxAge)`, from one minute to one day.
 It also works in another browser than the one which asked for it.
 
 [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#ooba) and level 3 of [OWASP ASVS 5.0](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x15-V6-Authentication.md#v63-general-authentication-security) do not accept email as a way to log in, because a password may be all which protects the mailbox.

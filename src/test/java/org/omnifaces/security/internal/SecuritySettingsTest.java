@@ -973,9 +973,9 @@ class SecuritySettingsTest {
     }
 
     @Test
-    void magicLinkMaxAgeDefaultsToFifteenMinutes() {
+    void magicLinkMaxAgeDefaultsToTenMinutes() {
         var settings = register(servletContext(), null);
-        assertEquals(Duration.ofMinutes(15), settings.getLinkMaxAge(LinkKind.MAGIC_LINK));
+        assertEquals(Duration.ofMinutes(10), settings.getLinkMaxAge(LinkKind.MAGIC_LINK));
     }
 
     @Test

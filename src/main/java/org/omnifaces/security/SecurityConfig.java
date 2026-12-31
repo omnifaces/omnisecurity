@@ -729,7 +729,7 @@ public @interface SecurityConfig {
     String magicLinkPage() default "";
 
     /**
-     * Returns how long a magic link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code PT15M}, 15 minutes. It must be at least one
+     * Returns how long a magic link works, as {@link Duration#parse(CharSequence)} takes it. The default is {@code PT10M}, 10 minutes. It must be at least one
      * minute, and at most one day.
      * <p>
      * A {@code #{...}} value is evaluated on every use, on the thread which calls {@link SecurityAuthenticator#sendMagicLink(String)}; any other only once when
@@ -737,7 +737,7 @@ public @interface SecurityConfig {
      *
      * @return How long a magic link works.
      */
-    String magicLinkMaxAge() default "PT15M";
+    String magicLinkMaxAge() default "PT10M";
 
     /**
      * Returns whether opening a magic link logs in by itself. It must be {@code true} or {@code false}.
