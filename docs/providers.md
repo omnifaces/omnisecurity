@@ -229,6 +229,7 @@ The user gets a [notice](email-links.md#notice-of-a-changed-login) of a new link
 A user without a password, e.g. one who signed up by a provider, cannot link another one this way: let such a user set a password by a [password reset](email-links.md#password-reset) first.
 That also works after unlinking the last provider.
 The reset unlinks every provider, so the user links them again afterwards, by the new password.
+Unlinking needs no password: it gives a thief no way to log in, and a user whose account at the provider was taken over can unlink it at once.
 Unlinking a provider also forgets every [remember me](remember-me.md) of the user, except the one of the current device.
 A session which is logged in already stays logged in; to log out every other session as well, change the password.
 
