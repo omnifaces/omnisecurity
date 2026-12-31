@@ -14,6 +14,7 @@ package org.omnifaces.security.internal;
 
 import static java.util.logging.Level.WARNING;
 
+import java.util.List;
 import java.util.logging.Logger;
 
 import jakarta.annotation.PostConstruct;
@@ -22,11 +23,12 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.inject.Inject;
 import jakarta.security.enterprise.identitystore.Pbkdf2PasswordHash;
 
+import org.omnifaces.security.SecurityLegacyPasswordHasher;
 import org.omnifaces.security.SecurityPasswordHasher;
 
 /**
- * Hashes and verifies passwords by the {@link SecurityPasswordHasher} of the application, else by PBKDF2. It normalizes each password to NFC first, see
- * {@link PasswordRules#normalize(String)}.
+ * Hashes and verifies passwords by the {@link SecurityPasswordHasher} of the application, else by PBKDF2, and verifies legacy hashes by each
+ * {@link SecurityLegacyPasswordHasher} of the application. It normalizes each password to NFC first, see {@link PasswordRules#normalize(String)}.
  */
 @ApplicationScoped
 public class PasswordHashing {
@@ -54,9 +56,13 @@ public class PasswordHashing {
     private Instance<SecurityPasswordHasher> applicationHasher;
 
     @Inject
+    private Instance<SecurityLegacyPasswordHasher> applicationLegacyHashers;
+
+    @Inject
     private Pbkdf2PasswordHash pbkdf2PasswordHash;
 
     private SecurityPasswordHasher hasher;
+    private List<SecurityLegacyPasswordHasher> legacyHashers;
     private String dummyHash;
 
     @PostConstruct
@@ -64,12 +70,14 @@ public class PasswordHashing {
         init(
             applicationHasher.isUnsatisfied()
                 ? new Pbkdf2PasswordHasher(pbkdf2PasswordHash, SecuritySettings.current().getPasswordHashIterations())
-                : applicationHasher.get()
+                : applicationHasher.get(),
+            applicationLegacyHashers.stream().toList()
         );
     }
 
-    void init(SecurityPasswordHasher hasher) {
+    void init(SecurityPasswordHasher hasher, List<SecurityLegacyPasswordHasher> legacyHashers) {
         this.hasher = hasher;
+        this.legacyHashers = legacyHashers;
         dummyHash = hasher.hash(DUMMY_PASSWORD);
     }
 
@@ -91,9 +99,9 @@ public class PasswordHashing {
 
     /**
      * Verifies the given password against the given hash. Every call costs at least one verification at the current strength: a missing or unreadable hash is
-     * replaced by a dummy hash, and an outdated hash is followed by one against the dummy hash. So the response time does not tell whether an account exists. A
-     * password which {@link PasswordRules#isTooLong(CharSequence)} matches no hash, and costs one verification of a dummy password. An outdated hash still adds
-     * the cost of its own format: replace outdated hashes in bulk, see {@link SecurityPasswordHasher}.
+     * replaced by a dummy hash, and an outdated or legacy hash is followed by one against the dummy hash. So the response time does not tell whether an account
+     * exists. A password which {@link PasswordRules#isTooLong(CharSequence)} matches no hash, and costs one verification of a dummy password. An outdated or
+     * legacy hash still adds the cost of its own format, see {@link SecurityLegacyPasswordHasher}.
      *
      * @param password The password.
      * @param hash The hash, may be {@code null}.
@@ -116,8 +124,9 @@ public class PasswordHashing {
         boolean outdated;
 
         try {
-            matches = hasher.verify(password, hash);
-            outdated = hasher.needsRehash(hash);
+            var legacyHasher = legacyHashers.stream().filter(legacy -> legacy.supports(hash)).findFirst();
+            matches = legacyHasher.isPresent() ? legacyHasher.get().verify(password, hash) : hasher.verify(password, hash);
+            outdated = legacyHasher.isPresent() || hasher.needsRehash(hash);
         }
         catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
             logger.log(WARNING, "Verifying the password hash failed; taken as a mismatch.", e);

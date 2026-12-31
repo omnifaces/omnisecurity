@@ -13,7 +13,10 @@
 package org.omnifaces.security.test.hasher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.omnifaces.security.test.hasher.TestUsers.FORMER;
+import static org.omnifaces.security.test.hasher.TestUsers.LEGACY;
 import static org.omnifaces.security.test.hasher.TestUsers.LONG_PASSWORD;
 import static org.omnifaces.security.test.hasher.TestUsers.PASSWORD;
 import static org.omnifaces.security.test.hasher.TestUsers.UNSTORABLE;
@@ -28,7 +31,8 @@ import org.junit.jupiter.api.Test;
 import org.omnifaces.security.test.OmniSecurityIT;
 
 /**
- * A {@code SecurityPasswordHasher} bean of the application replaces the hasher of OmniSecurity, and a hash which it reports as outdated is replaced on login.
+ * A {@code SecurityPasswordHasher} bean of the application replaces the hasher of OmniSecurity, and a hash which it reports as outdated is replaced on login,
+ * as is a hash which a {@code SecurityLegacyPasswordHasher} bean supports.
  */
 public class HasherIT extends OmniSecurityIT {
 
@@ -47,6 +51,16 @@ public class HasherIT extends OmniSecurityIT {
         assertEquals(TestPasswordHasher.former(PASSWORD), get("passwordhash?email=" + FORMER).body());
         assertEquals(AuthenticationStatus.SUCCESS.name(), post("hasher", Map.of("email", FORMER, "password", PASSWORD)).body());
         assertEquals(new TestPasswordHasher().hash(PASSWORD), get("passwordhash?email=" + FORMER).body());
+    }
+
+    @Test
+    void loginReplacesLegacyHash() {
+        assertTrue(get("passwordhash?email=" + LEGACY).body().startsWith("PBKDF2With"));
+        assertNotEquals(AuthenticationStatus.SUCCESS.name(), post("hasher", Map.of("email", LEGACY, "password", "wrong")).body());
+        assertTrue(get("passwordhash?email=" + LEGACY).body().startsWith("PBKDF2With"));
+        assertEquals(AuthenticationStatus.SUCCESS.name(), post("hasher", Map.of("email", LEGACY, "password", PASSWORD)).body());
+        assertEquals(new TestPasswordHasher().hash(PASSWORD), get("passwordhash?email=" + LEGACY).body());
+        assertEquals(AuthenticationStatus.SUCCESS.name(), post("hasher", Map.of("email", LEGACY, "password", PASSWORD)).body());
     }
 
     @Test

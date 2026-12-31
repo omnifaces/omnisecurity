@@ -439,7 +439,7 @@ class CredentialChangeTest {
     void setUp() {
         configure(Config.class);
         tokens.currentUser = () -> users.user;
-        passwordHashing.init(new Hasher());
+        passwordHashing.init(new Hasher(), List.of());
         users.user = new User(EMAIL, CURRENT + OLD, true, null);
         Stubs.inject(userStores, "tokenStores", tokenStores);
         Stubs.inject(userStores, "userStore", new FirstUse<>(() -> users));

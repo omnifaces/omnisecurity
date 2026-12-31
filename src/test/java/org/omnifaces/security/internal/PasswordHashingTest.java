@@ -18,10 +18,12 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.List;
 import java.util.function.Consumer;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.omnifaces.security.SecurityLegacyPasswordHasher;
 import org.omnifaces.security.SecurityPasswordHasher;
 import org.omnifaces.security.internal.PasswordHashing.Verification;
 
@@ -34,6 +36,8 @@ class PasswordHashingTest {
     private static final String PASSWORD = "secret";
     private static final String CURRENT = "current:";
     private static final String OUTDATED = "outdated:";
+    private static final String LEGACY = "legacy:";
+    private static final String OTHER_LEGACY = "otherlegacy:";
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private static final String HUGE = "a" + "\u0301\u0323".repeat(150_000);
 
@@ -69,10 +73,28 @@ class PasswordHashingTest {
 
     }
 
+    private record LegacyHasher(String prefix) implements SecurityLegacyPasswordHasher {
+
+        @Override
+        public boolean supports(String hash) {
+            return hash.startsWith(prefix);
+        }
+
+        @Override
+        public boolean verify(String password, String hash) {
+            if (hash.equals(prefix)) {
+                throw new IllegalArgumentException("No hash after the prefix.");
+            }
+
+            return hash.equals(prefix + password);
+        }
+
+    }
+
     @BeforeEach
     void init() {
         hashing = new PasswordHashing();
-        hashing.init(new CountingHasher());
+        hashing.init(new CountingHasher(), List.of(new LegacyHasher(LEGACY), new LegacyHasher(OTHER_LEGACY)));
         verifications = 0;
     }
 
@@ -99,6 +121,29 @@ class PasswordHashingTest {
     @Test
     void outdatedHashMismatchIsFollowedByDummy() {
         assertVerification(Verification.MISMATCH, OUTDATED + "other", 2);
+    }
+
+    @Test
+    void legacyHashIsVerifiedByItsOwnHasherAndOutdated() {
+        assertVerification(Verification.MATCH_OUTDATED, LEGACY + PASSWORD, 1);
+        verifications = 0;
+        assertVerification(Verification.MATCH_OUTDATED, OTHER_LEGACY + PASSWORD, 1);
+    }
+
+    @Test
+    void legacyHashMismatchIsFollowedByDummy() {
+        assertVerification(Verification.MISMATCH, LEGACY + "other", 1);
+    }
+
+    @Test
+    void unreadableLegacyHashIsFollowedByDummy() {
+        assertVerification(Verification.MISMATCH, LEGACY, 1);
+    }
+
+    @Test
+    void exceptionOfSupportsIsMismatchFollowedByDummy() {
+        hashing.init(new CountingHasher(), List.of(new LegacyHasher(null)));
+        assertVerification(Verification.MISMATCH, CURRENT + PASSWORD, 1);
     }
 
     @Test

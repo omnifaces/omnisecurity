@@ -24,6 +24,7 @@
  * <li>A CDI bean of {@link SecurityMailer}: only to mail the security token based links: email verification, password reset, email change and magic links, and
  * a notice of each {@link SecurityLoginChange}.</li>
  * <li>A CDI bean of {@link SecurityPasswordHasher}: fully optional, to hash passwords by another algorithm than the built-in PBKDF2.</li>
+ * <li>CDI beans of {@link SecurityLegacyPasswordHasher}: only to keep verifying the password hashes of a former system or algorithm.</li>
  * <li>A CDI bean of {@link SecurityRateLimiter}: fully optional, to count attempts in a store which every node of a cluster shares; else each node counts in
  * memory.</li>
  * <li>A CDI bean of {@link SecurityOAuthUserFinder}: fully optional, for a provider whose user info is no plain JSON object.</li>

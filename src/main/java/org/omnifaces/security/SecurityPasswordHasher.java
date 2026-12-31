@@ -20,7 +20,7 @@ package org.omnifaces.security;
  *
  * <pre>
  * &#64;ApplicationScoped
- * public class Argon2PasswordHasher implements SecurityPasswordHasher {
+ * public class YourArgon2PasswordHasher implements SecurityPasswordHasher {
  *
  *     private static final int SALT_BYTES = 16;
  *     private static final int HASH_BYTES = 32;
@@ -78,10 +78,7 @@ package org.omnifaces.security;
  * The hash holds its own memory, iterations and parallelism, so that a hash still verifies after you raise them, and is then replaced on the next successful
  * login.
  * <p>
- * A switch from another hasher must keep verifying the hashes of that one: let {@link #verify(String, String)} delegate by the format of the hash, and let
- * {@link #needsRehash(String)} return {@code true} for it. OmniSecurity then replaces such a hash on the next successful login. Until then, a login on such an
- * account costs the old format plus the current one, which tells by the response time that the account exists: so replace the hashes of accounts which do not
- * log in soon, e.g. by a password reset.
+ * To keep verifying hashes of another format, such as those of a former hasher, provide a {@link SecurityLegacyPasswordHasher} for them.
  * <p>
  * OmniSecurity passes every password normalized to NFC. A hash which another system made of a password typed with decomposed characters, without normalizing
  * it, then no longer matches: such a user recovers by a password reset.
@@ -107,9 +104,9 @@ public interface SecurityPasswordHasher {
     boolean verify(String password, String hash);
 
     /**
-     * Returns whether the given hash is outdated, e.g. made with fewer iterations or another algorithm than {@link #hash(String)} uses now. After a successful
-     * login, OmniSecurity then hashes the password again and passes it to {@link SecurityUserStore#replacePasswordHash(SecurityUser, String, String)}. The
-     * default returns {@code false}.
+     * Returns whether the given hash is outdated, e.g. made with fewer iterations than {@link #hash(String)} uses now. After a successful login, OmniSecurity
+     * then hashes the password again and passes it to {@link SecurityUserStore#replacePasswordHash(SecurityUser, String, String)}. The default returns
+     * {@code false}.
      *
      * @param hash A hash which {@link #verify(String, String)} read without exception, whether the password matched or not.
      * @return Whether the given hash is outdated.
