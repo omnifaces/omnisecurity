@@ -29,12 +29,14 @@
         <feature>expressionLanguage</feature>
         <feature>websocket</feature>
         <feature>localConnector-1.0</feature>
+        <feature>transportSecurity</feature>
     </featureManager>
     <applicationMonitor updateTrigger="mbean" />
     <httpEndpoint id="defaultHttpEndpoint" httpPort="8080" httpsPort="8443" />
     <applicationManager autoExpand="true" />
 
     <ltpa keysPassword="arquillian" />
+    <keyStore id="defaultKeyStore" password="arquillian" />
 
     <!-- Liberty loads the JDBC driver of a data source of an application only from a shared library, not from WEB-INF/lib. -->
     <library id="global">

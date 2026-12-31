@@ -47,8 +47,10 @@ A password reset, an [undo of an email change](email-links.md#undo-an-email-chan
 When your application changes the password hash by itself, call `revokeLogins(yourUser)` after it: a session which is logged out because of the new password hash would else log in again by its remember me cookie, and a link which was mailed before would still work.
 
 OmniSecurity provides its own `RememberMeIdentityStore` and your application must not have its own, else its deployment fails.
-The cookie is `JREMEMBERMEID`, `HttpOnly`, and `Secure` on a secure request.
-Behind a proxy which terminates TLS, configure the server to take the forwarded protocol, else the cookie goes out without `Secure`.
+The cookie is `JREMEMBERMEID` and `HttpOnly`.
+On a secure request, it is also `Secure`, and its name starts with `__Host-` for an application at the root, else with `__Secure-`.
+By such a prefix, the browser refuses the cookie unless it was set over HTTPS, so that nobody can plant one over plain HTTP; with `__Host-`, another subdomain cannot plant one either.
+Behind a proxy which terminates TLS, configure the server to take the forwarded protocol, else the cookie goes out without `Secure` and without prefix.
 Jakarta Security offers no `SameSite` for it, so the default of the browser applies.
 
 <details open>

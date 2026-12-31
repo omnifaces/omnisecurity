@@ -316,8 +316,9 @@ public @interface SecurityConfig {
      * expiry, so requests which are sent with one cookie at the same time and see different values are taken as theft.
      * <p>
      * OmniSecurity does this by {@code jakarta.security.enterprise.authentication.mechanism.http.RememberMe} of Jakarta Security. Its cookie is
-     * {@code JREMEMBERMEID}, {@code HttpOnly}, and {@code Secure} on a secure request, as {@code HttpServletRequest#isSecure()} tells. Behind a proxy which
-     * terminates TLS, configure the server to take the forwarded protocol, else the cookie goes out without {@code Secure}. Jakarta Security offers no
+     * {@code JREMEMBERMEID} and {@code HttpOnly}. On a secure request, as {@code HttpServletRequest#isSecure()} tells, it is also {@code Secure}, and its name
+     * starts with {@code __Host-} for an application at the root, else with {@code __Secure-}: a browser then refuses it unless it is set over HTTPS. Behind a
+     * proxy which terminates TLS, configure the server to take the forwarded protocol, else the cookie goes out without these. Jakarta Security offers no
      * {@code SameSite} for it, so the default of the browser applies. OmniSecurity provides the {@code RememberMeIdentityStore} for it: an application with its
      * own fails to start.
      * <p>

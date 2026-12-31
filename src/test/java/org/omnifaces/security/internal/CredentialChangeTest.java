@@ -1491,7 +1491,7 @@ class CredentialChangeTest {
      */
     private void useOwnRememberMeCookie() {
         tokens.persist(users.user, Tokens.hash(OWN_TOKEN), SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
-        rememberMeCookie = new Cookie("JREMEMBERMEID", OWN_TOKEN);
+        rememberMeCookie = new Cookie("__Secure-JREMEMBERMEID", OWN_TOKEN);
     }
 
     private void rotate() {
@@ -1569,7 +1569,7 @@ class CredentialChangeTest {
         logInSession();
         var hash = Tokens.hash(TOKEN);
         tokens.persist(users.user, hash, SecurityTokenType.REMEMBER_ME, Instant.now().plus(MAX_AGE));
-        rememberMeCookie = new Cookie("JREMEMBERMEID", TOKEN);
+        rememberMeCookie = new Cookie("__Secure-JREMEMBERMEID", TOKEN);
     }
 
     private SecurityUser findCurrent(SecurityUserStore<SecurityUser> store) {

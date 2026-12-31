@@ -69,6 +69,7 @@
         <skipITs>true</skipITs>
 
         <!-- Test server versions. -->
+        <test.https.port></test.https.port> <!-- Of the server of the profile; empty when it has no HTTPS by default. -->
         <test.wildfly.version>42.0.1.Final</test.wildfly.version> <!-- https://mvnrepository.com/artifact/org.wildfly/wildfly-dist -->
         <test.glassfish.version>8.0.5</test.glassfish.version> <!-- https://mvnrepository.com/artifact/org.glassfish.main.distributions/glassfish --> <!-- NOTE: needs Java 21. -->
         <test.payara.version>7.2026.12</test.payara.version> <!-- https://mvnrepository.com/artifact/fish.payara.distributions/payara-web --> <!-- NOTE: needs Java 21. -->
@@ -353,6 +354,7 @@
                         <h2.jar>${com.h2database:h2:jar}</h2.jar>
                         <omnifaces.jar>${org.omnifaces:omnifaces:jar}</omnifaces.jar>
                         <it.server>${it.server}</it.server>
+                        <test.https.port>${test.https.port}</test.https.port>
                     </systemPropertyVariables>
                 </configuration>
                 <executions>
@@ -384,6 +386,7 @@
             <id>wildfly</id>
             <properties>
                 <it.server>wildfly</it.server>
+                <test.https.port>8443</test.https.port>
             </properties>
             <activation>
                 <activeByDefault>true</activeByDefault>
@@ -464,6 +467,7 @@
             <id>glassfish</id>
             <properties>
                 <it.server>glassfish</it.server>
+                <test.https.port>8181</test.https.port>
             </properties>
             <dependencies>
                 <dependency>
@@ -517,6 +521,7 @@
             <id>payara</id>
             <properties>
                 <it.server>payara</it.server>
+                <test.https.port>8181</test.https.port>
             </properties>
             <dependencies>
                 <dependency>
@@ -570,6 +575,7 @@
             <id>liberty</id>
             <properties>
                 <it.server>liberty</it.server>
+                <test.https.port>8443</test.https.port>
             </properties>
             <dependencies>
                 <dependency>

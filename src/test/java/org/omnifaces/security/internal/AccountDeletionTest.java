@@ -334,7 +334,7 @@ class AccountDeletionTest {
     void failingLogoutStillTellsAccountIsDeleted() {
         logIn(Config.class);
         assertTrue(request(PASSWORD, null));
-        rememberMeCookie = new Cookie("JREMEMBERMEID", REMEMBER_ME);
+        rememberMeCookie = new Cookie("__Host-JREMEMBERMEID", REMEMBER_ME);
         tokenStoreFailing = true;
         assertEquals("Your account is deleted.", handle(() -> {
             assertTrue(authenticator.deleteAccount(links.get(0)));

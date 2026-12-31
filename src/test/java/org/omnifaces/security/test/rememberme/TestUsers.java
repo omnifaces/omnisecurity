@@ -25,8 +25,8 @@ import org.omnifaces.security.test.app.UserService;
 @ApplicationScoped
 public class TestUsers {
 
-    static final String ALICE = "alice@example.com";
-    static final String PASSWORD = "secret";
+    public static final String ALICE = "alice@example.com";
+    public static final String PASSWORD = "secret";
     static final String ROLE = "USER";
 
     void create(@Observes @Initialized(ApplicationScoped.class) Object event, UserService userService, SecurityPasswords passwords) {

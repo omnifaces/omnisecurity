@@ -17,11 +17,14 @@ import static org.omnifaces.security.internal.Stubs.stub;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.util.ArrayList;
+import java.util.List;
 
 import jakarta.security.enterprise.AuthenticationStatus;
 import jakarta.security.enterprise.authentication.mechanism.http.AuthenticationParameters;
 import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageContext;
 import jakarta.servlet.ServletContext;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
@@ -37,6 +40,7 @@ class LocalAuthenticationMechanismTest {
         case "getContextPath" -> "";
         case "getHeader" -> "Faces-Request".equals(args[0]) ? "partial/ajax" : null;
         case "getAttribute", "removeAttribute" -> null;
+        case "isSecure" -> false;
         default -> throw new UnsupportedOperationException(method);
     });
 
@@ -66,6 +70,20 @@ class LocalAuthenticationMechanismTest {
         finally {
             settings.unregister();
         }
+    }
+
+    @Test
+    void logoutRemovesCookieOfLoginOverHttpAsWell() {
+        var secureRequest = stub(HttpServletRequest.class, (method, args) -> switch (method) {
+            case "getContextPath" -> "";
+            case "isSecure" -> true;
+            case "getCookies" -> new Cookie[] { new Cookie("JREMEMBERMEID", "http"), new Cookie("__Host-JREMEMBERMEID", "https") };
+            default -> throw new UnsupportedOperationException(method);
+        });
+        var removed = new ArrayList<String>();
+        var cookieResponse = stub(HttpServletResponse.class, (method, args) -> removed.add(((Cookie) args[0]).getName()));
+        new LocalAuthenticationMechanism().cleanSubject(secureRequest, cookieResponse, stub(HttpMessageContext.class, (method, args) -> null));
+        assertEquals(List.of("__Host-JREMEMBERMEID", "JREMEMBERMEID"), removed);
     }
 
 }

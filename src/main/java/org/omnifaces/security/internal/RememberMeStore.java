@@ -23,7 +23,6 @@ import java.util.logging.Logger;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.security.enterprise.CallerPrincipal;
-import jakarta.security.enterprise.authentication.mechanism.http.RememberMe;
 import jakarta.security.enterprise.credential.RememberMeCredential;
 import jakarta.security.enterprise.identitystore.CredentialValidationResult;
 import jakarta.security.enterprise.identitystore.RememberMeIdentityStore;
@@ -55,7 +54,6 @@ public class RememberMeStore implements RememberMeIdentityStore {
     private static final String SESSION_END_KEY = RememberMeStore.class.getName() + ".SESSION_END";
     private static final Duration ROTATED_SESSION_MAX_AGE = Duration.ofHours(8);
     private static final String GENERATED_KEY = RememberMeStore.class.getName() + ".GENERATED";
-    private static final String COOKIE_NAME = LocalAuthenticationMechanism.class.getAnnotation(RememberMe.class).cookieName();
     private static final String ROTATED_TOKEN_USED = "A remember me token of caller %s was used again after it was rotated: deleted all its remember me tokens.";
 
     @Inject
@@ -169,9 +167,11 @@ public class RememberMeStore implements RememberMeIdentityStore {
 
     /**
      * Deletes the token of the cookie of the current request, if any, and the token which it generated, if any, as {@link #removeLoginToken(String)} does. The
-     * cookie then holds a deleted token: {@code RememberMe} removes it on logout or on its next use.
+     * cookie then holds a deleted token: {@code RememberMe} removes it on logout or on its next use. On a secure request, it also deletes the token of a login
+     * over HTTP.
      */
     void removeOwnLoginTokens() {
+        RememberMeCookie.findInsecure(request).map(Tokens::hash).ifPresent(hash -> tokenStores.find().ifPresent(tokenStore -> end(tokenStore, hash)));
         var hash = cookieHash();
 
         if (hash == null) {
@@ -223,17 +223,7 @@ public class RememberMeStore implements RememberMeIdentityStore {
     }
 
     private String cookieHash() {
-        var cookies = request.getCookies();
-
-        if (cookies != null) {
-            for (var cookie : cookies) {
-                if (COOKIE_NAME.equals(cookie.getName())) {
-                    return Tokens.hash(cookie.getValue());
-                }
-            }
-        }
-
-        return null;
+        return RememberMeCookie.find(request).map(Tokens::hash).orElse(null);
     }
 
     /**

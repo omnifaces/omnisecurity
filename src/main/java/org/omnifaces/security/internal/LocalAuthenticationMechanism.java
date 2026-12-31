@@ -39,12 +39,13 @@ import org.omnifaces.security.SecurityUser;
  * is a navigation by a browser, and by a partial response when it is a Faces ajax request, which then returns to its page after login; any other gets status
  * 401. A login with remember me also sets a cookie which logs in again when the session expired, see {@link RememberMeStore}.
  * <p>
- * It is public because the expressions of {@link RememberMe} read {@link #getRememberMeMaxAgeSeconds()} and {@link #isRotating(HttpMessageContext)} by EL.
+ * It is public because the expressions of {@link RememberMe} read {@link #getRememberMeCookieName(HttpMessageContext)}, {@link #getRememberMeMaxAgeSeconds()}
+ * and {@link #isRotating(HttpMessageContext)} by EL.
  */
 @ApplicationScoped
 @SessionLogin
 @RememberMe(
-    cookieMaxAgeSecondsExpression = "#{self.rememberMeMaxAgeSeconds}", cookieSecureOnlyExpression = "#{httpMessageContext.request.secure}", isRememberMeExpression = "#{httpMessageContext.authParameters.rememberMe or self.isRotating(httpMessageContext)}"
+    cookieName = "#{self.getRememberMeCookieName(httpMessageContext)}", cookieMaxAgeSecondsExpression = "#{self.rememberMeMaxAgeSeconds}", cookieSecureOnlyExpression = "#{httpMessageContext.request.secure}", isRememberMeExpression = "#{httpMessageContext.authParameters.rememberMe or self.isRotating(httpMessageContext)}"
 )
 public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism {
 
@@ -63,6 +64,16 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
 
     @Inject
     private Mfa mfa;
+
+    /**
+     * Returns the name of the remember me cookie for the request of the given context, see {@link RememberMeCookie}.
+     *
+     * @param context The context of the request.
+     * @return The name of the remember me cookie.
+     */
+    public String getRememberMeCookieName(HttpMessageContext context) {
+        return RememberMeCookie.getName(context.getRequest());
+    }
 
     /**
      * Returns how long a login with remember me lasts, in seconds.
@@ -91,6 +102,7 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
         }
 
         RememberMeStore.forgetRotatedExpiry(request);
+        RememberMeCookie.remove(request, response); // A valid one logs in before this.
 
         var credential = context.getAuthParameters().getCredential();
 
@@ -151,6 +163,7 @@ public class LocalAuthenticationMechanism implements HttpAuthenticationMechanism
      */
     @Override
     public void cleanSubject(HttpServletRequest request, HttpServletResponse response, HttpMessageContext context) {
+        RememberMeCookie.removeAll(request, response);
         HttpAuthenticationMechanism.super.cleanSubject(request, response, context);
     }
 
