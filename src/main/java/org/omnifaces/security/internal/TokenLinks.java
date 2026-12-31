@@ -295,12 +295,30 @@ public class TokenLinks {
      * @return Whether the given user can change the email to the given one now.
      */
     public boolean allowsChange(HttpServletRequest request, SecurityUser user, String newEmail) {
-        if (allowsChange(user) || emailChanges().isReservedFor(user, newEmail)) {
-            return true;
+        return markUnless(allowsChange(user) || emailChanges().isReservedFor(user, newEmail), request);
+    }
+
+    /**
+     * Returns whether the given user can get an account deletion link now: not as long as the old email can undo an email change, because the link goes to the
+     * new one. When it returns {@code false}, {@link #isTooSoon()} returns {@code true} in the given request.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @return Whether the given user can get an account deletion link now.
+     */
+    public boolean allowsDeletion(HttpServletRequest request, SecurityUser user) {
+        return markUnless(allowsChange(user), request);
+    }
+
+    /**
+     * Marks the given request for {@link #isTooSoon()} unless allowed, and returns whether it is.
+     */
+    private static boolean markUnless(boolean allowed, HttpServletRequest request) {
+        if (!allowed) {
+            request.setAttribute(TOO_SOON_KEY, Boolean.TRUE);
         }
 
-        request.setAttribute(TOO_SOON_KEY, Boolean.TRUE);
-        return false;
+        return allowed;
     }
 
     private EmailChanges emailChanges() {
@@ -328,17 +346,36 @@ public class TokenLinks {
             return false;
         }
 
-        mail(
-            mailer -> createChange(settings, tokenStore, user, newEmail)
-                .ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri(), link.email()))
-        );
+        mail(kind, () -> createChange(settings, tokenStore, user, newEmail));
         return true;
     }
 
     /**
-     * Creates the link by which the given user changes its email to the given new one, instead of its earlier one, and stores its token. It creates none when a
-     * user has the new email, or when the email or password of the given user changed since the request: what forgets the links of the user then may have run
-     * before the token was stored.
+     * Mails a link by which the given user deletes the own account, in the background as {@link #send(LinkKind, String)} does. When the password or email of
+     * the user changed meanwhile, no link goes out, and the outcome does not tell so.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @return {@code false} when a rate limit refuses it, see {@link RateLimits#allowsAccountDeletion(HttpServletRequest, Optional, String)}; else
+     * {@code true}, also when no link is created or mailing fails.
+     * @throws IllegalStateException As {@link #send(LinkKind, String)} throws it, and when {@link SecurityConfig#accountDeletionPage()} is not set.
+     */
+    public boolean sendDeletion(HttpServletRequest request, SecurityUser user) {
+        var kind = LinkKind.ACCOUNT_DELETION;
+        var settings = Settings.of(kind);
+        var tokenStore = tokenStores.get();
+
+        if (!rateLimits.allowsAccountDeletion(request, settings.rateLimit(), user.getEmail())) {
+            return false;
+        }
+
+        mail(kind, () -> createUnlessChanged(kind, settings, tokenStore, user, null));
+        return true;
+    }
+
+    /**
+     * Creates the link by which the given user changes its email to the given new one, see
+     * {@link #createUnlessChanged(LinkKind, Settings, SecurityTokenStore, SecurityUser, String)}. It creates none when a user has the new email.
      */
     private Optional<Link> createChange(Settings settings, SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String newEmail) {
         var kind = LinkKind.EMAIL_CHANGE;
@@ -348,6 +385,17 @@ public class TokenLinks {
             return Optional.empty();
         }
 
+        return createUnlessChanged(kind, settings, tokenStore, user, newEmail);
+    }
+
+    /**
+     * Creates a link of the given kind for the given user, instead of its earlier one, and stores its token, with the given new email, if any. It creates none
+     * when the email or password of the user changed since the request: what forgets the links of the user then may have run before the token was stored.
+     */
+    private Optional<Link> createUnlessChanged(
+        LinkKind kind, Settings settings, SecurityTokenStore<SecurityUser> tokenStore, SecurityUser user, String newEmail
+    )
+    {
         var link = store(kind, settings, tokenStore, user, newEmail);
 
         if (!isUnchanged(userStores.get(), user)) {
@@ -356,6 +404,13 @@ public class TokenLinks {
         }
 
         return Optional.of(link);
+    }
+
+    /**
+     * Creates a link of the given kind by the given supplier, and mails it, if any, in the background.
+     */
+    private void mail(LinkKind kind, Supplier<Optional<Link>> creator) {
+        mail(mailer -> creator.get().ifPresent(link -> kind.mail(mailer.get(), link.user(), link.uri(), link.email())));
     }
 
     /**
@@ -554,9 +609,10 @@ public class TokenLinks {
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     /**
-     * Returns whether {@link #allowsChange(HttpServletRequest, SecurityUser, String)} refused an email change in the current request.
+     * Returns whether {@link #allowsChange(HttpServletRequest, SecurityUser, String)} or {@link #allowsDeletion(HttpServletRequest, SecurityUser)} refused an
+     * attempt in the current request.
      *
-     * @return Whether an email change was refused because the last one was too recent.
+     * @return Whether an attempt was refused because the last email change was too recent.
      * @throws IllegalStateException When the current thread handles no request.
      */
     public static boolean isTooSoon() {
@@ -673,8 +729,8 @@ public class TokenLinks {
     }
 
     /**
-     * Stores the given token again after its use failed by the given exception, so that the link stays usable, except an email change link when the password or
-     * email of its user changed meanwhile. When storing it fails too, it adds the failure to the given exception as suppressed.
+     * Stores the given token again after its use failed by the given exception, so that the link stays usable, unless it {@link LinkKind#endsOnUserChange()}
+     * and the password or email of its user changed meanwhile. When storing it fails too, it adds the failure to the given exception as suppressed.
      */
     private static void restore(LinkKind.Use use, SecurityToken<SecurityUser> token, String hash, LinkKind kind, Exception failure) {
         var user = token.getUser();
@@ -682,7 +738,7 @@ public class TokenLinks {
         try {
             persist(use.tokenStore(), user, hash, kind, token.getExpires(), kind.hasEmail() ? token.getEmail() : null);
 
-            if (kind == LinkKind.EMAIL_CHANGE && !isUnchanged(use.userStore(), user)) {
+            if (kind.endsOnUserChange() && !isUnchanged(use.userStore(), user)) {
                 use.tokenStore().delete(hash);
             }
         }

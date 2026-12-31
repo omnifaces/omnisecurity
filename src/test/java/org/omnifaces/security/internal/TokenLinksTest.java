@@ -67,6 +67,8 @@ class TokenLinksTest {
     private final SecurityUser user = stub(SecurityUser.class, (method, args) -> switch (method) {
         case "isEmailVerified" -> emailVerified;
         case "getEmail" -> email;
+        case "getCallerUniqueId" -> "1";
+        case "getPasswordHash" -> HASH;
         default -> throw new UnsupportedOperationException(method);
     });
     private final List<String> calls = new ArrayList<>();
@@ -76,6 +78,8 @@ class TokenLinksTest {
     private boolean failingDeleteStale;
     private boolean failingPersist;
     private boolean failingUnblock;
+    private boolean failingDeleteUser;
+    private String storedPasswordHash = HASH;
     private int destroyedMailers;
 
     @Test
@@ -298,12 +302,14 @@ class TokenLinksTest {
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
                 "deleteStale " + SecurityTokenType.PASSWORD_RESET,
                 "deleteStale " + SecurityTokenType.EMAIL_CHANGE,
+                "deleteStale " + SecurityTokenType.ACCOUNT_DELETION,
                 "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION, "markEmailVerified", "updatePasswordHash " + HASH, "onPasswordStored", "unblockPassword",
                 "unlinkProviders",
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
                 "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
                 "deleteStale " + SecurityTokenType.PASSWORD_RESET,
                 "deleteStale " + SecurityTokenType.EMAIL_CHANGE,
+                "deleteStale " + SecurityTokenType.ACCOUNT_DELETION,
                 "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION
             ),
             calls
@@ -342,8 +348,34 @@ class TokenLinksTest {
     }
 
     @Test
-    void nobodyGetsEmailChangeLinkByEmail() {
+    void nobodyGetsEmailChangeOrAccountDeletionLinkByEmail() {
         assertFalse(LinkKind.EMAIL_CHANGE.isFor(user, false));
+        assertFalse(LinkKind.ACCOUNT_DELETION.isFor(user, false));
+    }
+
+    @Test
+    void accountDeletionForgetsRememberMeAndLinksBeforeItDeletesUser() {
+        assertSame(user, TokenLinks.verify(use(store(true), userStore()), LinkKind.ACCOUNT_DELETION, TOKEN).orElseThrow());
+        assertEquals(
+            List.of(
+                "find " + Tokens.hash(TOKEN) + " " + SecurityTokenType.ACCOUNT_DELETION, "delete " + Tokens.hash(TOKEN),
+                "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.REMEMBER_ME_ROTATED,
+                "deleteStale " + SecurityTokenType.REMEMBER_ME, "deleteStale " + SecurityTokenType.MAGIC_LINK,
+                "deleteStale " + SecurityTokenType.PASSWORD_RESET, "deleteStale " + SecurityTokenType.EMAIL_CHANGE,
+                "deleteStale " + SecurityTokenType.ACCOUNT_DELETION, "deleteStale " + SecurityTokenType.EMAIL_VERIFICATION, "deleteUser"
+            ),
+            calls
+        );
+    }
+
+    @Test
+    void failingAccountDeletionLeavesLinkUsableUnlessPasswordChangedMeanwhile() {
+        failingDeleteUser = true;
+        assertThrows(IllegalStateException.class, () -> TokenLinks.verify(use(store(true), userStore()), LinkKind.ACCOUNT_DELETION, TOKEN));
+        assertEquals("persist " + Tokens.hash(TOKEN) + " " + SecurityTokenType.ACCOUNT_DELETION + " " + expires, calls.get(calls.size() - 1));
+        storedPasswordHash = "changed";
+        assertThrows(IllegalStateException.class, () -> TokenLinks.verify(use(store(true), userStore()), LinkKind.ACCOUNT_DELETION, TOKEN));
+        assertEquals("delete " + Tokens.hash(TOKEN), calls.get(calls.size() - 1));
     }
 
     @Test
@@ -605,6 +637,18 @@ class TokenLinksTest {
                 yield marksEmailVerified;
             }
             case "findByEmail" -> Optional.empty();
+            case "findByCallerUniqueId" -> Optional.of(
+                stub(SecurityUser.class, (getter, noArgs) -> getter.equals("getEmail") ? EMAIL : storedPasswordHash)
+            );
+            case "deleteUser" -> {
+                calls.add(method);
+
+                if (failingDeleteUser) {
+                    throw new IllegalStateException(method);
+                }
+
+                yield null;
+            }
             case "isEmailInUse" -> emailInUse;
             case "updateEmail" -> {
                 calls.add(method + " " + args[1]);

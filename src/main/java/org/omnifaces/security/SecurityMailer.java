@@ -19,11 +19,12 @@ import java.util.Optional;
  * Mails a user. Must be a CDI bean, when the application lets OmniSecurity sign up users by
  * {@link SecurityAuthenticator#signUp(String, String, SecurityUserCreator)}, or send magic links by {@link SecurityAuthenticator#sendMagicLink(String)},
  * verification links by {@link SecurityAuthenticator#sendEmailVerification(String)}, password reset links by
- * {@link SecurityAuthenticator#sendPasswordReset(String)}, or email change links by {@link SecurityAuthenticator#sendEmailChange(String, String)}. When there
- * is one, it also mails a notice of each {@link SecurityLoginChange}. OmniSecurity calls it in the background, on the default {@code ManagedExecutorService},
- * so the response time of the request does not tell whether an email is registered. When it throws, OmniSecurity logs a warning, and the request does not
- * notice. Only {@link #sendEmailChangeNotice(SecurityUser, String, Optional)} is called on the thread of the request, and stops the email change when it
- * throws. The rest runs without request scope, so it must not need a {@code @RequestScoped} bean; make it e.g. {@code @ApplicationScoped}.
+ * {@link SecurityAuthenticator#sendPasswordReset(String)}, email change links by {@link SecurityAuthenticator#sendEmailChange(String, String)}, or account
+ * deletion links by {@link SecurityAuthenticator#sendAccountDeletion(String)}. When there is one, it also mails a notice of each {@link SecurityLoginChange}.
+ * OmniSecurity calls it in the background, on the default {@code ManagedExecutorService}, so the response time of the request does not tell whether an email is
+ * registered. When it throws, OmniSecurity logs a warning, and the request does not notice. Only {@link #sendEmailChangeNotice(SecurityUser, String, Optional)}
+ * is called on the thread of the request, and stops the email change when it throws. The rest runs without request scope, so it must not need a
+ * {@code @RequestScoped} bean; make it e.g. {@code @ApplicationScoped}.
  * <p>
  * An example implementation:
  *
@@ -80,6 +81,14 @@ import java.util.Optional;
  *     &#64;Override
  *     public void sendEmailChangeUndoNotice(YourUser user, String undoneEmail) {
  *         mailService.send(undoneEmail, "Your email change is undone", "Your account has its old email again.");
+ *     }
+ *
+ *     // Only for sendAccountDeletion.
+ *
+ *     &#64;Override
+ *     public void sendAccountDeletion(YourUser user, URI link) {
+ *         var advice = user.getPasswordHash() == null ? "Contact us." : "Change your password.";
+ *         mailService.send(user.getEmail(), "Confirm the deletion of your account", link + " Was this not you? " + advice);
  *     }
  *
  * }
@@ -168,6 +177,19 @@ public interface SecurityMailer<U extends SecurityUser> {
      */
     default void sendEmailChangeUndoNotice(U user, String undoneEmail) {
         throw new UnsupportedOperationException("Please implement SecurityMailer#sendEmailChangeUndoNotice so that we can send notice of undone email change.");
+    }
+
+    /**
+     * Mails the given account deletion link to the given user. Whoever asked for it has the session of the user, and knows the password when the user has one.
+     * So let the text tell what to do when that was not the user: change the password, or contact the application when there is none. The default throws
+     * {@link UnsupportedOperationException}: an application which uses {@link SecurityAuthenticator#sendAccountDeletion(String, String)} must override it.
+     *
+     * @param user The user.
+     * @param link The absolute account deletion link, which deletes the account once, within {@link SecurityConfig#accountDeletionMaxAge()}, when the user is
+     * logged in.
+     */
+    default void sendAccountDeletion(U user, URI link) {
+        throw new UnsupportedOperationException("Please implement SecurityMailer#sendAccountDeletion so that we can send account deletion link.");
     }
 
 }

@@ -1532,7 +1532,10 @@ class CredentialChangeTest {
 
     private void persistLinks() {
         for (var type : List
-            .of(SecurityTokenType.MAGIC_LINK, SecurityTokenType.PASSWORD_RESET, SecurityTokenType.EMAIL_CHANGE, SecurityTokenType.EMAIL_VERIFICATION)) {
+            .of(
+                SecurityTokenType.MAGIC_LINK, SecurityTokenType.PASSWORD_RESET, SecurityTokenType.EMAIL_CHANGE, SecurityTokenType.ACCOUNT_DELETION,
+                SecurityTokenType.EMAIL_VERIFICATION
+            )) {
             tokens.persist(users.user, type.name(), type, Instant.now().plus(MAX_AGE));
         }
     }

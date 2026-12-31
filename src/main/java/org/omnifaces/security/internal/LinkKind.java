@@ -176,6 +176,35 @@ public enum LinkKind {
             mailer.sendEmailChangeNotice(user, email, Optional.ofNullable(link));
         }
 
+    },
+
+    /**
+     * An account deletion link, which deletes the user. Only the user itself asks for it, by {@link TokenLinks#sendDeletion(HttpServletRequest, SecurityUser)},
+     * so nobody gets one by email. It forgets every login with remember me and every link of the user before the deletion: a token store may not find a deleted
+     * user, and a user who is gone gets no new ones.
+     */
+    ACCOUNT_DELETION(
+        SecurityTokenType.ACCOUNT_DELETION, false, "accountDeletionPage", "accountDeletionMaxAge", null, Duration.ofMinutes(1), Duration.ofDays(1)
+    ) {
+
+        @Override
+        boolean isFor(SecurityUser user, boolean emailVerificationRequired) {
+            return false;
+        }
+
+        @Override
+        boolean onVerify(Use use, SecurityToken<SecurityUser> token) {
+            var user = token.getUser();
+            PasswordChanger.forgetLogins(use.tokenStore(), user, true);
+            use.userStore().deleteUser(user);
+            return true;
+        }
+
+        @Override
+        void mail(SecurityMailer<SecurityUser> mailer, SecurityUser user, URI link, String email) {
+            mailer.sendAccountDeletion(user, link);
+        }
+
     };
 
     private static final String EMAIL_NOT_RESTORED = "The email change is not undone, because the user has another email by now.";
@@ -268,7 +297,7 @@ public enum LinkKind {
      * Returns whether a link of this kind opens the {@link SecurityConfig#loginPage()} when it has no page of its own.
      */
     boolean defaultsToLoginPage() {
-        return !hasEmail();
+        return !hasEmail() && this != ACCOUNT_DELETION;
     }
 
     /**
@@ -279,8 +308,16 @@ public enum LinkKind {
     }
 
     /**
+     * Returns whether the user confirmed the request for a link of this kind while logged in, so that the link must end when the password or email of the user
+     * changes.
+     */
+    boolean endsOnUserChange() {
+        return this == EMAIL_CHANGE || this == ACCOUNT_DELETION;
+    }
+
+    /**
      * Returns the attribute which tells whether a link of this kind logs in, or {@code null} when it has none: a magic link always logs in, a link which
-     * changes the email, or undoes that, never.
+     * changes the email, undoes that, or deletes the account, never.
      */
     String loginAttribute() {
         return loginAttribute;

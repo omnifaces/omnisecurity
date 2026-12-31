@@ -66,7 +66,7 @@ class EmailChangeTest {
     private static final String PASSWORD = "new password";
     private static final HttpServletRequest REQUEST = stub(HttpServletRequest.class, (method, args) -> null);
 
-    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/user/email", emailChangeUndoPage = "/undo")
+    @SecurityConfig(baseURL = "https://example.com", emailChangePage = "/user/email", emailChangeUndoPage = "/undo", accountDeletionPage = "/user/delete")
     private static final class Config {
     }
 
@@ -233,6 +233,10 @@ class EmailChangeTest {
                     mails.add((undoLink.isPresent() ? "undo " : "notice ") + args[1]);
                     undoToken = undoLink.map(EmailChangeTest::tokenOf).orElse(undoToken);
                     onNotice.run();
+                }
+                case "sendAccountDeletion" -> {
+                    mails.add("deletion " + user.getEmail());
+                    token = tokenOf(args[1]);
                 }
                 case "sendEmailChangeUndoNotice" -> mails.add("undone " + args[1]);
                 default -> throw new UnsupportedOperationException(method);
@@ -685,6 +689,35 @@ class EmailChangeTest {
         user = new User(ID, "third@example.com", HASH, true);
         assertEquals(Optional.empty(), links.findOldEmail(undoToken));
         assertFalse(undo());
+    }
+
+    @Test
+    void accountDeletionHasToWaitAfterEmailChange() {
+        assertTrue(links.allowsDeletion(REQUEST, user));
+        change();
+        assertFalse(links.allowsDeletion(REQUEST, user));
+        assertTrue(undo());
+        assertTrue(links.allowsDeletion(REQUEST, user));
+    }
+
+    @Test
+    void accountDeletionLinkGoesToCurrentEmailUnlessUserChangedMeanwhile() {
+        assertTrue(links.sendDeletion(REQUEST, user));
+        assertEquals(List.of("deletion " + EMAIL), mails);
+        mails.clear();
+        queued = this::reset;
+        assertTrue(links.sendDeletion(REQUEST, user));
+        assertEquals(List.of(), mails);
+        assertTrue(tokens.isEmpty());
+    }
+
+    @Test
+    void emailChangeEndsAccountDeletionLink() {
+        links.sendDeletion(REQUEST, user);
+        var deletionToken = token;
+        assertTrue(links.find(LinkKind.ACCOUNT_DELETION, deletionToken).isPresent());
+        change();
+        assertTrue(links.find(LinkKind.ACCOUNT_DELETION, deletionToken).isEmpty());
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

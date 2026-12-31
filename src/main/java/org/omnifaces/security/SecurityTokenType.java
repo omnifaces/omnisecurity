@@ -65,6 +65,12 @@ public enum SecurityTokenType {
     EMAIL_CHANGE_LIMIT,
 
     /**
+     * Deletes the account of a logged-in user once by a link, see {@link SecurityAuthenticator#sendAccountDeletion(String, String)}. Lives an hour by default,
+     * and is deleted on use.
+     */
+    ACCOUNT_DELETION,
+
+    /**
      * Stands in once for the code of an authenticator app, see {@link SecurityAuthenticator#enableMfa(String, String)}. Lives 100 years, so practically
      * forever, and is deleted on use, when the user gets new ones, and when MFA is turned off.
      */

@@ -140,6 +140,13 @@ import java.util.Optional;
  *         entityManager.createQuery("UPDATE YourCredentials c SET c.totpSecret = NULL WHERE c.userId = :id").setParameter("id", user.getId()).executeUpdate();
  *     }
  *
+ *     // Only for deleteAccount.
+ *
+ *     &#64;Override
+ *     public void deleteUser(YourUser user) {
+ *         entityManager.remove(entityManager.find(YourUser.class, user.getId()));
+ *     }
+ *
  *     // Only for maxLoginFailures.
  *
  *     &#64;Override
@@ -372,6 +379,26 @@ public interface SecurityUserStore<U extends SecurityUser> {
      */
     default void resetLoginFailures(U user) {
         throw new UnsupportedOperationException("Please implement SecurityUserStore#resetLoginFailures so that we can limit login failures.");
+    }
+
+    /**
+     * Deletes the given user, or marks it as deleted. OmniSecurity calls it when an account deletion link of
+     * {@link SecurityAuthenticator#sendAccountDeletion(String, String)} is used. It must have committed when it returns.
+     * <p>
+     * When it deletes the user, the {@code ON DELETE CASCADE} of the tables recommended in {@link SecurityToken} and {@link SecurityExternalLoginStore} deletes
+     * the tokens and the linked providers. When it marks the user as deleted, e.g. for a waiting period, {@link #findByCallerUniqueId(String)},
+     * {@link #findByEmail(String)} and {@link SecurityExternalLoginStore#findByExternalLogin(String, String)} must no longer return the user: that ends its
+     * sessions and refuses every login. Never give the {@link SecurityUser#getCallerUniqueId()} of the user to a new one.
+     * <p>
+     * When it throws, the link stays usable. The default throws {@link UnsupportedOperationException}: an application which uses
+     * {@link SecurityAuthenticator#sendAccountDeletion(String, String)} must override it.
+     * <p>
+     * When using Jakarta Persistence, do not {@code merge} the given user: it may be stale, see {@link SecurityUserStore}. Find it by its ID.
+     *
+     * @param user The user.
+     */
+    default void deleteUser(U user) {
+        throw new UnsupportedOperationException("Please implement SecurityUserStore#deleteUser so that we can delete user.");
     }
 
     // Helpers ---------------------------------------------------------------------------------------------------------

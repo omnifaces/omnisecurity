@@ -182,7 +182,12 @@ public class UserService implements SecurityUserStore<User> {
     }
 
     public void delete(String email) {
-        entityManager.remove(findByEmail(email).orElseThrow());
+        deleteUser(findByEmail(email).orElseThrow());
+    }
+
+    @Override
+    public void deleteUser(User user) {
+        entityManager.remove(entityManager.find(User.class, user.getId()));
     }
 
 }

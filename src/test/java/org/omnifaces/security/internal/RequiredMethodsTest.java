@@ -27,6 +27,7 @@ import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.omnifaces.security.SecurityMailer;
 import org.omnifaces.security.SecurityTokenStore;
 import org.omnifaces.security.SecurityTokenType;
@@ -127,6 +128,24 @@ class RequiredMethodsTest {
 
     }
 
+    private interface DeletingUserStore extends PlainUserStore {
+
+        @Override
+        default void deleteUser(PlainUser user) {
+            throw new AssertionError();
+        }
+
+    }
+
+    private interface DeletionMailer extends PlainMailer {
+
+        @Override
+        default void sendAccountDeletion(PlainUser user, URI link) {
+            throw new AssertionError();
+        }
+
+    }
+
     private static final class Producer {
     }
 
@@ -174,16 +193,36 @@ class RequiredMethodsTest {
         assertDoesNotThrow(() -> requireEmailChange(false, ChangingUserStore.class, FullTokenStore.class, NoticeMailer.class));
     }
 
+    @Test
+    void accountDeletionNeedsMethodsOfUserStoreAndMailer() {
+        assertDoesNotThrow(() -> requireAccountDeletion(DeletingUserStore.class, DeletionMailer.class));
+        assertDoesNotThrow(() -> requireAccountDeletion(null, null));
+        assertMissing("SecurityUserStore#deleteUser", "accountDeletionPage", () -> requireAccountDeletion(PlainUserStore.class, DeletionMailer.class));
+        assertMissing("SecurityMailer#sendAccountDeletion", "accountDeletionPage", () -> requireAccountDeletion(DeletingUserStore.class, PlainMailer.class));
+    }
+
     private static void assertMissing(String expected, boolean undoable, Class<?> userStore, Class<?> tokenStore, Class<?> mailer) {
-        var message = assertThrows(IllegalStateException.class, () -> requireEmailChange(undoable, userStore, tokenStore, mailer)).getMessage();
-        assertTrue(message.contains(expected + "(") && message.contains("emailChangePage"), message);
+        assertMissing(expected, "emailChangePage", () -> requireEmailChange(undoable, userStore, tokenStore, mailer));
+    }
+
+    private static void assertMissing(String expected, String setting, Executable check) {
+        var message = assertThrows(IllegalStateException.class, check).getMessage();
+        assertTrue(message.contains(expected + "(") && message.contains(setting), message);
+    }
+
+    private static void requireAccountDeletion(Class<?> userStore, Class<?> mailer) {
+        AccountDeletion.require(beanManager(userStore, null, mailer));
+    }
+
+    private static void requireEmailChange(boolean undoable, Class<?> userStore, Class<?> tokenStore, Class<?> mailer) {
+        EmailChanges.require(beanManager(userStore, tokenStore, mailer), undoable);
     }
 
     /**
-     * Checks an application with beans of the given classes; {@code null} is no bean.
+     * Returns the bean manager of an application with beans of the given classes; {@code null} is no bean.
      */
-    private static void requireEmailChange(boolean undoable, Class<?> userStore, Class<?> tokenStore, Class<?> mailer) {
-        EmailChanges.require(stub(BeanManager.class, (method, args) -> {
+    private static BeanManager beanManager(Class<?> userStore, Class<?> tokenStore, Class<?> mailer) {
+        return stub(BeanManager.class, (method, args) -> {
             if ("resolve".equals(method)) {
                 return ((Set<?>) args[0]).stream().findFirst().orElse(null);
             }
@@ -191,7 +230,7 @@ class RequiredMethodsTest {
             var contract = ((ParameterizedType) args[0]).getRawType();
             var type = contract == SecurityUserStore.class ? userStore : contract == SecurityTokenStore.class ? tokenStore : mailer;
             return type == null ? Set.of() : Set.of(stub(Bean.class, (beanMethod, beanArgs) -> type));
-        }), undoable);
+        });
     }
 
 }

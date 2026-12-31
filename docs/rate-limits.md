@@ -7,10 +7,10 @@ Configure the limits by these settings of [`@SecurityConfig`](../src/main/java/o
 
 | Setting | Default | Counts |
 |---|---|---|
-| `clientRateLimit` | `20/PT1M` | every password login, password change, email change request, turning on of MFA, linking of a provider, code, sign-up, sending of a link, use of a link and return from a provider to a login which waits for it, together, per IP address of the client |
-| `loginRateLimit` | `10/PT1M` | every password login, password change, email change request, and turning on of MFA or linking of a provider by password, per email |
-| `mfaRateLimit` | `5/PT15M` | every code of an authenticator app and recovery code, the valid ones included and also for an email change, per user |
-| `linkRateLimit` | `3/PT15M` | every sending of a link, per email and per kind: email verification together with sign-up, password reset, email change, and magic link; an email change counts by the new email, and also by the current one |
+| `clientRateLimit` | `20/PT1M` | every password login, password change, email change request, account deletion request, turning on of MFA, linking of a provider, code, sign-up, sending of a link, use of a link and return from a provider to a login which waits for it, together, per IP address of the client |
+| `loginRateLimit` | `10/PT1M` | every password login, password change, email change request, account deletion request, and turning on of MFA or linking of a provider by password, per email |
+| `mfaRateLimit` | `5/PT15M` | every code of an authenticator app and recovery code, the valid ones included and also for an email change or account deletion, per user |
+| `linkRateLimit` | `3/PT15M` | every sending of a link, per email and per kind: email verification together with sign-up, password reset, email change, magic link, and account deletion; an email change counts by the new email, and also by the current one |
 | `rateLimitMaxCounters` | `100000` | the most counters in the memory of each node |
 
 A limit is a number of attempts, a slash, and a duration of at least one second and at most one day, e.g. `20/PT1M` for 20 per minute.
@@ -32,7 +32,7 @@ A refusal by the latter looks like a wrong password, and for a link nothing is s
 
 When a limit refuses an attempt, the `#{security}` managed bean shows `@SecurityMessages(tooManyAttempts)`.
 Without Faces, `login` and `loginByCode` return `SEND_FAILURE` as for a wrong password or code, `changePassword` and `disableMfa` return `false`, `enableMfa` and `replaceRecoveryCodes` return an empty list, and `signUp` and the `send...` methods return `false`.
-The methods which use a link then fail as for a used or expired link, but the link stays usable: `loginByMagicLink` returns `SEND_FAILURE`, and `verifyEmail`, `resetPassword`, `changeEmail` and `undoEmailChange` return `false`.
+The methods which use a link then fail as for a used or expired link, but the link stays usable: `loginByMagicLink` returns `SEND_FAILURE`, and `verifyEmail`, `resetPassword`, `changeEmail`, `undoEmailChange` and `deleteAccount` return `false`.
 `isRateLimited()` of [`SecurityAuthenticator`](../src/main/java/org/omnifaces/security/SecurityAuthenticator.java) then returns `true`, e.g. to answer a REST client with status 429, and `getLastMessage()` returns the same message.
 The limit per email refuses only the password login: a login by remember me, by magic link, by a provider or by your own check goes on, so whoever exhausts it cannot lock the user out.
 The links have a limit of their own, so the sending of links cannot block the password login, nor the other way round.

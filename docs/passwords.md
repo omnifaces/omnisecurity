@@ -72,7 +72,7 @@ Check the strength of the new password in the form, e.g. by [`@SecurePassword`](
 
 A password change logs out every other login of the user: each other session on its next request, see also [Logged-in sessions](sessions.md#logged-in-sessions), and each remember me.
 That includes the remember me of the current device, because its cookie may be copied: the user ticks it again at the next login.
-It also deletes any pending magic links, password reset links and email change links of the user, and verification links when the email is verified already.
+It also deletes any pending magic links, password reset links, email change links and account deletion links of the user, and verification links when the email is verified already.
 The current session stays logged in, with a new session ID.
 The user gets a [notice](email-links.md#notice-of-a-changed-login) by mail.
 With `@SecurityConfig(refreshLoginOnUserChange = "false")`, the other sessions stay logged in until they expire, which is [discouraged](sessions.md#logged-in-sessions).

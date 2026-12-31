@@ -76,7 +76,9 @@ public class SecurityAuthenticator {
     private static final String USER = "user";
     private static final String NOT_LOGGED_IN = "Changing the password needs a logged-in user.";
     private static final String EMAIL_NOT_LOGGED_IN = "Changing the email needs a logged-in user.";
+    private static final String DELETION_NOT_LOGGED_IN = "Deleting the account needs a logged-in user.";
     private static final String LOGIN_AFTER_SETUP_FAILED = "The login after turning MFA on failed; the user can log in again.";
+    private static final String LOGOUT_AFTER_DELETION_FAILED = "The logout after deleting the account failed; the account is deleted.";
     private static final String MFA_NOT_LOGGED_IN = "Turning MFA off and replacing recovery codes need a logged-in user.";
     private static final String LINK_NOT_LOGGED_IN = "Linking and unlinking a provider need a logged-in user.";
 
@@ -338,9 +340,9 @@ public class SecurityAuthenticator {
      * Changes the password of the logged-in user, when the given current password matches. It stores the hash of the new password by
      * {@link SecurityUserStore#replacePasswordHash(SecurityUser, String, String)}, forgets every login with remember me of the user, as
      * {@link #forgetRememberMe(SecurityUser)} does, the one of the current device included, because its cookie may be copied, and deletes the magic links, the
-     * password reset link and the email change link of the user, and an email verification link when the email is verified already. The current session stays
-     * logged in, and gets a new session ID; with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on their next
-     * request.
+     * password reset link, the email change link and the account deletion link of the user, and an email verification link when the email is verified already.
+     * The current session stays logged in, and gets a new session ID; with {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user
+     * are logged out on their next request.
      * <p>
      * It checks only that the new password is not empty and has at most 1,024 {@code char}s: let the application check its strength, e.g. by
      * {@link SecurePassword} on its form, before calling this. A user without a password gets {@code false}: let such a user set one by
@@ -392,11 +394,11 @@ public class SecurityAuthenticator {
 
     /**
      * Deletes everything by which the given user can log in without password, on all devices: every login with remember me, as
-     * {@link #forgetRememberMe(SecurityUser)} does, and every link which was mailed already, be it a magic link, a password reset link, an email change link or
-     * an email verification link. Only the link which undoes an email change stays, because a thief could else end it. A session which is logged in already
-     * stays logged in, and a login by a provider stays linked. Call it after the application blocked the user, or changed its password hash by itself, and
-     * committed that: a login which still comes in between is then revoked as well. Without a {@link SecurityTokenStore}, the application has none of these,
-     * and it does nothing.
+     * {@link #forgetRememberMe(SecurityUser)} does, and every link which was mailed already, be it a magic link, a password reset link, an email change link,
+     * an account deletion link or an email verification link. Only the link which undoes an email change stays, because a thief could else end it. A session
+     * which is logged in already stays logged in, and a login by a provider stays linked. Call it after the application blocked the user, or changed its
+     * password hash by itself, and committed that: a login which still comes in between is then revoked as well. Without a {@link SecurityTokenStore}, the
+     * application has none of these, and it does nothing.
      * <p>
      * To block a user, let {@link SecurityUserStore} and {@link SecurityExternalLoginStore} no longer find it. With
      * {@link SecurityConfig#refreshLoginOnUserChange()}, its sessions are then logged out on their next request, as they are after a change of the password
@@ -638,16 +640,7 @@ public class SecurityAuthenticator {
             && tokenLinks.allowsChange(request, user, normalizedEmail)
             && mfa.isConfirmed(request, user, code)
             && tokenLinks.sendChange(request, user, normalizedEmail);
-
-        if (!sent && TokenLinks.isTooSoon()) {
-            ActionMessage.keepError(SecurityMessages::emailChangeTooSoon);
-            return false;
-        }
-
-        return ActionMessage.keep(
-            sent, SecurityMessages::emailChangeSent,
-            Mfa.isWrongCode() ? SecurityMessages::mfaFailed : SecurityMessages::wrongPassword
-        );
+        return keepSent(sent, SecurityMessages::emailChangeSent);
     }
 
     /**
@@ -1358,6 +1351,114 @@ public class SecurityAuthenticator {
         return ActionMessage.find();
     }
 
+    /**
+     * Mails a link which deletes the account of the logged-in user to that user, when the given current password matches. The account stays as it is until the
+     * user opens the link while logged in, and confirms it by {@link #deleteAccount(String)}. So a thief who has the session and the password cannot delete it
+     * without the mailbox.
+     * <p>
+     * It mails by {@link SecurityMailer#sendAccountDeletion(SecurityUser, URI)}, in the background as {@link #sendMagicLink(String)} does. The link is the
+     * configured {@link SecurityConfig#baseURL()}, {@link SecurityConfig#accountDeletionPage()} and the token as request parameter
+     * {@link SecurityConfig#tokenParameter()}. It works once, within {@link SecurityConfig#accountDeletionMaxAge()}. It no longer works after another call,
+     * after a change of the email, after a password change or reset, and after {@link #revokeLogins(SecurityUser)}.
+     * <p>
+     * For a user without a password, e.g. one who logs in by a provider, the password is ignored: the link confirms enough. A user who has MFA on gets
+     * {@code false}: use {@link #sendAccountDeletion(String, String)}. So does a user whose last email change is within
+     * {@link SecurityConfig#emailChangeUndoGracePeriod()}, because the link would go to the mailbox of whoever changed it; without such a period, or when the
+     * old email was not verified, nothing stops that.
+     * <p>
+     * It counts as a password login for {@link SecurityConfig#clientRateLimit()} and {@link SecurityConfig#loginRateLimit()}, and for
+     * {@link SecurityConfig#linkRateLimit()}. A user without a password counts only for the first and the last.
+     *
+     * @param currentPassword The current password as the user typed it, not hashed; ignored for a user who has none.
+     * @return {@code false} when a rate limit refuses it, see {@link #isRateLimited()}, the current password does not match or is blocked, see
+     * {@link SecurityConfig#maxLoginFailures()}, the user has MFA on, or the last email change is too recent; else {@code true}, also when mailing fails.
+     * @throws IllegalStateException When no user is logged in, when {@link SecurityConfig#accountDeletionPage()} is not set, or as
+     * {@link #sendMagicLink(String)} throws it.
+     */
+    public boolean sendAccountDeletion(String currentPassword) {
+        return sendAccountDeletion(currentPassword, null);
+    }
+
+    /**
+     * Does what {@link #sendAccountDeletion(String)} does, also for a user who has MFA on: when the given code is valid as well. For a user without MFA, the
+     * code is ignored.
+     * <p>
+     * It checks the password first, then the time of the last email change, and then the code, which it uses up. The code counts for
+     * {@link SecurityConfig#mfaRateLimit()}.
+     *
+     * @param currentPassword The current password as the user typed it, not hashed; ignored for a user who has none.
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it.
+     * @return What {@link #sendAccountDeletion(String)} returns; also {@code false} when the user has MFA on and the code is not valid.
+     * @throws IllegalStateException As {@link #sendAccountDeletion(String)} throws it, and when a code of an authenticator app is given while
+     * {@link SecurityConfig#totpSecretKey()} is missing, invalid or another one than the secret was stored with.
+     */
+    public boolean sendAccountDeletion(String currentPassword, String code) {
+        begin();
+        tokenLinks.requireSendable(LinkKind.ACCOUNT_DELETION);
+        var user = requireUser(DELETION_NOT_LOGGED_IN);
+        var request = CurrentExchange.request();
+        var sent = passwordChanger.isConfirmedForMail(request, user, currentPassword)
+            && tokenLinks.allowsDeletion(request, user)
+            && mfa.isConfirmed(request, user, code)
+            && tokenLinks.sendDeletion(request, user);
+        return keepSent(sent, SecurityMessages::accountDeletionSent);
+    }
+
+    /**
+     * Returns whether the given token of an account deletion link is valid and of the logged-in user, without using it up, e.g. to show the button on the page
+     * of the link.
+     *
+     * @param token The token of the link.
+     * @return Whether {@link #deleteAccount(String)} can delete the account by the given token; {@code false} when the token is unknown, used or expired, or
+     * not of the logged-in user, or when nobody is logged in.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public boolean isAccountDeletable(String token) {
+        return tokenLinks.find(LinkKind.ACCOUNT_DELETION, token).filter(SecurityAuthenticator::isCaller).isPresent();
+    }
+
+    /**
+     * Deletes the account of the logged-in user by the token of an account deletion link, by {@link SecurityUserStore#deleteUser(SecurityUser)}, uses the token
+     * up, and logs out. Before the deletion, it forgets every login with remember me and every link of the user, as {@link #revokeLogins(SecurityUser)} does.
+     * With {@link SecurityConfig#refreshLoginOnUserChange()}, the other sessions of the user are logged out on their next request. The link works only for the
+     * logged-in user who asked for it, so whoever merely gets hold of the link cannot use it.
+     * <p>
+     * Do it only by a POST request, e.g. of a button on the page of the link: a mail scanner may open the link before the user does. It counts for
+     * {@link SecurityConfig#clientRateLimit()}. When a store throws before or in the deletion, the exception propagates, the link stays usable, and the user
+     * stays logged in; remember me and the other links may be gone by then. When the logout after it fails, that is only logged. The store must commit the
+     * deletion by itself, so do not call it within a transaction of the application.
+     *
+     * @param token The token of the link.
+     * @return Whether the account is deleted; {@code false} when the token is unknown, used or expired, or not of the logged-in user, when nobody is logged in
+     * or the session was logged out since the request started, or when a rate limit refuses it, see {@link #isRateLimited()}.
+     * @throws IllegalStateException When the current thread handles no request.
+     */
+    public boolean deleteAccount(String token) {
+        begin();
+        var kind = LinkKind.ACCOUNT_DELETION;
+        var deleted = rateLimits.allowsLinkUse()
+            && tokenLinks.find(kind, token).filter(user -> isCaller(user) && passwordChanger.isLoggedIn(CurrentExchange.request(), user)).isPresent()
+            && tokenLinks.verify(kind, token, null).isPresent();
+
+        if (deleted) {
+            logoutAfterDeletion();
+        }
+
+        return ActionMessage.keep(deleted, SecurityMessages::accountDeleted, SecurityMessages::accountDeletionFailed);
+    }
+
+    /**
+     * Logs out after the account is deleted. A failure is only logged: the account is gone, which the user must see.
+     */
+    private void logoutAfterDeletion() {
+        try {
+            logout();
+        }
+        catch (Exception e) { // An interceptor of the application may rethrow a checked exception without declaring it.
+            logger.log(WARNING, LOGOUT_AFTER_DELETION_FAILED, e);
+        }
+    }
+
     // Helpers ---------------------------------------------------------------------------------------------------------
 
     /**
@@ -1366,6 +1467,18 @@ public class SecurityAuthenticator {
     private static void begin() {
         ActionMessage.forget();
         Transactions.refuse();
+    }
+
+    /**
+     * Keeps the message of an action which mails a link after it checked the current password, the time of the last email change and the code.
+     */
+    private static boolean keepSent(boolean sent, Function<SecurityMessages, String> success) {
+        if (!sent && TokenLinks.isTooSoon()) {
+            ActionMessage.keepError(SecurityMessages::emailChangeTooSoon);
+            return false;
+        }
+
+        return ActionMessage.keep(sent, success, Mfa.isWrongCode() ? SecurityMessages::mfaFailed : SecurityMessages::wrongPassword);
     }
 
     private static void forbidCaching() {

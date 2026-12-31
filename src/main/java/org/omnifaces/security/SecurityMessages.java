@@ -61,7 +61,8 @@ public @interface SecurityMessages {
 
     /**
      * Returns the message when {@link SecurityFacade#changePassword(String, String)} or another method which asks for the current password, such as
-     * {@link SecurityFacade#sendEmailChange(String, String)}, failed, because that password is wrong.
+     * {@link SecurityFacade#sendEmailChange(String, String)} or {@link SecurityFacade#sendAccountDeletion(String, String)}, failed, because that password is
+     * wrong.
      *
      * @return The message when the current password is wrong.
      */
@@ -137,8 +138,8 @@ public @interface SecurityMessages {
     String emailChangeFailed() default "Your email is not changed. Ask for a new link.";
 
     /**
-     * Returns the message when {@link SecurityFacade#sendEmailChange(String, String)} is refused, because the last email change of the user is within the
-     * {@link SecurityConfig#emailChangeUndoGracePeriod()}.
+     * Returns the message when {@link SecurityFacade#sendEmailChange(String, String)} or {@link SecurityFacade#sendAccountDeletion(String, String)} is refused,
+     * because the last email change of the user is within the {@link SecurityConfig#emailChangeUndoGracePeriod()}.
      *
      * @return The message when the last email change is too recent.
      */
@@ -158,6 +159,27 @@ public @interface SecurityMessages {
      * @return The message after a magic link is asked.
      */
     String magicLinkSent() default "When the email is registered, a login link is on its way.";
+
+    /**
+     * Returns the message after {@link SecurityFacade#sendAccountDeletion(String, String)}.
+     *
+     * @return The message after an account deletion link is asked.
+     */
+    String accountDeletionSent() default "A link which confirms the deletion of your account is on its way.";
+
+    /**
+     * Returns the message after {@link SecurityFacade#deleteAccount(String)} deleted the account.
+     *
+     * @return The message after the account is deleted.
+     */
+    String accountDeleted() default "Your account is deleted.";
+
+    /**
+     * Returns the message when {@link SecurityFacade#deleteAccount(String)} did not delete the account: the link is used or expired, or of another user.
+     *
+     * @return The message when the account is not deleted.
+     */
+    String accountDeletionFailed() default "Your account is not deleted. Ask for a new link.";
 
     /**
      * Returns the message when a login by a provider is linked to no user. It may not tell whether a user has the email of the login.

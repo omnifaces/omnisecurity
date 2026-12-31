@@ -7,7 +7,7 @@ Utilities on top of [Jakarta Security](https://jakarta.ee/specifications/securit
 OmniSecurity builds on Jakarta Security and does not replace it.
 Your application keeps its own user entity and its own user service.
 Let them implement two interfaces, and OmniSecurity does the rest of the login by password: the redirect to the login page, the return to the page which asked for login, the hashing of passwords, and the password change.
-Implement six for its full potential: also sign-up, remember me, email verification, password reset, email change, magic links, MFA and login by an OIDC/OAuth provider such as Google.
+Implement six for its full potential: also sign-up, remember me, email verification, password reset, email change, magic links, account deletion, MFA and login by an OIDC/OAuth provider such as Google.
 
 So your application needs no `HttpAuthenticationMechanism`, `IdentityStore`, `RememberMeIdentityStore`, nor `@OpenIdAuthenticationMechanismDefinition` of its own.
 Nor does it need to reinvent the security measures around them, which are easy to forget or to get wrong:
@@ -255,7 +255,7 @@ More: [Remember me](docs/remember-me.md).
 
 ### Links by mail
 
-Email verification, password reset, email change and magic links need a [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java), a [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) which mails them, and the URL of your application:
+Email verification, password reset, email change, magic links and account deletion need a [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java), a [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) which mails them, and the URL of your application:
 
 ```java
 @SecurityConfig(…, baseURL = "https://example.com")
@@ -266,6 +266,7 @@ Also implement the methods for the links which you use, as the javadocs show:
 - Email verification, password reset and sign-up: `markEmailVerified` and `updatePasswordHash` of [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java).
 - Email change: the email change methods of `SecurityUserStore`, `SecurityTokenStore`, [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) and `SecurityMailer`, see [Email change](docs/email-links.md#email-change).
 - Magic links: `sendMagicLink` of `SecurityMailer`.
+- Account deletion: `deleteUser` of `SecurityUserStore` and `sendAccountDeletion` of `SecurityMailer`.
 
 | Feature | Send the link | On the page of the link | Page |
 |---|---|---|---|
@@ -274,12 +275,13 @@ Also implement the methods for the links which you use, as the javadocs show:
 | [Email change](docs/email-links.md#email-change) | `sendEmailChange(currentPassword, newEmail)` | `changeEmail(token)` | `emailChangePage` |
 | [Undo an email change](docs/email-links.md#undo-an-email-change) | goes to the old email by itself | `undoEmailChange(token, newPassword)` | `emailChangeUndoPage` |
 | [Magic link](docs/email-links.md#magic-link) | `sendMagicLink(email)` | `loginByMagicLink(token)` | `magicLinkPage` |
+| [Account deletion](docs/account-deletion.md) | `sendAccountDeletion(currentPassword)` | `deleteAccount(token)` | `accountDeletionPage` |
 
-Each page is the `loginPage` by default, except the two of an email change, which you must set.
+Each page is the `loginPage` by default, except the two of an email change and the one of an account deletion, which you must set.
 The methods are the same on `#{security}` and on [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java).
 The mailer also gets a [notice of a changed login](docs/email-links.md#notice-of-a-changed-login), so that a user knows of a change by somebody else.
 
-More: [Links and notices by mail](docs/email-links.md).
+More: [Links and notices by mail](docs/email-links.md), [Account deletion](docs/account-deletion.md).
 
 ### Sign-up
 
@@ -358,22 +360,22 @@ More: [Cross-site requests](docs/cross-site-requests.md).
 
 | Application | Uses | Purpose |
 |---|---|---|
-| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset, email change, magic link, provider and MFA settings; optional |
+| Configuration class | [`@SecurityConfig`](src/main/java/org/omnifaces/security/SecurityConfig.java) | login, landing and logout pages, messages, login refresh, rate limits, remember me, email verification, password reset, email change, magic link, account deletion, provider and MFA settings; optional |
 | User entity | [`SecurityUser`](src/main/java/org/omnifaces/security/SecurityUser.java) | caller unique ID (never changed and never reused, e.g. the primary key), groups, email, whether the email is verified, password hash; for MFA also the secret, whether it is required, and whether it may be set up at login |
-| User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users by caller unique ID and by email, tell whether an email is in use, replace password hashes; for links by mail also mark emails verified, and set the password hash after a reset; for `sendEmailChange` also change the email; for MFA also change the secret and the last used time step |
+| User service | [`SecurityUserStore`](src/main/java/org/omnifaces/security/SecurityUserStore.java) | find users by caller unique ID and by email, tell whether an email is in use, replace password hashes; for links by mail also mark emails verified, and set the password hash after a reset; for `sendEmailChange` also change the email; for `deleteAccount` also delete the user; for MFA also change the secret and the last used time step |
 | Sign-up | [`SecurityUserCreator`](src/main/java/org/omnifaces/security/SecurityUserCreator.java) | store a new user, usually by a lambda; only for `signUp` |
 | Password hash | [`SecurityPasswords`](src/main/java/org/omnifaces/security/SecurityPasswords.java) | hash a password to store; only when your application stores a password without `SecurityUserCreator` |
 | Password hasher | [`SecurityPasswordHasher`](src/main/java/org/omnifaces/security/SecurityPasswordHasher.java) | fully optional: hash and verify passwords by another algorithm than the built-in PBKDF2 |
 | Legacy password hasher | [`SecurityLegacyPasswordHasher`](src/main/java/org/omnifaces/security/SecurityLegacyPasswordHasher.java) | fully optional: verify the existing password hashes of another system or algorithm |
 | Password strength | [`@SecurePassword`](src/main/java/org/omnifaces/security/SecurePassword.java) | Jakarta Validation of a password, based on [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver); optional |
-| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token, for `sendEmailChange` also an email; only for remember me, email verification, password reset, email change, magic links and MFA |
-| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, email change, magic links and MFA |
-| Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset, email change and magic links, and a [notice of a changed login](docs/email-links.md#notice-of-a-changed-login); only for `signUp`, `sendEmailVerification`, `sendPasswordReset`, `sendEmailChange` and `sendMagicLink`, and recommended for the notice |
+| Token entity | [`SecurityToken`](src/main/java/org/omnifaces/security/SecurityToken.java) | user and expiry of a stored token, for `sendEmailChange` also an email; only for remember me, email verification, password reset, email change, magic links, account deletion and MFA |
+| Token service | [`SecurityTokenStore`](src/main/java/org/omnifaces/security/SecurityTokenStore.java) | persist, find, update and delete tokens by their hash; only for remember me, email verification, password reset, email change, magic links, account deletion and MFA |
+| Mailer | [`SecurityMailer`](src/main/java/org/omnifaces/security/SecurityMailer.java) | mail email verification, password reset, email change, magic links and account deletion, and a [notice of a changed login](docs/email-links.md#notice-of-a-changed-login); only for `signUp`, `sendEmailVerification`, `sendPasswordReset`, `sendEmailChange`, `sendMagicLink` and `sendAccountDeletion`, and recommended for the notice |
 | External login service | [`SecurityExternalLoginStore`](src/main/java/org/omnifaces/security/SecurityExternalLoginStore.java) | link logins by a provider to users, sign users up by one; only for login by a provider |
 | Provider user finder | [`SecurityOAuthUserFinder`](src/main/java/org/omnifaces/security/SecurityOAuthUserFinder.java) | fully optional: read the user info of a provider which is no plain JSON object |
 | Rate limiter | [`SecurityRateLimiter`](src/main/java/org/omnifaces/security/SecurityRateLimiter.java) | fully optional: count attempts in a store which every node of a cluster shares, else each node counts in memory |
-| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, forget remember me, email verification, password reset, email change, magic links, login by a provider, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
-| Without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | sign up, log in and out, change the password, remember me, email verification, password reset, email change, magic links, login by a provider or by your own check, MFA; for servlets, REST and filters |
+| Faces pages | [`#{security}`](src/main/java/org/omnifaces/security/SecurityFacade.java) | log in and out, change the password, forget remember me, email verification, password reset, email change, magic links, account deletion, login by a provider, MFA, current user, messages; renamed by `@SecurityConfig(beanName)` |
+| Without Faces | [`SecurityAuthenticator`](src/main/java/org/omnifaces/security/SecurityAuthenticator.java) | sign up, log in and out, change the password, remember me, email verification, password reset, email change, magic links, account deletion, login by a provider or by your own check, MFA; for servlets, REST and filters |
 
 ## Documentation
 
@@ -386,6 +388,7 @@ More: [Cross-site requests](docs/cross-site-requests.md).
 - [Remember me](docs/remember-me.md): the cookie, how long it lasts, and how to forget all devices
 - [Links and notices by mail](docs/email-links.md): email verification, password reset, email change, magic links, and the notice of a changed login
 - [Sign-up](docs/sign-up.md): store a new user and verify the email
+- [Account deletion](docs/account-deletion.md): let a user delete the own account, confirmed by a link
 - [Login by a provider](docs/providers.md): Google, GitHub, LinkedIn, Microsoft, Facebook and any other OAuth 2.0 provider
 - [MFA](docs/mfa.md): authenticator app, recovery codes, and how to require MFA
 - [Rate limits](docs/rate-limits.md): the limits, reverse proxies, clusters, and blocking a password after too many failures

@@ -27,7 +27,7 @@ OmniSecurity itself always makes the session cookie `HttpOnly`, so that no scrip
 
 GlassFish, Payara and TomEE need no server change.
 TomEE has OpenJPA, for which the samples of the entities and stores need a small change: see the javadoc of [`SecurityToken`](../src/main/java/org/omnifaces/security/SecurityToken.java) and [`SecurityTokenStore`](../src/main/java/org/omnifaces/security/SecurityTokenStore.java).
-Open Liberty needs the feature `concurrent` for `signUp`, `sendEmailVerification`, `sendPasswordReset`, `sendEmailChange` and `sendMagicLink`, next to the features of your application.
+Open Liberty needs the feature `concurrent` for `signUp`, `sendEmailVerification`, `sendPasswordReset`, `sendEmailChange`, `sendMagicLink` and `sendAccountDeletion`, next to the features of your application.
 
 WildFly checks the caller of a Jakarta Security login against its own Elytron security domain as well, which knows nothing about the users of your application.
 The login then fails with `ELY01177: Authorization failed`.

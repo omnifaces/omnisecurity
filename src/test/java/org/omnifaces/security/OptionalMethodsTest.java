@@ -197,6 +197,12 @@ class OptionalMethodsTest {
     }
 
     @Test
+    void accountDeletionTellsWhichMethodIsMissing() {
+        assertUnsupported("SecurityUserStore#deleteUser", () -> new UserStore().deleteUser(user));
+        assertUnsupported("SecurityMailer#sendAccountDeletion", () -> new Mailer().sendAccountDeletion(user, URI.create("https://example.com")));
+    }
+
+    @Test
     void providerDoesNotSignUp() {
         assertEquals(Optional.empty(), new ExternalLoginStore().createUser("google", new SecurityOAuthUser("1", user.getEmail(), true)));
     }

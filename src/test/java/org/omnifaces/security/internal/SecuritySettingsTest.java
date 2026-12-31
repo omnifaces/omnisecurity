@@ -1133,6 +1133,30 @@ class SecuritySettingsTest {
     }
 
     @Test
+    void accountDeletionLinkNeedsItsOwnPageAndNeverLogsIn() {
+        var settings = register(servletContext(), null);
+        assertFalse(settings.hasLinkPage(LinkKind.ACCOUNT_DELETION));
+        assertFalse(settings.isLinkAutoLogin(LinkKind.ACCOUNT_DELETION));
+        assertEquals(Duration.ofHours(1), settings.getLinkMaxAge(LinkKind.ACCOUNT_DELETION));
+        var exception = assertThrows(IllegalStateException.class, () -> settings.getLinkPage(LinkKind.ACCOUNT_DELETION));
+        assertTrue(exception.getMessage().contains("accountDeletionPage"), exception.getMessage());
+    }
+
+    @Test
+    void invalidAccountDeletionSettingsFailAtStartup() {
+        assertFailsAtStartup(InvalidAccountDeletionPage.class, "accountDeletionPage");
+        assertFailsAtStartup(TooLongAccountDeletionMaxAge.class, "accountDeletionMaxAge");
+    }
+
+    @SecurityConfig(baseURL = "https://example.com", accountDeletionPage = "delete")
+    private static final class InvalidAccountDeletionPage {
+    }
+
+    @SecurityConfig(accountDeletionMaxAge = "P2D")
+    private static final class TooLongAccountDeletionMaxAge {
+    }
+
+    @Test
     void emailChangeNeedsUndoPageUnlessItHasNoGracePeriod() {
         var message = assertThrows(IllegalStateException.class, () -> resolve(NoEmailChangeUndoPage.class)).getMessage();
         assertTrue(message.contains("needs @SecurityConfig(emailChangeUndoPage)"), message);

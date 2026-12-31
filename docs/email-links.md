@@ -16,7 +16,7 @@
 
 ## Links by mail
 
-Email verification, password reset, email change and magic links are links with a one-time token, which OmniSecurity mails to the user.
+Email verification, password reset, email change, magic links and [account deletion](account-deletion.md) are links with a one-time token, which OmniSecurity mails to the user.
 Configure the absolute URL of your application by `@SecurityConfig(baseURL)`; without it, no link can be sent, and OmniSecurity will log a warning when your application starts.
 OmniSecurity builds the links from `baseURL`, never from the request URI.
 Use `https` in production, because a link proves control of the email, and a magic link logs in; `http` on a host which is not local will log a warning.
@@ -31,7 +31,7 @@ public class YourApplicationConfig {
 Sending links needs two CDI beans in your application:
 
 - a [`SecurityTokenStore`](../src/main/java/org/omnifaces/security/SecurityTokenStore.java) implementation, which stores the hash of each token; its javadoc shows the recommended Jakarta Persistence based implementation
-- a [`SecurityMailer`](../src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the links and the [notices of a changed login](#notice-of-a-changed-login); its javadoc shows an example, and tells which methods you need only for magic links and [email changes](#email-change)
+- a [`SecurityMailer`](../src/main/java/org/omnifaces/security/SecurityMailer.java) implementation, which mails the links and the [notices of a changed login](#notice-of-a-changed-login); its javadoc shows an example, and tells which methods you need only for magic links, [email changes](#email-change) and [account deletion](account-deletion.md)
 
 When `baseURL` is set, your application does not start without a `SecurityTokenStore`.
 There is one exception: a [login by a provider](providers.md) needs `baseURL` too, but no links.
@@ -46,7 +46,7 @@ The background work runs in a transaction of its own, which does not see a user 
 So call `signUp` and the `send...(email)` methods *outside* the transaction which stores the user, else no mail is sent.
 Each call mails the user and replaces the earlier link of that kind, and counts for the [rate limits](rate-limits.md).
 
-A link opens its page, by default the `@SecurityConfig(loginPage)`, except the links of an [email change](#email-change), whose pages have no default, with the token as request parameter `token`.
+A link opens its page, by default the `@SecurityConfig(loginPage)`, except the links of an [email change](#email-change) and an [account deletion](account-deletion.md), whose pages have no default, with the token as request parameter `token`.
 When the page has a request parameter `token` of its own, configure another name by `@SecurityConfig(tokenParameter)`, e.g. `code`, and read `param.code` on the page.
 Configure the path on which the browser ends: with the extensionless URLs of [OmniFaces](https://omnifaces.org) that is e.g. `/reset`, not `/reset.xhtml`.
 That page gets `Referrer-Policy: strict-origin` and `Cache-Control: no-store`, so the token does not leak to another site or stay in a cache.
@@ -582,6 +582,8 @@ In that time:
 - The user cannot change the email again, so there is never more than one such link.
   Changing back to the old email is always allowed, and ends the link.
   To disallow another change for a longer time, implement your own check: store the time of the change in `updateEmail` of your `SecurityUserStore` implementation, and check it before you call `sendEmailChange`.
+- The user gets no link to [delete the account](account-deletion.md).
+  With `emailChangeUndoGracePeriod = "0"`, a thief who changed the email can also delete the account.
 - Nobody else gets the old email by `signUp`, by a [login by a provider](providers.md) or by an email change.
   That includes the email with another `+tag`, but no other ways to write it, such as with other dots.
   When several users share one mailbox by such tags, the other tags are free again once the first change is over; each user keeps the own old email.

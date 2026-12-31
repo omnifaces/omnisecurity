@@ -18,7 +18,7 @@ import java.util.Optional;
 
 /**
  * Stores tokens. Must be a CDI bean, when the application uses a feature which needs tokens: remember me, email verification links, password reset links, email
- * change links, magic links and MFA. OmniSecurity generates the tokens: the store only ever sees their hashes.
+ * change links, magic links, account deletion links and MFA. OmniSecurity generates the tokens: the store only ever sees their hashes.
  * <p>
  * OmniSecurity takes it once and keeps it for the lifetime of the application, as an {@code @Inject} into an {@code @ApplicationScoped} bean would: a
  * {@code @Dependent} one must therefore keep no state per request or per user. A {@code @Stateless} EJB, or an {@code @ApplicationScoped} bean, fits.
@@ -182,7 +182,8 @@ public interface SecurityTokenStore<U extends SecurityUser> {
      * {@link SecurityAuthenticator#sendMagicLink(String)}, by {@link SecurityAuthenticator#sendEmailChange(String, String)}, by
      * {@link SecurityAuthenticator#changeEmail(String)}, by {@link SecurityAuthenticator#undoEmailChange(String, String)}, by
      * {@link SecurityAuthenticator#enableMfa(String, String)}, by {@link SecurityAuthenticator#disableMfa(String)}, by
-     * {@link SecurityAuthenticator#replaceRecoveryCodes(String)}, by {@link SecurityAuthenticator#unlinkProvider(String)}, and when a
+     * {@link SecurityAuthenticator#replaceRecoveryCodes(String)}, by {@link SecurityAuthenticator#unlinkProvider(String)}, by
+     * {@link SecurityAuthenticator#sendAccountDeletion(String, String)}, by {@link SecurityAuthenticator#deleteAccount(String)}, and when a
      * {@link SecurityTokenType#REMEMBER_ME_ROTATED} token is used after its grace period or by a logout.
      * <p>
      * See the token table recommended in {@link SecurityToken}.

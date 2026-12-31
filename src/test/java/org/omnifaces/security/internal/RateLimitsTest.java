@@ -116,7 +116,7 @@ class RateLimitsTest {
     @Test
     void eachKindOfLinkCountsApart() {
         var rateLimits = new RateLimits();
-        Stubs.inject(rateLimits, "rateLimiter", new FirstUse<>(() -> new MemoryRateLimiter(10)));
+        Stubs.inject(rateLimits, "rateLimiter", new FirstUse<>(() -> new MemoryRateLimiter(2 * LinkKind.values().length)));
         var once = Optional.of(new SecuritySettings.RateLimit(1, Duration.ofMinutes(1)));
 
         for (var kind : LinkKind.values()) {

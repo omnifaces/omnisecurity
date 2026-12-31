@@ -97,6 +97,22 @@ public class PasswordChanger {
     }
 
     /**
+     * Returns whether the client may try, and the given password is the current one of the given logged-in user, as
+     * {@link #isConfirmed(HttpServletRequest, SecurityUser, String)} does; for a user without a password, whether the client may try and the user still is
+     * logged in. Use it only for a mail to the user, which confirms the rest.
+     *
+     * @param request The request of the logged-in user.
+     * @param user The logged-in user.
+     * @param password The password; ignored for a user without one.
+     * @return Whether the rate limits let the attempt through, and the given password is the one of the user, if any.
+     */
+    public boolean isConfirmedForMail(HttpServletRequest request, SecurityUser user, String password) {
+        return user.getPasswordHash() == null
+            ? isLoggedIn(request, user) && rateLimits.allowsClient(request)
+            : isConfirmed(request, user, password);
+    }
+
+    /**
      * Changes the password of the given user, who is logged in by the given request, when the given current password matches. It stores the hash of the new
      * password, gives the login of the session the new password hash, so that only the other sessions of the user are logged out, changes the session ID, and
      * forgets every login with remember me of the user, also the one of the given request, because its cookie may be copied, and all its links, except the one
@@ -167,6 +183,7 @@ public class PasswordChanger {
         tokenStore.deleteStale(user, SecurityTokenType.MAGIC_LINK);
         tokenStore.deleteStale(user, SecurityTokenType.PASSWORD_RESET);
         tokenStore.deleteStale(user, SecurityTokenType.EMAIL_CHANGE);
+        tokenStore.deleteStale(user, SecurityTokenType.ACCOUNT_DELETION);
 
         if (emailVerified) {
             tokenStore.deleteStale(user, SecurityTokenType.EMAIL_VERIFICATION);

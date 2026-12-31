@@ -89,8 +89,8 @@ public final class SecuritySettings {
     private static final String INVALID_MAX_COUNTERS = "@SecurityConfig(rateLimitMaxCounters) must be at least %d, as each client and email needs counters of"
         + " its own, and a new one is refused once they are all in use: %d";
     private static final String EXAMPLE_BASE_URL = "https://example.com/app";
-    private static final String MISSING_BASE_URL = "Email verification links, password reset links, email change links and magic links need"
-        + " @SecurityConfig(baseURL): the absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
+    private static final String MISSING_BASE_URL = "Email verification links, password reset links, email change links, magic links and account deletion links"
+        + " need @SecurityConfig(baseURL): the absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
     private static final String INVALID_BASE_URL = "@SecurityConfig(baseURL) must be an absolute http or https URL without query, fragment or user info, such as "
         + EXAMPLE_BASE_URL + ": %s";
     private static final String PROVIDERS_NEED_BASE_URL = "@SecurityConfig(oauthProviders) needs baseURL, which the redirect URI of each provider starts with: the"
@@ -99,9 +99,9 @@ public final class SecuritySettings {
         + " port, such as https://app.example.com: %s";
     private static final String UNKNOWN_PROVIDER = "@SecurityConfig(oauthProviders) has no provider with name %s, only: %s";
     private static final String NO_BASE_URL = "@SecurityConfig(baseURL) is not set, so no email verification link, password reset link, email change"
-        + " link or magic link can be created, and a user whose email is not verified cannot log in unless emailVerificationRequired is false. A cross-site"
-        + " request is refused only when the browser sends the Sec-Fetch-Site header. Set it to the absolute URL of the application, such as "
-        + EXAMPLE_BASE_URL + ".";
+        + " link, magic link or account deletion link can be created, and a user whose email is not verified cannot log in unless"
+        + " emailVerificationRequired is false. A cross-site request is refused only when the browser sends the Sec-Fetch-Site header. Set it to the"
+        + " absolute URL of the application, such as " + EXAMPLE_BASE_URL + ".";
     private static final String HTTP_BASE_URL = "@SecurityConfig(baseURL) is http on a host which is not local, so links go out without TLS: %s";
     private static final String INVALID_PAGE = "@SecurityConfig(%s) must be a normalized path which starts with one slash, without fragment: %s";
     private static final String MISSING_PAGE = "@SecurityConfig(%s) is not set, and it has no default.";
@@ -153,6 +153,7 @@ public final class SecuritySettings {
         Expression passwordResetPage, Expression passwordResetMaxAge, Expression passwordResetAutoLogin,
         Expression emailChangePage, Expression emailChangeMaxAge, Expression emailChangeUndoGracePeriod, Expression emailChangeUndoPage,
         Expression magicLinkPage, Expression magicLinkMaxAge, Expression magicLinkAutoLogin,
+        Expression accountDeletionPage, Expression accountDeletionMaxAge,
         List<ProviderSettings> providers, Expression providerLinkPage,
         Expression mfaPage, Expression mfaMaxAge, Expression mfaRateLimit,
         Expression totpSecretKey, Expression totpIssuer, Map<String, Expression> messages
@@ -281,6 +282,8 @@ public final class SecuritySettings {
             ExpressionResolver.parse(config.magicLinkPage(), el),
             ExpressionResolver.parse(config.magicLinkMaxAge(), el),
             ExpressionResolver.parse(config.magicLinkAutoLogin(), el),
+            ExpressionResolver.parse(config.accountDeletionPage(), el),
+            ExpressionResolver.parse(config.accountDeletionMaxAge(), el),
             ProviderSettings.parse(config.oauthProviders(), config.oauthCallbackPath(), el),
             ExpressionResolver.parse(config.providerLinkPage(), el),
             ExpressionResolver.parse(config.mfaPage(), el),
@@ -805,7 +808,8 @@ public final class SecuritySettings {
     /**
      * Returns the evaluated page which a link of the given kind opens: {@link SecurityConfig#emailVerificationPage()},
      * {@link SecurityConfig#passwordResetPage()} or {@link SecurityConfig#magicLinkPage()}, else the {@link SecurityConfig#loginPage()}; or
-     * {@link SecurityConfig#emailChangePage()} or {@link SecurityConfig#emailChangeUndoPage()}, which have no other.
+     * {@link SecurityConfig#emailChangePage()}, {@link SecurityConfig#emailChangeUndoPage()} or {@link SecurityConfig#accountDeletionPage()}, which have no
+     * other.
      *
      * @param kind The kind of link.
      * @return The evaluated page which a link of the given kind opens.
@@ -846,7 +850,8 @@ public final class SecuritySettings {
 
     /**
      * Returns how long a link of the given kind works: {@link SecurityConfig#emailVerificationMaxAge()}, {@link SecurityConfig#passwordResetMaxAge()},
-     * {@link SecurityConfig#emailChangeMaxAge()}, {@link SecurityConfig#emailChangeUndoGracePeriod()} or {@link SecurityConfig#magicLinkMaxAge()}.
+     * {@link SecurityConfig#emailChangeMaxAge()}, {@link SecurityConfig#emailChangeUndoGracePeriod()}, {@link SecurityConfig#magicLinkMaxAge()} or
+     * {@link SecurityConfig#accountDeletionMaxAge()}.
      *
      * @param kind The kind of link.
      * @return How long a link of the given kind works.
@@ -896,8 +901,8 @@ public final class SecuritySettings {
     }
 
     /**
-     * Returns whether the use of a link of the given kind logs in: always for a magic link, never for a link which changes the email or undoes that, else by
-     * {@link SecurityConfig#emailVerificationAutoLogin()} or {@link SecurityConfig#passwordResetAutoLogin()}.
+     * Returns whether the use of a link of the given kind logs in: always for a magic link, never for a link which changes the email, undoes that or deletes
+     * the account, else by {@link SecurityConfig#emailVerificationAutoLogin()} or {@link SecurityConfig#passwordResetAutoLogin()}.
      *
      * @param kind The kind of link.
      * @return Whether the use of a link of the given kind logs in.
@@ -1281,6 +1286,9 @@ public final class SecuritySettings {
                 resolved.emailChangeUndoPage(), resolved.emailChangeUndoGracePeriod(), DEFAULTS.emailChangeUndoGracePeriod(), null
             );
             case MAGIC_LINK -> new LinkExpressions(resolved.magicLinkPage(), resolved.magicLinkMaxAge(), DEFAULTS.magicLinkMaxAge(), null);
+            case ACCOUNT_DELETION -> new LinkExpressions(
+                resolved.accountDeletionPage(), resolved.accountDeletionMaxAge(), DEFAULTS.accountDeletionMaxAge(), null
+            );
         };
     }
 

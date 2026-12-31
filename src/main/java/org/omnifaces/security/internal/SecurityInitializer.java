@@ -86,6 +86,10 @@ public class SecurityInitializer implements ServletContainerInitializer {
                 EmailChanges.require(beanManager, settings.hasFixedLinkPage(LinkKind.EMAIL_CHANGE_UNDO));
             }
 
+            if (settings.hasFixedLinkPage(LinkKind.ACCOUNT_DELETION)) {
+                AccountDeletion.require(beanManager);
+            }
+
             if (settings.hasProviders()) {
                 CDI.current().select(ProviderClient.class).get().require(settings.getProviders());
                 CDI.current().select(ExternalLogins.class).get().require();

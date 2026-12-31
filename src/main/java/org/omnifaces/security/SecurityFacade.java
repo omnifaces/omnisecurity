@@ -30,6 +30,7 @@ import org.omnifaces.security.internal.CurrentExchange;
 import org.omnifaces.security.internal.Expression;
 import org.omnifaces.security.internal.Logins;
 import org.omnifaces.security.internal.ProviderOutcome;
+import org.omnifaces.security.internal.SecuritySettings;
 
 /**
  * The {@code security} bean, for Faces pages, e.g.:
@@ -94,6 +95,7 @@ public class SecurityFacade {
         private final SecurityUser user;
         private final Map<String, Boolean> linkableProviders = new HashMap<>();
         private final LinkLookup<String> emailChange = new LinkLookup<>();
+        private final LinkLookup<Boolean> accountDeletion = new LinkLookup<>();
         private List<String> linkedProviders;
         private Boolean emailChangeAllowed;
         private Boolean mfaSetupAvailable;
@@ -759,6 +761,68 @@ public class SecurityFacade {
     }
 
     /**
+     * Mails a link which deletes the account of the logged-in user, see {@link SecurityAuthenticator#sendAccountDeletion(String)}, and adds the configured
+     * {@link SecurityMessages#accountDeletionSent()} as a global info message, or the {@link SecurityMessages#wrongPassword()} as a global error message when
+     * the current password does not match, or the {@link SecurityMessages#tooManyAttempts()} when a rate limit refused it. It adds the
+     * {@link SecurityMessages#emailChangeTooSoon()} when the last email change of the user is too recent, and the {@link SecurityMessages#mfaFailed()} when the
+     * user has MFA on: use {@link #sendAccountDeletion(String, String)} for such a user.
+     *
+     * @param currentPassword The current password as the user typed it; ignored for a user who has none.
+     * @throws IllegalStateException As {@link SecurityAuthenticator#sendAccountDeletion(String)} throws it.
+     */
+    public void sendAccountDeletion(String currentPassword) {
+        sendAccountDeletion(currentPassword, null);
+    }
+
+    /**
+     * Does what {@link #sendAccountDeletion(String)} does, with a code for a user who has MFA on, see
+     * {@link SecurityAuthenticator#sendAccountDeletion(String, String)}.
+     *
+     * @param currentPassword The current password as the user typed it; ignored for a user who has none.
+     * @param code The code of the authenticator app, or a recovery code, as the user typed it; ignored for a user without MFA.
+     * @throws IllegalStateException As {@link SecurityAuthenticator#sendAccountDeletion(String, String)} throws it.
+     */
+    public void sendAccountDeletion(String currentPassword, String code) {
+        authenticatorWithMessages().sendAccountDeletion(currentPassword, code);
+        forgetCaller();
+        showMessage();
+    }
+
+    /**
+     * Returns whether the given account deletion token is valid and of the logged-in user, without using it up, see
+     * {@link SecurityAuthenticator#isAccountDeletable(String)}. It looks the token up once per request.
+     *
+     * @param token The token of the account deletion link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#accountDeletionPage()}.
+     * @return Whether {@link #deleteAccount(String)} can delete the account by the given token.
+     */
+    public boolean isAccountDeletable(String token) {
+        return caller().accountDeletion.find(token, value -> authenticator.isAccountDeletable(value) ? Optional.of(true) : Optional.empty()) != null;
+    }
+
+    /**
+     * Deletes the account of the logged-in user by the token of an account deletion link, see {@link SecurityAuthenticator#deleteAccount(String)}. On success,
+     * it adds the configured {@link SecurityMessages#accountDeleted()} as a global info message, keeps it in the flash, and redirects to the configured
+     * {@link SecurityConfig#logoutPage()}, evaluated before the deletion. On failure, it adds the {@link SecurityMessages#accountDeletionFailed()} as a global
+     * error message, or the {@link SecurityMessages#tooManyAttempts()} when a rate limit refused it.
+     *
+     * @param token The token of the account deletion link: the request parameter {@link SecurityConfig#tokenParameter()} of the
+     * {@link SecurityConfig#accountDeletionPage()}.
+     * @throws IOException When the redirect fails.
+     */
+    public void deleteAccount(String token) throws IOException {
+        var logoutURL = SecuritySettings.urlOf(CurrentExchange.request(), SecuritySettings::getLogoutPage);
+
+        if (authenticatorWithMessages().deleteAccount(token)) {
+            keepMessage();
+            Logins.redirect(logoutURL);
+        }
+        else {
+            showMessage();
+        }
+    }
+
+    /**
      * Returns the authenticator for an action which shows its outcome as a Faces message, so that the action does nothing when it cannot show it.
      *
      * @throws IllegalStateException When the current request is no Faces request.
@@ -782,6 +846,14 @@ public class SecurityFacade {
     }
 
     private void redirectAfterLink() throws IOException {
+        keepMessage();
+        Logins.redirectAfterLink();
+    }
+
+    /**
+     * Shows the message of an action by a link, which can have changed the caller, after the redirect which follows.
+     */
+    private void keepMessage() {
         forgetCaller();
         showMessage();
         var externalContext = FacesContext.getCurrentInstance().getExternalContext();
@@ -789,7 +861,6 @@ public class SecurityFacade {
         var flash = externalContext.getFlash();
         flash.setKeepMessages(true);
         flash.setRedirect(true);
-        Logins.redirectAfterLink();
     }
 
 }

@@ -179,6 +179,20 @@ public class RateLimits {
     }
 
     /**
+     * Counts the sending of an account deletion link to the user with the given email, in the current request, and returns whether the given limit lets it
+     * through.
+     *
+     * @param request The request of the logged-in user.
+     * @param limit The {@link SecurityConfig#linkRateLimit()}.
+     * @param email The email of the user.
+     * @return Whether the given limit lets it through.
+     * @throws AmbiguousResolutionException When the application has more than one {@link SecurityRateLimiter}.
+     */
+    boolean allowsAccountDeletion(HttpServletRequest request, Optional<SecuritySettings.RateLimit> limit, String email) {
+        return allowsEmail(request, limit, prefixOf(LINK, LinkKind.ACCOUNT_DELETION), email);
+    }
+
+    /**
      * Counts the use of a link by the client of the current request, if any, and returns whether the limit lets it through.
      *
      * @return Whether {@link SecurityConfig#clientRateLimit()} lets it through; {@code true} outside a request.
