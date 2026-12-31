@@ -111,7 +111,7 @@ class PasswordRulesTest {
         assertTrue(PasswordRules.isMadeOf("147258369", Set.of(Run.KEYBOARD_WALK), List.of()));
         assertTrue(PasswordRules.isMadeOf("159753", Set.of(Run.KEYBOARD_WALK), List.of()));
         assertFalse(PasswordRules.isMadeOf("qwertzazerty", Set.of(Run.REPEAT), List.of()));
-        assertFalse(PasswordRules.isMadeOf("19871988", Set.of(Run.KEYBOARD_WALK), List.of()));
+        assertFalse(PasswordRules.isMadeOf("19281928", Set.of(Run.KEYBOARD_WALK), List.of()));
     }
 
     @Test
@@ -175,11 +175,23 @@ class PasswordRulesTest {
         assertTrue(PasswordRules.isMadeOf("dragon1987!", Set.of(), words));
         assertTrue(PasswordRules.isMadeOf("!welcome2026", Set.of(), words));
         assertTrue(PasswordRules.isMadeOf("2024qwertydragon!", ALL, words));
-        assertFalse(PasswordRules.isMadeOf("qwerty19!", ALL, words));
         assertFalse(PasswordRules.isMadeOf("dragon19870!", Set.of(), words));
         assertFalse(PasswordRules.isMadeOf("!!!welcome!!!", Set.of(), words));
         assertFalse(PasswordRules.isMadeOf("passwordmanager", Set.of(), words));
-        assertFalse(PasswordRules.isMadeOf("12345!", ALL, words));
+    }
+
+    @Test
+    void affixOfAtMostFiveNonLettersIsAllowedAroundSequencesAndKeyboardWalks() {
+        assertTrue(PasswordRules.isMadeOf("12345678910", Set.of(Run.SEQUENCE), List.of()));
+        assertTrue(PasswordRules.isMadeOf("1234567891", Set.of(Run.SEQUENCE), List.of()));
+        assertTrue(PasswordRules.isMadeOf("qwerty12", Set.of(Run.KEYBOARD_WALK), List.of()));
+        assertTrue(PasswordRules.isMadeOf("!qwerty2026", Set.of(Run.KEYBOARD_WALK), List.of()));
+        assertTrue(PasswordRules.isMadeOf("aaaaqwerty12", ALL, List.of()));
+        assertFalse(PasswordRules.isMadeOf("qwerty192837", Set.of(Run.KEYBOARD_WALK), List.of()));
+        assertFalse(PasswordRules.isMadeOf("!!!abcdef!!!", Set.of(Run.SEQUENCE), List.of()));
+        assertFalse(PasswordRules.isMadeOf("123456789a", ALL, List.of()));
+        assertFalse(PasswordRules.isMadeOf("zebrazebra19!", ALL, List.of()));
+        assertFalse(PasswordRules.isMadeOf("qwerty12", Set.of(Run.SEQUENCE), List.of()));
     }
 
     @Test

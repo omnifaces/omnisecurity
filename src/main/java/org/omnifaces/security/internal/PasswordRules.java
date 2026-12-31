@@ -407,11 +407,12 @@ public final class PasswordRules {
 
     /**
      * Returns whether the entire given password, normalized to NFC, without regard to case, is made of runs of the given kinds and of the given words, one
-     * after the other, e.g. {@code qwerty123456} of a keyboard walk and a sequence. When it has a word, it may be preceded and followed by together at most 5
-     * characters other than letters, e.g. {@code P@ssw0rd2024!} of the word {@code password} and an affix. A word matches without regard to accents, e.g.
-     * {@code contrasena} for {@code contraseña}, and also with look-alike characters, e.g. {@code 0} for {@code o}, {@code 1}, {@code !} or {@code l} for
-     * {@code i}, {@code 2} for {@code z}, {@code 3} for {@code e}, {@code 4} or {@code @} for {@code a}, {@code 5} or {@code $} for {@code s}, {@code 6} or
-     * {@code 9} for {@code g}, {@code 7} for {@code t}, and {@code 8} for {@code b}. A word which {@link #isTooLong(CharSequence)} is ignored.
+     * after the other, e.g. {@code qwerty123456} of a keyboard walk and a sequence. Unless it is only repeats, it may be preceded and followed by together at
+     * most 5 characters other than letters, e.g. {@code P@ssw0rd2024!} of the word {@code password} and an affix, or {@code qwerty12} of a keyboard walk and an
+     * affix. A word matches without regard to accents, e.g. {@code contrasena} for {@code contraseña}, and also with look-alike characters, e.g. {@code 0} for
+     * {@code o}, {@code 1}, {@code !} or {@code l} for {@code i}, {@code 2} for {@code z}, {@code 3} for {@code e}, {@code 4} or {@code @} for {@code a},
+     * {@code 5} or {@code $} for {@code s}, {@code 6} or {@code 9} for {@code g}, {@code 7} for {@code t}, and {@code 8} for {@code b}. A word which
+     * {@link #isTooLong(CharSequence)} is ignored.
      *
      * @param password The password.
      * @param runs The kinds of runs to look for.
@@ -439,18 +440,14 @@ public final class PasswordRules {
             return false;
         }
 
-        if (codePoints.length > 0 && isMadeOf(codePoints, runs, wordLookAlikes, false)) {
-            return true;
-        }
-
         var prefix = countNonLetters(codePoints, 0, 1);
         var suffix = countNonLetters(codePoints, codePoints.length - 1, -1);
 
         for (var prefixLength = 0; prefixLength <= prefix; prefixLength++) {
-            for (var suffixLength = prefixLength == 0 ? 1 : 0; suffixLength <= Math.min(suffix, MAX_AFFIX_LENGTH - prefixLength); suffixLength++) {
+            for (var suffixLength = 0; suffixLength <= Math.min(suffix, MAX_AFFIX_LENGTH - prefixLength); suffixLength++) {
                 var end = codePoints.length - suffixLength;
 
-                if (prefixLength < end && isMadeOf(Arrays.copyOfRange(codePoints, prefixLength, end), runs, wordLookAlikes, true)) {
+                if (prefixLength < end && isMadeOf(Arrays.copyOfRange(codePoints, prefixLength, end), runs, wordLookAlikes, prefixLength + suffixLength == 0)) {
                     return true;
                 }
             }
@@ -568,26 +565,26 @@ public final class PasswordRules {
         return ACCENTED_SCRIPTS.contains(UnicodeScript.of(base)) ? base : codePoint;
     }
 
-    private static boolean isMadeOf(int[] codePoints, Set<Run> runs, List<int[]> words, boolean needsWord) {
+    private static boolean isMadeOf(int[] codePoints, Set<Run> runs, List<int[]> words, boolean allowOnlyRepeats) {
         var length = codePoints.length;
         var lookAlikes = words.isEmpty() ? codePoints : lookAlikesOf(codePoints);
+        var reachableByRepeats = new boolean[length + 1];
         var reachable = new boolean[length + 1];
-        var reachableByWord = new boolean[length + 1];
-        reachable[0] = true;
+        reachableByRepeats[0] = true;
 
-        for (var start = 0; start < length && !reachableByWord[length]; start++) {
-            if (reachable[start]) {
-                markRunEnds(codePoints, start, runs, reachable);
-                markWordEnds(lookAlikes, start, words, reachableByWord);
+        for (var start = 0; start < length && !reachable[length]; start++) {
+            if (runs.contains(Run.REPEAT)) {
+                markRepeatEnds(codePoints, start, reachableByRepeats);
+                markRepeatEnds(codePoints, start, reachable);
             }
 
-            if (reachableByWord[start]) {
-                markRunEnds(codePoints, start, runs, reachableByWord);
-                markWordEnds(lookAlikes, start, words, reachableByWord);
+            if (reachableByRepeats[start] || reachable[start]) {
+                markStepEnds(codePoints, start, runs, reachable);
+                markWordEnds(lookAlikes, start, words, reachable);
             }
         }
 
-        return reachableByWord[length] || !needsWord && reachable[length];
+        return reachable[length] || allowOnlyRepeats && reachableByRepeats[length];
     }
 
     private static void markWordEnds(int[] lookAlikes, int start, List<int[]> words, boolean[] reachable) {
@@ -600,11 +597,7 @@ public final class PasswordRules {
         }
     }
 
-    private static void markRunEnds(int[] codePoints, int start, Set<Run> runs, boolean[] reachable) {
-        if (runs.contains(Run.REPEAT)) {
-            markRepeatEnds(codePoints, start, reachable);
-        }
-
+    private static void markStepEnds(int[] codePoints, int start, Set<Run> runs, boolean[] reachable) {
         if (runs.contains(Run.SEQUENCE)) {
             markStepEnds(codePoints, start, reachable, PasswordRules::isSameStep);
         }
@@ -617,6 +610,10 @@ public final class PasswordRules {
     }
 
     private static void markRepeatEnds(int[] codePoints, int start, boolean[] reachable) {
+        if (!reachable[start]) {
+            return;
+        }
+
         for (var unit = 1; start + unit * MIN_REPEATS <= codePoints.length; unit++) {
             var end = start + unit;
 

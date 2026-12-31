@@ -41,8 +41,8 @@ import org.omnifaces.security.internal.SecurePasswordValidator;
  * {@code qwerty123456} or {@code P@ssw0rd2024!}, each by its own attribute, and of the words of the context: the email of the logged-in user, or of the user of
  * the password reset link or the link which undoes an email change in the request parameter {@link SecurityConfig#tokenParameter()}, the part of that email
  * before the {@code @}, and the host of {@link SecurityConfig#baseURL()} and its labels but the last. Words match without regard to accents, and also with
- * look-alike characters, such as {@code 0} for {@code o} or {@code @} for {@code a}. Adding up to 5 characters other than letters to a word, before and after
- * together, does not help: {@code password2024!} is refused as well.</li>
+ * look-alike characters, such as {@code 0} for {@code o} or {@code @} for {@code a}. Adding up to 5 characters other than letters to a word, a sequence or a
+ * keyboard walk, before and after together, does not help: {@code password2024!} and {@code qwerty12} are refused as well.</li>
  * </ul>
  * Each case has its own message, so the user learns why. The default {@link #min()} of 8 is what NIST allows when the password is only one factor of
  * multi-factor authentication: set {@code min = 15} when the password is the only factor, as NIST requires. NIST also asks to compare the password with a
