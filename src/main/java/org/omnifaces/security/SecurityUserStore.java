@@ -35,28 +35,28 @@ import java.util.Optional;
  * <pre>
  * &#64;ApplicationScoped
  * &#64;Transactional
- * public class YourUserService implements SecurityUserStore&lt;User&gt; {
+ * public class YourUserService implements SecurityUserStore&lt;YourUser&gt; {
  *
  *     &#64;PersistenceContext
  *     private EntityManager entityManager;
  *
  *     &#64;Override
- *     public Optional&lt;User&gt; findByCallerUniqueId(String callerUniqueId) {
- *         return Optional.ofNullable(entityManager.find(User.class, Long.valueOf(callerUniqueId)));
+ *     public Optional&lt;YourUser&gt; findByCallerUniqueId(String callerUniqueId) {
+ *         return Optional.ofNullable(entityManager.find(YourUser.class, Long.valueOf(callerUniqueId)));
  *     }
  *
  *     &#64;Override
- *     public Optional&lt;User&gt; findByEmail(String email) {
- *         return entityManager.createQuery("SELECT u FROM User u WHERE u.email = :email", User.class)
+ *     public Optional&lt;YourUser&gt; findByEmail(String email) {
+ *         return entityManager.createQuery("SELECT u FROM YourUser u WHERE u.email = :email", YourUser.class)
  *             .setParameter("email", email)
  *             .getResultStream()
  *             .findFirst();
  *     }
  *
  *     &#64;Override
- *     public boolean replacePasswordHash(User user, String currentHash, String newHash) {
+ *     public boolean replacePasswordHash(YourUser user, String currentHash, String newHash) {
  *         return isUpdated(
- *             user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :newHash WHERE c.userId = :id AND c.passwordHash = :currentHash")
+ *             user, entityManager.createQuery("UPDATE YourCredentials c SET c.passwordHash = :newHash WHERE c.userId = :id AND c.passwordHash = :currentHash")
  *                 .setParameter("newHash", newHash)
  *                 .setParameter("id", user.getId())
  *                 .setParameter("currentHash", currentHash)
@@ -66,19 +66,19 @@ import java.util.Optional;
  *     // Only for signUp, sendPasswordReset, sendEmailVerification and sendEmailChange.
  *
  *     &#64;Override
- *     public void updatePasswordHash(User user, String passwordHash) {
+ *     public void updatePasswordHash(YourUser user, String passwordHash) {
  *         ensureCredentials(user);
  *         isUpdated(
- *             user, entityManager.createQuery("UPDATE Credentials c SET c.passwordHash = :passwordHash WHERE c.userId = :id")
+ *             user, entityManager.createQuery("UPDATE YourCredentials c SET c.passwordHash = :passwordHash WHERE c.userId = :id")
  *                 .setParameter("passwordHash", passwordHash)
  *                 .setParameter("id", user.getId())
  *         );
  *     }
  *
  *     &#64;Override
- *     public boolean markEmailVerified(User user) {
+ *     public boolean markEmailVerified(YourUser user) {
  *         return isUpdated(
- *             user, entityManager.createQuery("UPDATE User u SET u.emailVerified = TRUE WHERE u.id = :id AND u.email = :email")
+ *             user, entityManager.createQuery("UPDATE YourUser u SET u.emailVerified = TRUE WHERE u.id = :id AND u.email = :email")
  *                 .setParameter("id", user.getId())
  *                 .setParameter("email", user.getEmail())
  *         );
@@ -87,38 +87,40 @@ import java.util.Optional;
  *     // Only for sendEmailChange and changeEmail.
  *
  *     &#64;Override
- *     public boolean updateEmail(User user, String newEmail) {
+ *     public boolean updateEmail(YourUser user, String newEmail) {
  *         return isUpdated(
- *             user, entityManager.createQuery("UPDATE User u SET u.email = :newEmail, u.emailVerified = TRUE WHERE u.id = :id AND u.email = :email")
+ *             user, entityManager.createQuery("UPDATE YourUser u SET u.email = :newEmail, u.emailVerified = TRUE WHERE u.id = :id AND u.email = :email")
  *                 .setParameter("newEmail", newEmail)
  *                 .setParameter("id", user.getId())
  *                 .setParameter("email", user.getEmail())
  *         );
  *     }
  *
- *     private boolean isUpdated(User user, Query update) {
+ *     private boolean isUpdated(YourUser user, Query update) {
  *         if (update.executeUpdate() == 0) {
  *             return false;
  *         }
  *
- *         entityManager.refresh(entityManager.find(User.class, user.getId())); // A transaction which found the user before has its old state.
+ *         entityManager.refresh(entityManager.find(YourUser.class, user.getId())); // A transaction which found the user before has its old state.
  *         return true;
  *     }
  *
- *     private void ensureCredentials(User user) {
- *         entityManager.find(User.class, user.getId()).ensureCredentials();
+ *     private void ensureCredentials(YourUser user) {
+ *         entityManager.find(YourUser.class, user.getId()).ensureCredentials();
  *         entityManager.flush(); // Not every provider does so before an UPDATE query.
  *     }
  *
  *     // Only for MFA.
  *
  *     &#64;Override
- *     public boolean createTotpSecret(User user, String totpSecret, long timeStep) {
+ *     public boolean createTotpSecret(YourUser user, String totpSecret, long timeStep) {
  *         ensureCredentials(user);
  *         return isUpdated(
  *             user,
  *             entityManager
- *                 .createQuery("UPDATE Credentials c SET c.totpSecret = :totpSecret, c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpSecret IS NULL")
+ *                 .createQuery(
+ *                     "UPDATE YourCredentials c SET c.totpSecret = :totpSecret, c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpSecret IS NULL"
+ *                 )
  *                 .setParameter("totpSecret", totpSecret)
  *                 .setParameter("timeStep", timeStep)
  *                 .setParameter("id", user.getId())
@@ -126,32 +128,32 @@ import java.util.Optional;
  *     }
  *
  *     &#64;Override
- *     public boolean updateTotpTimeStep(User user, long timeStep) {
- *         return entityManager.createQuery("UPDATE Credentials c SET c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpTimeStep &lt; :timeStep")
+ *     public boolean updateTotpTimeStep(YourUser user, long timeStep) {
+ *         return entityManager.createQuery("UPDATE YourCredentials c SET c.totpTimeStep = :timeStep WHERE c.userId = :id AND c.totpTimeStep &lt; :timeStep")
  *             .setParameter("timeStep", timeStep)
  *             .setParameter("id", user.getId())
  *             .executeUpdate() &gt; 0;
  *     }
  *
  *     &#64;Override
- *     public void deleteTotpSecret(User user) {
- *         entityManager.createQuery("UPDATE Credentials c SET c.totpSecret = NULL WHERE c.userId = :id").setParameter("id", user.getId()).executeUpdate();
+ *     public void deleteTotpSecret(YourUser user) {
+ *         entityManager.createQuery("UPDATE YourCredentials c SET c.totpSecret = NULL WHERE c.userId = :id").setParameter("id", user.getId()).executeUpdate();
  *     }
  *
  *     // Only for maxLoginFailures.
  *
  *     &#64;Override
- *     public void addLoginFailure(User user) {
+ *     public void addLoginFailure(YourUser user) {
  *         isUpdated(
- *             user, entityManager.createQuery("UPDATE Credentials c SET c.loginFailures = c.loginFailures + 1 WHERE c.userId = :id")
+ *             user, entityManager.createQuery("UPDATE YourCredentials c SET c.loginFailures = c.loginFailures + 1 WHERE c.userId = :id")
  *                 .setParameter("id", user.getId())
  *         );
  *     }
  *
  *     &#64;Override
- *     public void resetLoginFailures(User user) {
+ *     public void resetLoginFailures(YourUser user) {
  *         isUpdated(
- *             user, entityManager.createQuery("UPDATE Credentials c SET c.loginFailures = 0 WHERE c.userId = :id").setParameter("id", user.getId())
+ *             user, entityManager.createQuery("UPDATE YourCredentials c SET c.loginFailures = 0 WHERE c.userId = :id").setParameter("id", user.getId())
  *         );
  *     }
  *

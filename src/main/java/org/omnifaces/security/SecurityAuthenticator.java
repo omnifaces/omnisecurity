@@ -128,7 +128,8 @@ public class SecurityAuthenticator {
      *
      * <pre>
      * authenticator.signUp(
-     *     form.getEmail(), form.getPassword(), (normalizedEmail, passwordHash) -&gt; yourUserService.create(normalizedEmail, passwordHash, form.getName())
+     *     yourForm.getEmail(), yourForm.getPassword(),
+     *     (normalizedEmail, passwordHash) -&gt; yourUserService.create(normalizedEmail, passwordHash, yourForm.getName())
      * );
      * </pre>
      * <p>

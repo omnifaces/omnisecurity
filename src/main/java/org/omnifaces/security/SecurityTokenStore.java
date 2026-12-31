@@ -35,19 +35,20 @@ import java.util.Optional;
  * <pre>
  * &#64;ApplicationScoped
  * &#64;Transactional
- * public class YourTokenService implements SecurityTokenStore&lt;User&gt; {
+ * public class YourTokenService implements SecurityTokenStore&lt;YourUser&gt; {
  *
  *     &#64;PersistenceContext
  *     private EntityManager entityManager;
  *
  *     &#64;Override
- *     public void persist(User user, String hash, SecurityTokenType type, Instant expires) {
- *         entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type.name(), expires));
+ *     public void persist(YourUser user, String hash, SecurityTokenType type, Instant expires) {
+ *         entityManager.persist(new YourLoginToken(entityManager.getReference(YourUser.class, user.getId()), hash, type.name(), expires));
  *     }
  *
  *     &#64;Override
- *     public Optional&lt;LoginToken&gt; find(String hash, SecurityTokenType type) {
- *         return entityManager.createQuery("SELECT t FROM LoginToken t WHERE t.hash = :hash AND t.type = :type AND t.expires &gt; :now", LoginToken.class)
+ *     public Optional&lt;YourLoginToken&gt; find(String hash, SecurityTokenType type) {
+ *         return entityManager
+ *             .createQuery("SELECT t FROM YourLoginToken t WHERE t.hash = :hash AND t.type = :type AND t.expires &gt; :now", YourLoginToken.class)
  *             .setParameter("hash", hash)
  *             .setParameter("type", type.name())
  *             .setParameter("now", Instant.now())
@@ -57,7 +58,7 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     public boolean update(String hash, SecurityTokenType type, Instant expires) {
- *         return entityManager.createQuery("UPDATE LoginToken t SET t.type = :type, t.expires = :expires WHERE t.hash = :hash AND t.type &lt;&gt; :type")
+ *         return entityManager.createQuery("UPDATE YourLoginToken t SET t.type = :type, t.expires = :expires WHERE t.hash = :hash AND t.type &lt;&gt; :type")
  *             .setParameter("type", type.name())
  *             .setParameter("expires", expires)
  *             .setParameter("hash", hash)
@@ -66,22 +67,22 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     public boolean delete(String hash) {
- *         return entityManager.createQuery("DELETE FROM LoginToken t WHERE t.hash = :hash").setParameter("hash", hash).executeUpdate() &gt; 0;
+ *         return entityManager.createQuery("DELETE FROM YourLoginToken t WHERE t.hash = :hash").setParameter("hash", hash).executeUpdate() &gt; 0;
  *     }
  *
  *     &#64;Override
- *     public void deleteStale(User user, SecurityTokenType type) {
- *         entityManager.createQuery("DELETE FROM LoginToken t WHERE t.user = :user AND (t.expires &lt;= :now OR t.type = :type)")
- *             .setParameter("user", entityManager.getReference(User.class, user.getId()))
+ *     public void deleteStale(YourUser user, SecurityTokenType type) {
+ *         entityManager.createQuery("DELETE FROM YourLoginToken t WHERE t.user = :user AND (t.expires &lt;= :now OR t.type = :type)")
+ *             .setParameter("user", entityManager.getReference(YourUser.class, user.getId()))
  *             .setParameter("now", Instant.now())
  *             .setParameter("type", Objects.toString(type, null))
  *             .executeUpdate();
  *     }
  *
  *     &#64;Override
- *     public void deleteOthers(User user, SecurityTokenType type, String hash) {
- *         entityManager.createQuery("DELETE FROM LoginToken t WHERE t.user = :user AND t.type = :type AND t.hash &lt;&gt; :hash")
- *             .setParameter("user", entityManager.getReference(User.class, user.getId()))
+ *     public void deleteOthers(YourUser user, SecurityTokenType type, String hash) {
+ *         entityManager.createQuery("DELETE FROM YourLoginToken t WHERE t.user = :user AND t.type = :type AND t.hash &lt;&gt; :hash")
+ *             .setParameter("user", entityManager.getReference(YourUser.class, user.getId()))
  *             .setParameter("type", type.name())
  *             .setParameter("hash", hash)
  *             .executeUpdate();
@@ -89,15 +90,15 @@ import java.util.Optional;
  *
  *     &#64;Override
  *     &#64;Transactional(rollbackOn = Exception.class)
- *     public void replace(User user, Collection&lt;String&gt; hashes, SecurityTokenType type, Instant expires) {
+ *     public void replace(YourUser user, Collection&lt;String&gt; hashes, SecurityTokenType type, Instant expires) {
  *         SecurityTokenStore.super.replace(user, hashes, type, expires); // In one transaction.
  *     }
  *
  *     // Only for sendEmailChange, with the optional email column.
  *
  *     &#64;Override
- *     public void persist(User user, String hash, SecurityTokenType type, Instant expires, String email) {
- *         entityManager.persist(new LoginToken(entityManager.getReference(User.class, user.getId()), hash, type.name(), expires, email));
+ *     public void persist(YourUser user, String hash, SecurityTokenType type, Instant expires, String email) {
+ *         entityManager.persist(new YourLoginToken(entityManager.getReference(YourUser.class, user.getId()), hash, type.name(), expires, email));
  *     }
  *
  * }

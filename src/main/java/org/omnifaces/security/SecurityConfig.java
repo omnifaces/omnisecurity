@@ -28,7 +28,7 @@ import jakarta.servlet.http.HttpServletRequest;
  *
  * <pre>
  * &#64;SecurityConfig(loginPage = "/login.xhtml", landingPage = "/user/")
- * public class ApplicationConfig {
+ * public class YourApplicationConfig {
  * }
  * </pre>
  * <p>

@@ -102,7 +102,7 @@ import java.util.Set;
  * <pre>
  * &#64;Entity
  * &#64;Table(name = "users")
- * public class User implements SecurityUser {
+ * public class YourUser implements SecurityUser {
  *
  *     &#64;Id
  *     &#64;GeneratedValue
@@ -115,7 +115,7 @@ import java.util.Set;
  *     private boolean emailVerified;
  *
  *     &#64;OneToOne(mappedBy = "user", cascade = CascadeType.ALL)
- *     private Credentials credentials = new Credentials(this);
+ *     private YourCredentials credentials = new YourCredentials(this);
  *
  *     &#64;ElementCollection(fetch = FetchType.EAGER)
  *     &#64;CollectionTable(name = "user_groups", joinColumns = &#64;JoinColumn(name = "user_id"))
@@ -134,7 +134,7 @@ import java.util.Set;
  *
  *     public void ensureCredentials() {
  *         if (credentials == null) {
- *             credentials = new Credentials(this);
+ *             credentials = new YourCredentials(this);
  *         }
  *     }
  *
@@ -158,7 +158,7 @@ import java.util.Set;
  *
  * &#64;Entity
  * &#64;Table(name = "credentials")
- * public class Credentials {
+ * public class YourCredentials {
  *
  *     &#64;Id
  *     private Long userId;
@@ -166,7 +166,7 @@ import java.util.Set;
  *     &#64;MapsId
  *     &#64;OneToOne
  *     &#64;JoinColumn(name = "user_id")
- *     private User user;
+ *     private YourUser user;
  *
  *     &#64;Column(name = "password_hash", length = 255)
  *     private String passwordHash;
@@ -184,11 +184,11 @@ import java.util.Set;
  *     &#64;Column(name = "login_failures", nullable = false)
  *     private int loginFailures;
  *
- *     protected Credentials() {
+ *     protected YourCredentials() {
  *         // Required by Jakarta Persistence.
  *     }
  *
- *     Credentials(User user) {
+ *     YourCredentials(YourUser user) {
  *         this.user = user;
  *     }
  *
@@ -196,9 +196,9 @@ import java.util.Set;
  * }
  * </pre>
  * <p>
- * On Hibernate, also annotate {@code User} with {@code org.hibernate.annotations.DynamicUpdate}. Hibernate otherwise writes all columns of a changed entity:
- * when the application saves e.g. a new name while the user verifies the email, the save would make the email unverified again. When the credentials are
- * columns of the user table, the save would also write the old password hash and TOTP secret back.
+ * On Hibernate, also annotate {@code YourUser} with {@code org.hibernate.annotations.DynamicUpdate}. Hibernate otherwise writes all columns of a changed
+ * entity: when the application saves e.g. a new name while the user verifies the email, the save would make the email unverified again. When the credentials
+ * are columns of the user table, the save would also write the old password hash and TOTP secret back.
  */
 public interface SecurityUser {
 

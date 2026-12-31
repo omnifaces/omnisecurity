@@ -29,23 +29,23 @@ import java.util.Optional;
  *
  * <pre>
  * &#64;ApplicationScoped
- * public class YourMailer implements SecurityMailer&lt;User&gt; {
+ * public class YourMailer implements SecurityMailer&lt;YourUser&gt; {
  *
  *     &#64;Inject
  *     private YourMailService mailService; // Of your application.
  *
  *     &#64;Override
- *     public void sendEmailVerification(User user, URI link) {
+ *     public void sendEmailVerification(YourUser user, URI link) {
  *         mailService.send(user.getEmail(), "Verify your email", link.toString());
  *     }
  *
  *     &#64;Override
- *     public void sendPasswordReset(User user, URI link) {
+ *     public void sendPasswordReset(YourUser user, URI link) {
  *         mailService.send(user.getEmail(), "Reset your password", link.toString());
  *     }
  *
  *     &#64;Override
- *     public void sendLoginChangeNotice(User user, SecurityLoginChange change) {
+ *     public void sendLoginChangeNotice(YourUser user, SecurityLoginChange change) {
  *         var what = switch (change) {
  *             case PASSWORD_CHANGED, PASSWORD_RESET -&gt; "Your password is changed.";
  *             case MFA_ENABLED -&gt; "Two-factor authentication is turned on.";
@@ -60,25 +60,25 @@ import java.util.Optional;
  *     // Only for sendMagicLink.
  *
  *     &#64;Override
- *     public void sendMagicLink(User user, URI link) {
+ *     public void sendMagicLink(YourUser user, URI link) {
  *         mailService.send(user.getEmail(), "Your login link", link.toString());
  *     }
  *
  *     // Only for sendEmailChange.
  *
  *     &#64;Override
- *     public void sendEmailChange(User user, String newEmail, URI link) {
+ *     public void sendEmailChange(YourUser user, String newEmail, URI link) {
  *         mailService.send(newEmail, "Confirm your new email", link.toString());
  *     }
  *
  *     &#64;Override
- *     public void sendEmailChangeNotice(User user, String oldEmail, Optional&lt;URI&gt; undoLink) {
+ *     public void sendEmailChangeNotice(YourUser user, String oldEmail, Optional&lt;URI&gt; undoLink) {
  *         var advice = undoLink.map(link -&gt; "Undo it: " + link + " If the login then asks for a code, contact us.").orElse("Contact us.");
  *         mailService.send(oldEmail, "Your email is changed", "Was this not you? " + advice);
  *     }
  *
  *     &#64;Override
- *     public void sendEmailChangeUndoNotice(User user, String undoneEmail) {
+ *     public void sendEmailChangeUndoNotice(YourUser user, String undoneEmail) {
  *         mailService.send(undoneEmail, "Your email change is undone", "Your account has its old email again.");
  *     }
  *

@@ -62,7 +62,7 @@ import java.util.Optional;
  * <pre>
  * &#64;Entity
  * &#64;Table(name = "external_login", uniqueConstraints = &#64;UniqueConstraint(columnNames = { "provider", "subject" }))
- * public class ExternalLogin {
+ * public class YourExternalLogin {
  *
  *     &#64;Id
  *     &#64;GeneratedValue
@@ -74,7 +74,7 @@ import java.util.Optional;
  *             name = "fk_externallogin_user", foreignKeyDefinition = "FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE"
  *         )
  *     )
- *     private User user;
+ *     private YourUser user;
  *
  *     &#64;Column(nullable = false, length = 32)
  *     private String provider;
@@ -93,14 +93,14 @@ import java.util.Optional;
  * <pre>
  * &#64;ApplicationScoped
  * &#64;Transactional
- * public class YourExternalLoginService implements SecurityExternalLoginStore&lt;User&gt; {
+ * public class YourExternalLoginService implements SecurityExternalLoginStore&lt;YourUser&gt; {
  *
  *     &#64;PersistenceContext
  *     private EntityManager entityManager;
  *
  *     &#64;Override
- *     public Optional&lt;User&gt; findByExternalLogin(String provider, String subject) {
- *         return entityManager.createQuery("SELECT l.user FROM ExternalLogin l WHERE l.provider = :provider AND l.subject = :subject", User.class)
+ *     public Optional&lt;YourUser&gt; findByExternalLogin(String provider, String subject) {
+ *         return entityManager.createQuery("SELECT l.user FROM YourExternalLogin l WHERE l.provider = :provider AND l.subject = :subject", YourUser.class)
  *             .setParameter("provider", provider)
  *             .setParameter("subject", subject)
  *             .getResultStream()
@@ -108,20 +108,20 @@ import java.util.Optional;
  *     }
  *
  *     &#64;Override
- *     public void linkExternalLogin(User user, String provider, String subject) {
- *         entityManager.persist(new ExternalLogin(entityManager.getReference(User.class, user.getId()), provider, subject));
+ *     public void linkExternalLogin(YourUser user, String provider, String subject) {
+ *         entityManager.persist(new YourExternalLogin(entityManager.getReference(YourUser.class, user.getId()), provider, subject));
  *     }
  *
  *     &#64;Override
- *     public List&lt;String&gt; findProviders(User user) {
- *         return entityManager.createQuery("SELECT DISTINCT l.provider FROM ExternalLogin l WHERE l.user.id = :userId ORDER BY l.provider", String.class)
+ *     public List&lt;String&gt; findProviders(YourUser user) {
+ *         return entityManager.createQuery("SELECT DISTINCT l.provider FROM YourExternalLogin l WHERE l.user.id = :userId ORDER BY l.provider", String.class)
  *             .setParameter("userId", user.getId())
  *             .getResultList();
  *     }
  *
  *     &#64;Override
- *     public void unlinkExternalLogin(User user, String provider) {
- *         entityManager.createQuery("DELETE FROM ExternalLogin l WHERE l.user.id = :userId AND l.provider = :provider")
+ *     public void unlinkExternalLogin(YourUser user, String provider) {
+ *         entityManager.createQuery("DELETE FROM YourExternalLogin l WHERE l.user.id = :userId AND l.provider = :provider")
  *             .setParameter("userId", user.getId())
  *             .setParameter("provider", provider)
  *             .executeUpdate();
@@ -130,11 +130,11 @@ import java.util.Optional;
  *     // Only for sign-up by a provider.
  *
  *     &#64;Override
- *     public Optional&lt;User&gt; createUser(String provider, SecurityOAuthUser login) {
- *         var user = new User(login.email());
+ *     public Optional&lt;YourUser&gt; createUser(String provider, SecurityOAuthUser login) {
+ *         var user = new YourUser(login.email());
  *         user.setEmailVerified(login.emailVerified());
  *         entityManager.persist(user);
- *         entityManager.persist(new ExternalLogin(user, provider, login.subject()));
+ *         entityManager.persist(new YourExternalLogin(user, provider, login.subject()));
  *         return Optional.of(user);
  *     }
  *

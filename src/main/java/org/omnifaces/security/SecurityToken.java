@@ -73,7 +73,7 @@ import java.time.Instant;
  * <pre>
  * &#64;Entity
  * &#64;Table(name = "login_token")
- * public class LoginToken implements SecurityToken&lt;User&gt; {
+ * public class YourLoginToken implements SecurityToken&lt;YourUser&gt; {
  *
  *     &#64;Id
  *     &#64;GeneratedValue
@@ -85,7 +85,7 @@ import java.time.Instant;
  *             name = "fk_logintoken_user", foreignKeyDefinition = "FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE"
  *         )
  *     )
- *     private User user;
+ *     private YourUser user;
  *
  *     &#64;Column(nullable = false, unique = true, length = 44)
  *     private String hash;
