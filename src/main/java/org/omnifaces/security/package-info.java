@@ -12,7 +12,7 @@
  */
 
 /**
- * Utilities on top of Jakarta Security.
+ * Built-in login security best practices for Jakarta EE.
  * <p>
  * The application provides:
  * <ul>

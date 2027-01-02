@@ -2,9 +2,9 @@
 
 # OmniSecurity
 
-Utilities on top of [Jakarta Security](https://jakarta.ee/specifications/security/).
+Built-in login security best practices for Jakarta EE.
 
-OmniSecurity builds on Jakarta Security and does not replace it.
+OmniSecurity builds on [Jakarta Security](https://jakarta.ee/specifications/security/) and does not replace it.
 Your application keeps its own user entity and its own user service.
 Let them implement two interfaces, and OmniSecurity does the rest of the login by password: the redirect to the login page, the return to the page which asked for login, the hashing of passwords, and the password change.
 Implement six for its full potential: also sign-up, remember me, email verification, password reset, email change, magic links, account deletion, MFA and login by an OIDC/OAuth provider such as Google.
